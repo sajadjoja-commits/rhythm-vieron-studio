@@ -3,7 +3,7 @@ import { useMedia, Caption, CaptionAnimation, CaptionTemplate, CaptionStyle } fr
 import { useAdGate } from "@/context/AdGateContext";
 import { X, Plus, Trash2, Type, Languages, Sparkles, Loader2, Palette, Eye, EyeOff, Check, Music, AlertTriangle, CheckCircle2, RotateCw, RefreshCw, Search, Layers, Sliders, Zap, BookOpen, Radio, Youtube, Instagram, MapPin, Quote, Star, Flame, Award, WrapText, FlipHorizontal, FlipVertical, Upload, FileText } from "lucide-react";
 import { toast } from "sonner";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { captionService } from "@/services/caption";
 import { AudioSourceResolver } from "@/ai/audio/AudioSourceResolver";
 import { analyzeAudioTrack } from "@/lib/beatDetector";

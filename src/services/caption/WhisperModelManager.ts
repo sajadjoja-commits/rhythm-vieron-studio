@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { getVireonSTTPlugin } from "./AndroidCaptionProvider";
 
 export interface WhisperModelMetadata {

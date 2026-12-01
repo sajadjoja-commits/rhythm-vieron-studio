@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { MediaItem, Clip } from "@/context/MediaContext";
 
 export type ExportPathType = "NATIVE_FAST_PATH" | "WEB_RENDER_PATH";

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@/lib/native";
 import { MediaService } from "../MediaService";
 import { WebMediaProvider } from "../WebMediaProvider";
 import { AndroidMediaProvider } from "../AndroidMediaProvider";
@@ -15,7 +15,7 @@ const mockVireonMedia = {
 };
 
 // Mock @capacitor/core
-vi.mock("@capacitor/core", () => ({
+vi.mock("@/lib/native", () => ({
   Capacitor: {
     isNativePlatform: vi.fn(() => false),
     getPlatform: vi.fn(() => "web"),

@@ -1,5 +1,5 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
-import { Filesystem, Directory } from "@capacitor/filesystem";
+import { Capacitor, registerPlugin } from "@/lib/native";
+import { Filesystem, Directory } from "@/lib/native";
 import {
   CaptionTranscriptionProvider,
   CaptionTranscriptionOptions,

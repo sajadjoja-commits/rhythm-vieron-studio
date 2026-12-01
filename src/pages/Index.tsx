@@ -10,9 +10,9 @@ import { applyThemeToDOM } from "@/lib/theme";
 import { safeStorage } from "@/lib/safeStorage";
 import AuthScreen from "@/components/AuthScreen";
 import { VireonLogo } from "@/components/VireonLogo";
-import { Capacitor } from "@capacitor/core";
-import { Browser } from "@capacitor/browser";
-import { App as CapApp } from "@capacitor/app";
+import { Capacitor } from "@/lib/native";
+import { Browser } from "@/lib/native";
+import { App as CapApp } from "@/lib/native";
 
 // Helper function to safely handle dynamic imports with automatic retry/reload if module fetch fails
 function lazyWithRetry<T extends React.ComponentType<any>>(

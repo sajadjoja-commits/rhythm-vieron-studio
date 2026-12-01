@@ -34,3 +34,13 @@ dev-dist
 *.task
 *.tflite
 android/app/src/main/assets/public/
+
+# Android build outputs & local configuration
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.externalNativeBuild/
+keystore.properties
+*.jks
+*.keystore

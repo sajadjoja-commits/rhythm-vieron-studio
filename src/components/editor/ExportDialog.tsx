@@ -7,10 +7,8 @@ import { drawMotionLayer } from "@/lib/motionLayer";
 import { motionBaseSize } from "@/lib/motionGraphics";
 import { t, isRTL, getLang } from "@/lib/i18n";
 import { applyOfflineFxChain } from "@/lib/audioFx";
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, Share } from "@/lib/native";
 import { getNativeMediaPlugin } from '@/services/nativeMediaPlugin';
-import { Filesystem, Directory } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
 import { saveVideoToGallery } from "@/services/NativeService";
 import { mediaService, resolveExportPath } from "@/services/media";
 import PublishTemplateDialog from "@/components/editor/PublishTemplateDialog";
@@ -2170,19 +2168,23 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       setProgress(1.0);
       setEstimatedTimeLeft(null);
 
-      // Trigger automatic file download with correct extension
+      // Web browsers get a normal download. On Android the file is streamed
+      // into MediaStore by the native bridge below, so no blob:// download is
+      // triggered (that would force a whole-file Base64 conversion).
       const fileExt = finalBlob.type.includes("webm") ? "webm" : "mp4";
-      const a = document.createElement("a");
-      a.href = finalVideoUrl;
-      a.download = `${projectName.trim().replace(/\s+/g, "_") || "vireon_video"}.${fileExt}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      if (!Capacitor.isNativePlatform()) {
+        const a = document.createElement("a");
+        a.href = finalVideoUrl;
+        a.download = `${projectName.trim().replace(/\s+/g, "_") || "vireon_video"}.${fileExt}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
 
       toast.success(t("toast.exportSuccess"));
       setExporting(false);
 
-      // Call custom Java plugin to save the video natively
+      // Stream the finished video into the Android gallery.
       if (Capacitor.isNativePlatform()) {
         (async () => {
           try {
@@ -2239,9 +2241,30 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
   };
 
   const handleDownload = () => {
-    if (exportedVideoUrl) {
-      try {
-        const a = document.createElement("a");
+    if (!exportedVideoUrl) return;
+
+    // Android: stream the finished blob into MediaStore instead of using an
+    // anchor download (blob:// downloads do not reach the gallery).
+    if (Capacitor.isNativePlatform() && exportedBlobRef.current) {
+      const fileExt = exportedBlobRef.current.type.includes("webm") ? "webm" : "mp4";
+      const fileName = `${projectName.trim().replace(/\s+/g, "_") || "vireon_video"}.${fileExt}`;
+      void saveVideoToGallery(exportedBlobRef.current, fileName, () => abortControllerRef.current)
+        .then((res) => {
+          if (res?.path) setSavedNativePath(res.path);
+          if (res?.success) {
+            toast.success(isRTL() ? "تم الحفظ في معرض الجهاز!" : "Saved to the device gallery!");
+          } else if (res?.warning) {
+            toast.info(res.warning);
+          }
+        })
+        .catch((err: any) => {
+          toast.error((isRTL() ? "فشل الحفظ في المعرض: " : "Gallery save failed: ") + (err?.message || String(err)));
+        });
+      return;
+    }
+
+    try {
+      const a = document.createElement("a");
         a.href = exportedVideoUrl;
         a.download = `${projectName.trim().replace(/\s+/g, "_") || "vireon_video"}.mp4`;
         document.body.appendChild(a);
@@ -2262,7 +2285,6 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       } finally {
         void cleanupStaleExports((exportedBlobRef.current as any)?.opfsTempFileName);
       }
-    }
   };
 
   const shareTo = async (platform?: (typeof SOCIALS)[number]) => {

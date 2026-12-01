@@ -1,164 +1,151 @@
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
-import crypto from "crypto";
 
-describe("Phase Final: Deterministic Android Packaging & Runtime Tests (A - J)", () => {
+/**
+ * Packaging & native-shell verification.
+ *
+ * These tests are static checks against the real Android project and the real
+ * source tree. They do not require an APK to exist; the byte-level APK check is
+ * `scripts/verify-apk-assets.cjs` and runs after a Gradle build.
+ */
+describe("Android packaging & native bridge", () => {
   const rootDir = path.resolve(__dirname, "../../../../");
-  const distDir = path.join(rootDir, "dist");
-  const androidPublicDir = path.join(rootDir, "android/app/src/main/assets/public");
+  const androidDir = path.join(rootDir, "android");
+  const mainJavaDir = path.join(androidDir, "app/src/main/java/com/vireon/ai");
+  const publicDir = path.join(rootDir, "public");
 
-  function calculateDeterministicHash(dir: string): { hash: string; count: number } | null {
-    if (!fs.existsSync(dir)) return null;
-    const files: string[] = [];
+  const read = (relativePath: string) => fs.readFileSync(path.join(rootDir, relativePath), "utf8");
 
-    function collect(current: string) {
-      for (const f of fs.readdirSync(current)) {
-        const full = path.join(current, f);
-        if (fs.statSync(full).isDirectory()) collect(full);
-        else files.push(full);
-      }
+  function walkFiles(dir: string): string[] {
+    if (!fs.existsSync(dir)) return [];
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkFiles(full));
+      else out.push(full);
     }
-    collect(dir);
-
-    files.sort((a, b) => {
-      const relA = path.relative(dir, a).replace(/\\/g, "/");
-      const relB = path.relative(dir, b).replace(/\\/g, "/");
-      return relA.localeCompare(relB);
-    });
-
-    const hash = crypto.createHash("sha256");
-    let count = 0;
-
-    for (const f of files) {
-      const rel = path.relative(dir, f).replace(/\\/g, "/");
-      if (
-        rel === "build_info.json" ||
-        rel === "fingerprint.txt" ||
-        rel === "cordova.js" ||
-        rel === "cordova_plugins.js" ||
-        rel.startsWith("plugins/") ||
-        rel === "capacitor.js" ||
-        rel === "electron-bridge.js" ||
-        rel === ".DS_Store" ||
-        rel.endsWith(".map")
-      ) {
-        continue;
-      }
-      hash.update(rel + "\0");
-      hash.update(fs.readFileSync(f));
-      count++;
-    }
-
-    return { hash: hash.digest("hex"), count };
+    return out;
   }
 
-  // Test A: fresh dist -> pass
-  it("Test A: fresh dist produces valid non-empty dist/index.html", () => {
-    const distIndex = path.join(distDir, "index.html");
-    expect(fs.existsSync(distIndex)).toBe(true);
-    expect(fs.statSync(distIndex).size).toBeGreaterThan(0);
+  it("keeps the Android project as Kotlin + Kotlin DSL", () => {
+    expect(fs.existsSync(path.join(mainJavaDir, "MainActivity.kt"))).toBe(true);
+    expect(fs.existsSync(path.join(androidDir, "app/build.gradle.kts"))).toBe(true);
+    expect(fs.existsSync(path.join(androidDir, "app/src/main/java/com/vireon/ai/MainActivity.java"))).toBe(false);
   });
 
-  // Test B: old Android assets -> fail
-  it("Test B: stale or mismatched android assets fail fingerprint verification", () => {
-    const distFp = calculateDeterministicHash(distDir);
-    expect(distFp).not.toBeNull();
-
-    const staleHash = "deadbeef00000000000000000000000000000000000000000000000000000000";
-    expect(distFp!.hash === staleHash).toBe(false);
+  it("loads the bundled web app from the APK instead of a remote website", () => {
+    const mainActivity = fs.readFileSync(path.join(mainJavaDir, "MainActivity.kt"), "utf8");
+    expect(mainActivity).toContain("https://${VireonBridge.ASSET_HOST}/index.html");
+    expect(mainActivity).toContain("WebViewAssetLoader");
+    expect(mainActivity).not.toContain("rhythm-vieron-studio.lovable.app");
   });
 
-  // Test C: one modified JS byte -> fail
-  it("Test C: modifying one byte in any JS chunk changes hash and fails equality", () => {
-    const targetDir = fs.existsSync(path.join(androidPublicDir, "assets")) ? androidPublicDir : distDir;
-    const jsDir = path.join(targetDir, "assets");
-    expect(fs.existsSync(jsDir)).toBe(true);
-
-    const jsFiles = fs.readdirSync(jsDir).filter((f) => f.endsWith(".js"));
-    expect(jsFiles.length).toBeGreaterThan(0);
-
-    const firstJs = path.join(jsDir, jsFiles[0]);
-    const originalBytes = fs.readFileSync(firstJs);
-
-    // Simulate 1 byte modification
-    const modifiedBytes = Buffer.from(originalBytes);
-    modifiedBytes[0] = modifiedBytes[0] === 0x41 ? 0x42 : 0x41;
-
-    const originalHash = crypto.createHash("sha256").update(originalBytes).digest("hex");
-    const modifiedHash = crypto.createHash("sha256").update(modifiedBytes).digest("hex");
-
-    expect(originalHash).not.toEqual(modifiedHash);
-    expect(originalBytes.equals(modifiedBytes)).toBe(false);
+  it("registers the VireonNative JavaScript bridge", () => {
+    const mainActivity = fs.readFileSync(path.join(mainJavaDir, "MainActivity.kt"), "utf8");
+    expect(mainActivity).toContain('addJavascriptInterface(bridge, "VireonNative")');
+    expect(fs.existsSync(path.join(mainJavaDir, "VireonBridge.kt"))).toBe(true);
   });
 
-  // Test D: old APK -> fail
-  it("Test D: verify-apk-assets.cjs detects and rejects mismatched/stale APK build metadata", () => {
-    const verifyScript = path.join(rootDir, "scripts/verify-apk-assets.cjs");
-    expect(fs.existsSync(verifyScript)).toBe(true);
-
-    const scriptCode = fs.readFileSync(verifyScript, "utf8");
-    expect(scriptCode).toContain("build_info.json mismatch");
-    expect(scriptCode).toContain("Content fingerprint mismatch between APK and Source");
+  it("implements the required streaming save operations", () => {
+    const bridge = fs.readFileSync(path.join(mainJavaDir, "VireonBridge.kt"), "utf8");
+    for (const op of [
+      "beginSaveFile",
+      "writeChunk",
+      "finishSaveFile",
+      "cancelSaveFile",
+      "shareFile",
+      "openMediaPicker",
+    ]) {
+      expect(bridge).toContain(op);
+    }
+    expect(bridge).toContain("MediaStore");
+    expect(bridge).toContain("IS_PENDING");
+    expect(bridge).toContain("copyIntoGallery");
   });
 
-  // Test E: APK with correct fingerprint.txt but modified JS -> FAIL
-  it("Test E: verify-apk-assets.cjs checks actual JS file bytes, not just fingerprint.txt", () => {
-    const verifyScript = path.join(rootDir, "scripts/verify-apk-assets.cjs");
-    const scriptCode = fs.readFileSync(verifyScript, "utf8");
+  it("never converts a whole video to Base64 before saving", () => {
+    const bridge = fs.readFileSync(path.join(mainJavaDir, "VireonBridge.kt"), "utf8");
+    expect(bridge).not.toContain("saveBlobData");
+    expect(fs.existsSync(path.join(mainJavaDir, "VireonDownloadBridge.kt"))).toBe(false);
 
-    // Proves it does not trust fingerprint.txt alone; it checks every JS chunk byte-for-byte
-    expect(scriptCode).toContain("Byte content mismatch in JS chunk");
-    expect(scriptCode).toContain("srcBytes.equals(apkBytes)");
+    const exportDialog = read("src/components/editor/ExportDialog.tsx");
+    expect(exportDialog).toContain("if (!Capacitor.isNativePlatform())");
+    expect(exportDialog).toContain("saveVideoToGallery");
   });
 
-  // Test F: OTA state exists -> Debug still uses APK_BUNDLED
-  it("Test F: MainActivity.java overrides load() to inject ServerPath(ASSET_PATH, 'public') before Bridge creation", () => {
-    const mainActivity = path.join(rootDir, "android/app/src/main/java/com/vireon/ai/MainActivity.java");
-    expect(fs.existsSync(mainActivity)).toBe(true);
-
-    const code = fs.readFileSync(mainActivity, "utf8");
-    expect(code).toContain("bridgeBuilder.setServerPath(new ServerPath(ServerPath.PathType.ASSET_PATH, \"public\"))");
-    expect(code).toContain("if (BuildConfig.DEBUG)");
-    expect(code).toContain("super.load()");
+  it("declares the permissions, deep links and FileProvider the shell needs", () => {
+    const manifest = fs.readFileSync(path.join(androidDir, "app/src/main/AndroidManifest.xml"), "utf8");
+    expect(manifest).toContain("android.permission.INTERNET");
+    expect(manifest).toContain("android.permission.CAMERA");
+    expect(manifest).toContain("android.permission.RECORD_AUDIO");
+    expect(manifest).toContain('android:scheme="vireon"');
+    expect(manifest).toContain("androidx.core.content.FileProvider");
   });
 
-  // Test G: serverBasePath exists in SharedPreferences -> Debug ignores it
-  it("Test G: MainActivity.java clears CapWebViewSettings SharedPreferences in load() before Bridge initialization", () => {
-    const mainActivity = path.join(rootDir, "android/app/src/main/java/com/vireon/ai/MainActivity.java");
-    const code = fs.readFileSync(mainActivity, "utf8");
+  it("has removed Capacitor from the dependency graph and the source", () => {
+    const pkg = JSON.parse(read("package.json"));
+    const allDeps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+    const capacitorDeps = Object.keys(allDeps).filter((name) => name.startsWith("@capacitor/"));
+    expect(capacitorDeps).toEqual([]);
 
-    expect(code).toContain("getSharedPreferences(\"CapWebViewSettings\"");
-    expect(code).toContain("prefs.edit().clear().commit()");
+    const sourceFiles = walkFiles(path.join(rootDir, "src")).filter((file) => /\.(ts|tsx)$/.test(file));
+    const offenders = sourceFiles.filter((file) => {
+      const content = fs.readFileSync(file, "utf8");
+      return /from\s+["']@capacitor\//.test(content) || /vi\.mock\(["']@capacitor\//.test(content);
+    });
+    expect(offenders.map((file) => path.relative(rootDir, file))).toEqual([]);
   });
 
-  // Test H: remote URL configured -> Debug refuses it
-  it("Test H: main.tsx halts execution and raises error if remote Lovable origin is encountered on Native APK", () => {
-    const mainTsx = path.join(rootDir, "src/main.tsx");
-    const code = fs.readFileSync(mainTsx, "utf8");
-
-    expect(code).toContain("origin.includes(\"lovable.app\")");
-    expect(code).toContain("CRITICAL PACKAGING VIOLATION");
-    expect(code).toContain("CRITICAL SECURITY FAILURE");
+  it("exposes a typed native module that replaces Capacitor", () => {
+    const nativeModule = read("src/lib/native/index.ts");
+    expect(nativeModule).toContain("export function registerPlugin");
+    expect(nativeModule).toContain("export const Capacitor");
+    expect(nativeModule).toContain("export function callNative");
+    expect(nativeModule).toContain("__vireonBridge");
   });
 
-  // Test I: Service Worker registered -> Native startup blocks it
-  it("Test I: Native runtime completely disables and unregisters Service Worker to avoid cache pollution", () => {
-    const mainTsx = path.join(rootDir, "src/main.tsx");
-    const code = fs.readFileSync(mainTsx, "utf8");
-
-    expect(code).toContain("Capacitor.isNativePlatform()");
-    expect(code).toContain("registration.unregister()");
-    expect(code).toContain("caches.delete");
+  it("routes gallery saves through the chunked bridge, not a Filesystem call", () => {
+    const nativeService = read("src/services/NativeService.ts");
+    expect(nativeService).toContain("beginSaveFile");
+    expect(nativeService).toContain("writeChunk");
+    expect(nativeService).toContain("finishSaveFile");
+    expect(nativeService).toContain("cancelSaveFile");
+    expect(nativeService).not.toMatch(/from\s+["']@capacitor\//);
   });
 
-  // Test J: versionCode changes with build number
-  it("Test J: android/app/build.gradle dynamically computes versionCode from src/build_info.json build number", () => {
-    const buildGradle = path.join(rootDir, "android/app/build.gradle");
-    const code = fs.readFileSync(buildGradle, "utf8");
+  it("ships build scripts that copy dist into the APK and verify it", () => {
+    expect(fs.existsSync(path.join(rootDir, "scripts/sync-android-assets.cjs"))).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, "scripts/verify-apk-assets.cjs"))).toBe(true);
 
-    expect(code).toContain("def getBuildInfoVersionCode()");
-    expect(code).toContain("parsed.build.toInteger()");
-    expect(code).toContain("versionCode getBuildInfoVersionCode()");
+    const pkg = JSON.parse(read("package.json"));
+    expect(pkg.scripts["build:android"]).toBeTruthy();
+    expect(pkg.scripts["sync:android"]).toBeTruthy();
+    expect(pkg.scripts["verify:assets"]).toBeTruthy();
+
+    const verify = read("scripts/verify-apk-assets.cjs");
+    expect(verify).toContain("build_info.json mismatch");
+    expect(verify).toContain("Content fingerprint mismatch between APK and Source");
+    expect(verify).toContain("Byte content mismatch in JS chunk");
+    expect(verify).toContain("srcBytes.equals(apkBytes)");
+  });
+
+  it("keeps the AI / WASM assets bundled in public/", () => {
+    const wasmFiles = walkFiles(path.join(publicDir, "wasm"));
+    const modelFiles = walkFiles(path.join(publicDir, "models"));
+    expect(wasmFiles.length).toBeGreaterThan(0);
+    expect(modelFiles.length).toBeGreaterThan(0);
+    expect(modelFiles.some((file) => file.endsWith(".onnx"))).toBe(true);
+  });
+
+  it("keeps the video export engines in the source tree", () => {
+    for (const file of [
+      "src/lib/webcodecsEncoder.ts",
+      "src/services/media/MediaService.ts",
+      "src/services/media/AndroidMediaProvider.ts",
+      "src/components/editor/ExportDialog.tsx",
+    ]) {
+      expect(fs.existsSync(path.join(rootDir, file))).toBe(true);
+    }
   });
 });

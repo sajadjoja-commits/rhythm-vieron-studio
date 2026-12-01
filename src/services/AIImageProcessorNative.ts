@@ -1,5 +1,5 @@
-import { registerPlugin, Capacitor } from "@capacitor/core";
-import { Filesystem, Directory } from "@capacitor/filesystem";
+import { registerPlugin, Capacitor } from "@/lib/native";
+import { Filesystem, Directory } from "@/lib/native";
 import { ImageAIResult, ImageAIOptions } from "@/ai/image/types";
 
 export interface NativeRemoveBgOptions {

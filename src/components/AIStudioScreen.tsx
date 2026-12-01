@@ -31,7 +31,7 @@ import {
   Brush
 } from "lucide-react";
 import { toast } from "sonner";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { getNativeMediaPlugin } from "@/services/nativeMediaPlugin";
 import { aiRuntime } from "@/ai/runtime/AIRuntime";
 import { aiPlugins } from "@/ai/plugins";

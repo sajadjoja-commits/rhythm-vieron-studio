@@ -107,12 +107,27 @@ if (typeof window !== "undefined") {
   });
 }
 
-// Register PWA service worker in web browser environment
+// Register PWA service worker in web browser environment only.
+// The Android shell bundles its assets inside the APK and must never be
+// shadowed by a stale service worker cache.
 if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
   const isIframe = typeof window !== "undefined" && window.self !== window.top;
-  const isNative = typeof window !== "undefined" && (Boolean((window as any).VireonNative) || Boolean((window as any).Capacitor?.isNative));
+  const isNative = typeof window !== "undefined" && Boolean((window as any).VireonNative);
 
-  if (import.meta.env.DEV || isIframe) {
+  if (isNative) {
+    // Native build: assets come from the APK, so purge any registered worker.
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) => {
+        for (const registration of registrations) {
+          registration.unregister().catch(() => {});
+        }
+      })
+      .catch(() => {});
+    if (typeof caches !== "undefined") {
+      caches.keys().then((keys) => keys.forEach((key) => caches.delete(key).catch(() => {}))).catch(() => {});
+    }
+  } else if (import.meta.env.DEV || isIframe) {
     navigator.serviceWorker.getRegistrations().then((registrations) => {
       for (const registration of registrations) {
         registration.unregister().catch(() => {});

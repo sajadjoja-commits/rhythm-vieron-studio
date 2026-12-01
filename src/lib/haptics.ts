@@ -1,5 +1,5 @@
-import { Capacitor } from "@capacitor/core";
-import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
+import { Capacitor } from "@/lib/native";
+import { Haptics, ImpactStyle, NotificationType } from "@/lib/native";
 
 /**
  * Triggers a light haptic feedback impact on native platforms.

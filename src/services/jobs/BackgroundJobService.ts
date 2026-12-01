@@ -17,7 +17,7 @@
  * - Prevents unintended tab closure during active jobs
  */
 
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@/lib/native";
 
 export interface NativeBackgroundJobPlugin {
   startBackgroundJob(options: {

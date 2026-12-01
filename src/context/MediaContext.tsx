@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useCallback, ReactNode, useMemo, useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { supabase } from "@/integrations/supabase/client";
 import { t } from "@/lib/i18n";
 import { triggerHapticTick } from "@/lib/haptics";

@@ -1,6 +1,6 @@
-import { registerPlugin } from "@capacitor/core";
+import { registerPlugin } from "@/lib/native";
 
-// All screens and services share one Capacitor registration.
+// All screens and services share one plugin registration.
 let plugin: unknown;
 
 export function getNativeMediaPlugin<T = any>(): T {

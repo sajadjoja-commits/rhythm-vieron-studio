@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { robustSeekVideo } from "@/lib/videoSeeking";
 import { thumbnailService } from "@/services/media/ThumbnailService";
 

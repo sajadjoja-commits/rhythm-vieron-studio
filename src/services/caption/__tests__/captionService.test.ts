@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@/lib/native";
 import { CaptionService } from "../CaptionService";
 import { WebCaptionProvider } from "../WebCaptionProvider";
 import { AndroidCaptionProvider } from "../AndroidCaptionProvider";
@@ -48,18 +48,14 @@ const mockNativeSTT = {
   cancel: vi.fn().mockResolvedValue({ cancelled: true }),
 };
 
-// Mock @capacitor/core
-vi.mock("@capacitor/core", () => ({
+// Mock the Vireon native bridge module
+vi.mock("@/lib/native", () => ({
   Capacitor: {
     isNativePlatform: vi.fn(() => false),
     getPlatform: vi.fn(() => "web"),
     isPluginAvailable: vi.fn(() => false),
   },
   registerPlugin: vi.fn(() => mockNativeSTT),
-}));
-
-// Mock @capacitor/filesystem
-vi.mock("@capacitor/filesystem", () => ({
   Filesystem: {
     writeFile: vi.fn().mockResolvedValue({ uri: "file:///cache/temp.mp4" }),
     deleteFile: vi.fn().mockResolvedValue(true),

@@ -8,7 +8,8 @@ import android.webkit.WebView
 
 class VireonWebChromeClient(
     private val onProgressChangedCallback: (Int) -> Unit,
-    private val onFileChooserCallback: (ValueCallback<Array<Uri>>?, WebChromeClient.FileChooserParams?) -> Boolean
+    private val onFileChooserCallback: (ValueCallback<Array<Uri>>?, WebChromeClient.FileChooserParams?) -> Boolean,
+    private val onPermissionRequestCallback: (PermissionRequest) -> Unit
 ) : WebChromeClient() {
 
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -25,7 +26,8 @@ class VireonWebChromeClient(
     }
 
     override fun onPermissionRequest(request: PermissionRequest?) {
-        // Automatically grant permissions requested by the Web App (e.g. Camera / Microphone)
-        request?.grant(request.resources)
+        if (request == null) return
+        // Runtime permissions are validated and requested by MainActivity.
+        onPermissionRequestCallback(request)
     }
 }

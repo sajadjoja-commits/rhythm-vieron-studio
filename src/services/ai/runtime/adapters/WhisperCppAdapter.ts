@@ -6,7 +6,7 @@
  * - Web/WASM Transformers.js / WebCaptionProvider on Web
  */
 
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { AIModelRuntime, ModelMemoryUsage, ModelCapabilities } from "../AIModelRuntime";
 import { NativeWhisperModelManager } from "@/services/caption/WhisperModelManager";
 import { WebCaptionProvider } from "@/services/caption/WebCaptionProvider";

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { NativeWhisperModelManager, whisperModelManager } from "../WhisperModelManager";
 import { AndroidCaptionProvider } from "../AndroidCaptionProvider";
 
@@ -13,7 +13,7 @@ const mockPlugin = {
   cancel: vi.fn(),
 };
 
-vi.mock("@capacitor/core", () => ({
+vi.mock("@/lib/native", () => ({
   Capacitor: {
     isNativePlatform: vi.fn(() => true),
     getPlatform: vi.fn(() => "android"),

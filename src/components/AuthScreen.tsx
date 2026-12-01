@@ -20,9 +20,9 @@ import {
 } from "lucide-react";
 import { VireonLogo } from "@/components/VireonLogo";
 import { t, getLang } from "@/lib/i18n";
-import { Capacitor } from "@capacitor/core";
-import { Browser } from "@capacitor/browser";
-import { App as CapApp } from "@capacitor/app";
+import { Capacitor } from "@/lib/native";
+import { Browser } from "@/lib/native";
+import { App as CapApp } from "@/lib/native";
 
 interface AuthScreenProps {
   onGuestLogin?: () => void;

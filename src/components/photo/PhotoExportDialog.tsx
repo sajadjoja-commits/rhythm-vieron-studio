@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { t, isRTL, getLang } from "@/lib/i18n";
-import { Capacitor } from "@capacitor/core";
-import { Share } from "@capacitor/share";
+import { Capacitor } from "@/lib/native";
+import { Share } from "@/lib/native";
 import { saveImageToGallery } from "@/services/NativeService";
 
 export interface PhotoExportLayer {

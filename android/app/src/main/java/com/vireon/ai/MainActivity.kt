@@ -1,13 +1,17 @@
 package com.vireon.ai
 
+import android.Manifest
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -20,7 +24,9 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : AppCompatActivity() {
 
@@ -30,11 +36,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var errorView: LinearLayout
     private lateinit var btnRetry: Button
 
+    private lateinit var bridge: VireonBridge
+    private lateinit var assetLoader: WebViewAssetLoader
+
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingPickerRequestId: Long = -1L
+    private var pendingWebPermission: PermissionRequest? = null
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (filePathCallback == null) return@registerForActivityResult
+            val callback = filePathCallback ?: return@registerForActivityResult
             val intentData = result.data
             val results: Array<Uri>? = when {
                 result.resultCode == RESULT_OK && intentData?.data != null -> arrayOf(intentData.data!!)
@@ -44,8 +55,38 @@ class MainActivity : AppCompatActivity() {
                 }
                 else -> null
             }
-            filePathCallback?.onReceiveValue(results)
+            callback.onReceiveValue(results)
             filePathCallback = null
+        }
+
+    private val singleDocumentPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            finishPicker(if (uri != null) listOf(uri) else emptyList())
+        }
+
+    private val multipleDocumentPicker =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            finishPicker(uris)
+        }
+
+    private val runtimePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            val request = pendingWebPermission ?: return@registerForActivityResult
+            pendingWebPermission = null
+            val allGranted = request.resources.all { resource ->
+                when (resource) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                        isGranted(Manifest.permission.CAMERA)
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                        isGranted(Manifest.permission.RECORD_AUDIO)
+                    else -> true
+                }
+            }
+            if (allGranted) {
+                request.grant(request.resources)
+            } else {
+                request.deny()
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +97,22 @@ class MainActivity : AppCompatActivity() {
         setupWebView()
         setupBackNavigation()
 
-        loadMainUrl()
+        handleDeepLink(intent)
+        loadBundledApp()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent?.let { handleDeepLink(it) }
+    }
+
+    override fun onDestroy() {
+        try {
+            webView.destroy()
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
     }
 
     private fun initViews() {
@@ -67,59 +123,56 @@ class MainActivity : AppCompatActivity() {
         btnRetry = findViewById(R.id.btnRetry)
 
         swipeRefreshLayout.setOnRefreshListener {
-            if (NetworkUtils.isNetworkAvailable(this)) {
-                hideError()
-                webView.reload()
-            } else {
-                swipeRefreshLayout.isRefreshing = false
-                showError()
-            }
+            hideError()
+            webView.reload()
         }
 
         btnRetry.setOnClickListener {
-            if (NetworkUtils.isNetworkAvailable(this)) {
-                hideError()
-                loadMainUrl()
-            } else {
-                showError()
-            }
+            hideError()
+            loadBundledApp()
         }
     }
 
     private fun setupWebView() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        }
+
+        val mediaDir = java.io.File(filesDir, "media").apply { mkdirs() }
+        assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(VireonBridge.ASSET_HOST)
+            .addPathHandler("/files/", VireonDirectoryHandler(mediaDir))
+            .addPathHandler("/cache/", VireonDirectoryHandler(cacheDir))
+            .addPathHandler("/", VireonAssetHandler(this))
+            .build()
+
         val settings: WebSettings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
-        settings.allowFileAccess = true
+        settings.allowFileAccess = false
         settings.allowContentAccess = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
+        settings.javaScriptCanOpenWindowsAutomatically = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.setSupportMultipleWindows(false)
 
-        // Cache strategy for offline support
-        if (NetworkUtils.isNetworkAvailable(this)) {
-            settings.cacheMode = WebSettings.LOAD_DEFAULT
-        } else {
-            settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
-        }
-
-        // Enable Cookies & Session management
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
-        // Register Native JavaScript Bridge for File Exports & Blob Downloads
-        webView.addJavascriptInterface(
-            VireonDownloadBridge(this) { webView },
-            "VireonNative"
-        )
+        bridge = VireonBridge(this, this) { webView }
+        bridge.onOpenMediaPicker = { type, multiple, requestId ->
+            launchMediaPicker(type, multiple, requestId)
+        }
+        webView.addJavascriptInterface(bridge, "VireonNative")
 
-        // Native Download Listener for HTTP / HTTPS files
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             if (url.startsWith("blob:") || url.startsWith("data:")) {
-                // Intercepted via JS Bridge
+                // Blob exports are streamed to MediaStore through the JS bridge.
                 return@setDownloadListener
             }
 
@@ -141,13 +194,13 @@ class MainActivity : AppCompatActivity() {
                 dm.enqueue(request)
                 Toast.makeText(this, "بدء تنزيل الملف...", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                e.printStackTrace()
                 Toast.makeText(this, "فشل بدء التنزيل: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
 
         webView.webViewClient = VireonWebViewClient(
             context = this,
+            assetLoader = assetLoader,
             onPageStartedCallback = {
                 progressBar.visibility = View.VISIBLE
             },
@@ -155,10 +208,9 @@ class MainActivity : AppCompatActivity() {
                 progressBar.visibility = View.GONE
                 swipeRefreshLayout.isRefreshing = false
             },
-            onErrorCallback = { _ ->
-                if (!NetworkUtils.isNetworkAvailable(this)) {
-                    showError()
-                }
+            onErrorCallback = { message ->
+                showError()
+                Toast.makeText(this, "تعذر تحميل التطبيق: $message", Toast.LENGTH_LONG).show()
             }
         )
 
@@ -178,16 +230,28 @@ class MainActivity : AppCompatActivity() {
                     addCategory(Intent.CATEGORY_OPENABLE)
                 }
 
-                try {
+                val launched = try {
                     fileChooserLauncher.launch(intent)
+                    true
                 } catch (e: Exception) {
+                    false
+                }
+
+                if (!launched) {
                     filePathCallback?.onReceiveValue(null)
                     filePathCallback = null
-                    return@VireonWebChromeClient false
                 }
-                true
+                launched
+            },
+            onPermissionRequestCallback = { request ->
+                handleWebPermissionRequest(request)
             }
         )
+    }
+
+    private fun loadBundledApp() {
+        hideError()
+        webView.loadUrl("https://${VireonBridge.ASSET_HOST}/index.html")
     }
 
     private fun setupBackNavigation() {
@@ -203,13 +267,62 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun loadMainUrl() {
-        if (NetworkUtils.isNetworkAvailable(this)) {
-            hideError()
-            webView.loadUrl(MAIN_URL)
+    private fun launchMediaPicker(type: String, multiple: Boolean, requestId: Long) {
+        pendingPickerRequestId = requestId
+        val mimeTypes = when (type) {
+            "image" -> arrayOf("image/*")
+            "video" -> arrayOf("video/*")
+            "audio" -> arrayOf("audio/*")
+            else -> arrayOf("image/*", "video/*", "audio/*")
+        }
+        try {
+            if (multiple) {
+                multipleDocumentPicker.launch(mimeTypes)
+            } else {
+                singleDocumentPicker.launch(mimeTypes)
+            }
+        } catch (e: Exception) {
+            pendingPickerRequestId = -1L
+            bridge.completePicker(requestId, emptyList())
+        }
+    }
+
+    private fun finishPicker(uris: List<Uri>) {
+        val requestId = pendingPickerRequestId
+        pendingPickerRequestId = -1L
+        if (requestId >= 0) {
+            bridge.completePicker(requestId, uris)
+        }
+    }
+
+    private fun handleWebPermissionRequest(request: PermissionRequest) {
+        val needed = mutableListOf<String>()
+        if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+            !isGranted(Manifest.permission.CAMERA)
+        ) {
+            needed.add(Manifest.permission.CAMERA)
+        }
+        if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+            !isGranted(Manifest.permission.RECORD_AUDIO)
+        ) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+
+        if (needed.isEmpty()) {
+            request.grant(request.resources)
         } else {
-            // Try loading cached web pages first when offline
-            webView.loadUrl(MAIN_URL)
+            pendingWebPermission = request
+            runtimePermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun isGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun handleDeepLink(intent: Intent?) {
+        val data: Uri = intent?.data ?: return
+        if (data.scheme?.lowercase() == "vireon" && ::bridge.isInitialized) {
+            bridge.notifyDeepLink(data.toString())
         }
     }
 
@@ -225,9 +338,5 @@ class MainActivity : AppCompatActivity() {
     private fun hideError() {
         errorView.visibility = View.GONE
         webView.visibility = View.VISIBLE
-    }
-
-    companion object {
-        private const val MAIN_URL = "https://rhythm-vieron-studio.lovable.app"
     }
 }

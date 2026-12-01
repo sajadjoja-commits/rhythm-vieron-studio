@@ -12,7 +12,7 @@ interface SettingsScreenProps {
 }
 
 import { applyThemeToDOM } from "@/lib/theme";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import buildInfo from "@/build_info.json";
 
 const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => {

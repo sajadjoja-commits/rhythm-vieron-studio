@@ -7,7 +7,7 @@
  */
 
 import { openDB, IDBPDatabase } from "idb";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { InstalledModel, ModelPackStatus } from "./types";
 import { getVireonAIPlugin } from "../AndroidNativeAIProvider";
 

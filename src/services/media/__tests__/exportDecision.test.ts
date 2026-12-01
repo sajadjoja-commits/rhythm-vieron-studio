@@ -2,10 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import { resolveExportPath } from "../exportDecision";
 import { MediaService } from "../MediaService";
 import { saveVideoToGallery, saveImageToGallery } from "@/services/NativeService";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 
 // Mock Capacitor
-vi.mock("@capacitor/core", () => ({
+vi.mock("@/lib/native", () => ({
   Capacitor: {
     isNativePlatform: vi.fn(() => true),
     getPlatform: vi.fn(() => "android"),

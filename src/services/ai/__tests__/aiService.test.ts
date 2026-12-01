@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { AIService } from "../AIService";
 import { AndroidNativeAIProvider } from "../AndroidNativeAIProvider";
 import { AIError } from "../types";
@@ -95,7 +95,7 @@ const { mockVireonAI, mockVireonSTT } = vi.hoisted(() => {
   };
 });
 
-vi.mock("@capacitor/core", () => ({
+vi.mock("@/lib/native", () => ({
   Capacitor: {
     isNativePlatform: vi.fn(() => false),
     getPlatform: vi.fn(() => "web"),

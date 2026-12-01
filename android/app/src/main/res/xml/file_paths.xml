@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-files-path name="my_images" path="Pictures" />
-    <external-files-path name="my_movies" path="Movies" />
-    <cache-path name="cache_files" path="." />
+    <files-path name="vireon_media" path="media/" />
+    <files-path name="vireon_documents" path="documents/" />
+    <files-path name="vireon_data" path="data/" />
+    <cache-path name="vireon_cache" path="." />
 </paths>

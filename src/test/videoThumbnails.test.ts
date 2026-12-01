@@ -7,7 +7,7 @@ const { mockRobustSeekVideo, mockGetThumbnail, mockIsNativePlatform, mockGetPlat
   mockGetPlatform: vi.fn(() => "web"),
 }));
 
-vi.mock("@capacitor/core", () => ({
+vi.mock("@/lib/native", () => ({
   Capacitor: {
     isNativePlatform: mockIsNativePlatform,
     getPlatform: mockGetPlatform,

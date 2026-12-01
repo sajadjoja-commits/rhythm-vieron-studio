@@ -7,7 +7,7 @@
  * - Transparent MediaPipe vision fallback on Web
  */
 
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { AIModelRuntime, ModelMemoryUsage, ModelCapabilities } from "../AIModelRuntime";
 import { getVireonAIPlugin } from "../../AndroidNativeAIProvider";
 import { ImageInferenceEngine } from "@/ai/image/ImageInferenceEngine";

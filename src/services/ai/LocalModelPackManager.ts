@@ -11,7 +11,7 @@
  * - Full AbortSignal cancellation support, timeout safeguards, and storage quota checks.
  */
 
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { createSHA256 } from "hash-wasm";
 import {
   ModelManifest,

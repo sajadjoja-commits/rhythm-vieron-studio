@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, getNativeInfo } from "@/lib/native";
 import { getNativeMediaPlugin } from "../nativeMediaPlugin";
 import {
   MediaProvider,
@@ -373,13 +373,13 @@ export class AndroidMediaProvider implements MediaProvider {
     options?: ThumbnailOptions
   ): Promise<ThumbnailResult> {
     if (!this.isAvailable()) {
-      return this.fallbackWebProvider.generateThumbnail(source, options);
+      return this.fallbackWebProvider.generateThumbnail(this.webSource(source), options);
     }
 
     try {
       const uri = this.resolveNativeUri(source);
       if (!uri) {
-        return this.fallbackWebProvider.generateThumbnail(source, options);
+        return this.fallbackWebProvider.generateThumbnail(this.webSource(source), options);
       }
 
       const plugin = getVireonMediaPlugin();
@@ -403,10 +403,10 @@ export class AndroidMediaProvider implements MediaProvider {
           fromCache: Boolean(res.fromCache),
         };
       }
-      return this.fallbackWebProvider.generateThumbnail(source, options);
+      return this.fallbackWebProvider.generateThumbnail(this.webSource(source), options);
     } catch (err) {
       console.warn("[AndroidMediaProvider] Native thumbnail failed, falling back to Web:", err);
-      return this.fallbackWebProvider.generateThumbnail(source, options);
+      return this.fallbackWebProvider.generateThumbnail(this.webSource(source), options);
     }
   }
 
@@ -418,13 +418,13 @@ export class AndroidMediaProvider implements MediaProvider {
     options?: WaveformOptions
   ): Promise<WaveformResult> {
     if (!this.isAvailable()) {
-      return this.fallbackWebProvider.generateWaveform(source, options);
+      return this.fallbackWebProvider.generateWaveform(this.webSource(source), options);
     }
 
     try {
       const uri = this.resolveNativeUri(source);
       if (!uri) {
-        return this.fallbackWebProvider.generateWaveform(source, options);
+        return this.fallbackWebProvider.generateWaveform(this.webSource(source), options);
       }
 
       const plugin = getVireonMediaPlugin();
@@ -444,10 +444,10 @@ export class AndroidMediaProvider implements MediaProvider {
           fromCache: Boolean(res.fromCache),
         };
       }
-      return this.fallbackWebProvider.generateWaveform(source, options);
+      return this.fallbackWebProvider.generateWaveform(this.webSource(source), options);
     } catch (err) {
       console.warn("[AndroidMediaProvider] Native waveform generation failed, falling back to Web:", err);
-      return this.fallbackWebProvider.generateWaveform(source, options);
+      return this.fallbackWebProvider.generateWaveform(this.webSource(source), options);
     }
   }
 
@@ -459,13 +459,13 @@ export class AndroidMediaProvider implements MediaProvider {
     options?: ProxyOptions
   ): Promise<ProxyResult> {
     if (!this.isAvailable()) {
-      return this.fallbackWebProvider.generateProxy(source, options);
+      return this.fallbackWebProvider.generateProxy(this.webSource(source), options);
     }
 
     try {
       const uri = this.resolveNativeUri(source);
       if (!uri) {
-        return this.fallbackWebProvider.generateProxy(source, options);
+        return this.fallbackWebProvider.generateProxy(this.webSource(source), options);
       }
 
       const plugin = getVireonMediaPlugin();
@@ -497,10 +497,10 @@ export class AndroidMediaProvider implements MediaProvider {
           fromCache: Boolean(res.fromCache),
         };
       }
-      return this.fallbackWebProvider.generateProxy(source, options);
+      return this.fallbackWebProvider.generateProxy(this.webSource(source), options);
     } catch (err) {
       console.warn("[AndroidMediaProvider] Native proxy generation failed, falling back to Web:", err);
-      return this.fallbackWebProvider.generateProxy(source, options);
+      return this.fallbackWebProvider.generateProxy(this.webSource(source), options);
     }
   }
 
@@ -625,6 +625,18 @@ export class AndroidMediaProvider implements MediaProvider {
   /**
    * Helper to extract a usable native URI or path from various source types
    */
+  /**
+   * Converts an app-private path into an https URL the WebView can fetch().
+   * This lets the Web provider act as a fallback for the few native operations
+   * (waveform / proxy) that are intentionally handled by the WASM pipeline.
+   */
+  private webSource(source: string | File | Blob): string | File | Blob {
+    if (typeof source === "string" && !/^(https?:|blob:|data:)/i.test(source)) {
+      return Capacitor.convertFileSrc(source);
+    }
+    return source;
+  }
+
   private resolveNativeUri(source: string | File | Blob): string | null {
     if (typeof source === "string") {
       if (source.startsWith("content://") || source.startsWith("file://") || source.startsWith("/")) {
@@ -633,6 +645,20 @@ export class AndroidMediaProvider implements MediaProvider {
       if (source.includes("/_capacitor_file_/")) {
         return decodeURIComponent(source.split("/_capacitor_file_")[1]);
       }
+      // Files served by the bundled WebView come from the virtual https
+      // origin; map them back to their real sandbox path so native fast paths
+      // (metadata, thumbnails, remux) can read them directly.
+      const appAssetsMatch = /^https:\/\/appassets\.androidplatform\.net\/(files|cache)\/(.+)$/.exec(source);
+      if (appAssetsMatch) {
+        const info = getNativeInfo();
+        const baseDir = appAssetsMatch[1] === "files" ? info?.mediaDir : info?.cacheDir;
+        if (baseDir) {
+          return `${baseDir.replace(/\/$/, "")}/${decodeURIComponent(appAssetsMatch[2])}`;
+        }
+        return null;
+      }
+      // Remote / blob / data URLs are not native files.
+      if (/^(https?:|blob:|data:)/i.test(source)) return null;
       return source;
     }
 

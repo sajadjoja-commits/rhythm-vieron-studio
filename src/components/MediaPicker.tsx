@@ -1,5 +1,5 @@
 import { useRef, useId, ReactNode } from "react";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { getNativeMediaPlugin } from "@/services/nativeMediaPlugin";
 import { useMedia } from "@/context/MediaContext";
 import { toast } from "sonner";

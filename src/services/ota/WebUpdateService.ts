@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@/lib/native";
 import {
   OtaChannel,
   OtaManifest,

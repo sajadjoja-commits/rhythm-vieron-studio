@@ -12,7 +12,7 @@
  * fails with structured error instead of secretly routing data to cloud APIs.
  */
 
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { aiCapabilityRegistry } from "./AICapabilityRegistry";
 import { AIError } from "../types";
 

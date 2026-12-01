@@ -7,7 +7,7 @@
  * - Strictly verifies execution environment (Android native vs in-browser WASM)
  */
 
-import { Capacitor } from "@capacitor/core";
+import { Capacitor } from "@/lib/native";
 import { getVireonAIPlugin } from "../AndroidNativeAIProvider";
 import { getVireonSTTPlugin } from "@/services/caption/AndroidCaptionProvider";
 
