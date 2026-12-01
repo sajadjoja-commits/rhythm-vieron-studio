@@ -324,6 +324,8 @@ export default defineConfig(({ mode }) => ({
   ].filter(Boolean),
   resolve: {
     alias: {
+      "@/integrations/supabase/client": path.resolve(__dirname, "./src/lib/cloudClient.ts"),
+      "../supabase/client": path.resolve(__dirname, "./src/lib/cloudClient.ts"),
       "@": path.resolve(__dirname, "./src"),
     },
     dedupe: ["react", "react-dom"],

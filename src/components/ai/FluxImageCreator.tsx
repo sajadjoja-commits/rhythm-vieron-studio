@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Sparkles,
   Wand2,
@@ -23,8 +23,10 @@ import {
   Copy,
 } from "lucide-react";
 import { toast } from "sonner";
-import { aiRuntime } from "@/ai/runtime/AIRuntime";
-import { ImageGenerationPayload, FluxImageResult, FluxOutputFormat } from "@/ai/types/ai";
+import { generateLocalImages } from "@/ai/image/LocalImageGenerator";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FluxImageResult, FluxOutputFormat } from "@/ai/types/ai";
 import { PromptBuilder, PromptBuildResult } from "@/ai/builder/PromptBuilder";
 import { hasArabicCharacters } from "@/ai/utils/promptOptimizer";
 import { useMedia } from "@/context/MediaContext";
@@ -76,15 +78,10 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
 
   // Form Controls State
   const [prompt, setPrompt] = useState("");
-  const [negativePrompt, setNegativePrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState("1:1");
-  const [resolution, setResolution] = useState("1024x1024");
   const [batchCount, setBatchCount] = useState<number>(1);
   const [selectedStyle, setSelectedStyle] = useState("cinematic");
-  const [guidanceScale, setGuidanceScale] = useState<number>(3.5);
-  const [steps, setSteps] = useState<number>(28);
-  const [safetyMode, setSafetyMode] = useState<number>(2);
-  const [outputFormat, setOutputFormat] = useState<FluxOutputFormat>("jpeg");
+  const [outputFormat, setOutputFormat] = useState<FluxOutputFormat>("png");
   const [seed, setSeed] = useState<string>("");
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -101,13 +98,21 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
   const [generatedResults, setGeneratedResults] = useState<FluxImageResult[]>([]);
   const [activeResultIndex, setActiveResultIndex] = useState<number>(0);
 
+  const [downloadConsent, setDownloadConsent] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const urlsRef = useRef<string[]>([]);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    urlsRef.current.forEach(url => URL.revokeObjectURL(url));
+  }, []);
+
   // Manual trigger to preview translation & quality enhancements
   const handlePreviewOptimize = async () => {
     if (!prompt.trim()) return;
     setIsOptimizingPrompt(true);
     try {
       const styleObj = STYLE_PRESETS.find((s) => s.id === selectedStyle);
-      const built = await PromptBuilder.buildAsync(prompt, styleObj ? styleObj.promptSuffix : "");
+      const built = PromptBuilder.build(prompt, styleObj ? styleObj.promptSuffix : "");
       setPromptInfo(built);
       playSfx("pop");
     } catch (e) {
@@ -117,127 +122,51 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
     }
   };
 
-  // Handle generation via AI Runtime & AIManager -> FluxProvider
+  // Dedicated local worker: no prompt, image or generation request leaves the device.
   const handleGenerate = async () => {
-    if (!prompt.trim()) {
-      toast.error(en ? "Please enter a descriptive prompt first" : "يرجى كتابة وصف الصورة أولاً");
-      return;
-    }
-
-    playSfx("pop");
-    setIsGenerating(true);
-    setImageLoadError(false);
-    setGenerationError(null);
-    setProgressPercent(10);
-    setProgressStage(en ? "Connecting to FLUX.1 Engine..." : "جاري الاتصال بمحرك FLUX.1...");
-
-    const styleObj = STYLE_PRESETS.find((s) => s.id === selectedStyle);
-    const isArabic = hasArabicCharacters(prompt);
-
-    if (isArabic) {
-      setProgressStage(
-        en
-          ? "Translating Arabic prompt to English for high clarity..."
-          : "جاري ترجمة النص العربي إلى الإنجليزية لضمان دقة ووضوح النموذج..."
-      );
-      setProgressPercent(18);
-    }
-
-    let builtPrompt: PromptBuildResult;
+    if (!prompt.trim() || abortRef.current || !downloadConsent) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsGenerating(true); setImageLoadError(false); setGenerationError(null); setProgressPercent(0);
+    setProgressStage(en ? "Checking device..." : "جاري فحص الجهاز...");
+    const styleObj = STYLE_PRESETS.find(s => s.id === selectedStyle);
+    const built = PromptBuilder.build(prompt, styleObj?.promptSuffix ?? "");
+    setPromptInfo(built);
     try {
-      builtPrompt = await PromptBuilder.buildAsync(prompt, styleObj ? styleObj.promptSuffix : "");
-      setPromptInfo(builtPrompt);
-    } catch (e) {
-      console.warn("[FluxImageCreator] Async prompt optimization fallback:", e);
-      builtPrompt = PromptBuilder.build(prompt, styleObj ? styleObj.promptSuffix : "");
-      setPromptInfo(builtPrompt);
-    }
-
-    setProgressStage(
-      en
-        ? "Enhancing prompt with 4K clarity modifiers..."
-        : "إضافة محسنات الوضوح والدقة العالية 4K إلى البرومبت..."
-    );
-    setProgressPercent(28);
-
-    const jobId = `job_flux_${Date.now()}`;
-    const unsubscribe = aiRuntime.subscribeProgress(jobId, (p) => {
-      setProgressPercent(p.percentage);
-      if (p.currentStage) setProgressStage(p.currentStage);
-    });
-
-    aiRuntime.progressManager.createProgress(jobId, en ? "Initiating FLUX.1 generation..." : "بدء توليد FLUX.1...");
-
-    try {
-      const results: FluxImageResult[] = [];
-
-      for (let i = 0; i < batchCount; i++) {
-        const stepProgress = Math.round(30 + (i / batchCount) * 65);
-        aiRuntime.progressManager.updateProgress(
-          jobId,
-          stepProgress,
-          en ? `Generating Image ${i + 1} of ${batchCount}...` : `جاري توليد الصورة ${i + 1} من ${batchCount}...`,
-          "processing"
-        );
-
-        const currentSeedNum = seed ? parseInt(seed, 10) + i : Math.floor(Math.random() * 1000000);
-
-        const response = await aiRuntime.runTask<ImageGenerationPayload, FluxImageResult>(
-          "image-generation",
-          {
-            prompt: builtPrompt.finalPrompt,
-            rawPrompt: builtPrompt.rawPrompt,
-            negativePrompt: negativePrompt.trim() || undefined,
-            aspectRatio,
-            imageSize: resolution,
-            guidance: guidanceScale,
-            steps,
-            safetyMode,
-            outputFormat,
-            seed: currentSeedNum,
-            model: "flux-pro-1.1",
-            style: selectedStyle !== "none" ? selectedStyle : undefined,
-          },
-          {
-            executionMode: "cloud",
-            preferredProviderId: "flux",
-            enableCache: false,
-          }
-        );
-
-        if (response.success && response.data) {
-          const res = response.data;
-          results.push(res);
-
-          // Save into AIHistoryManager using recordJob
-          aiRuntime.historyManager.recordJob(
-            "image-generation",
-            response.providerUsed || "flux",
-            res.executionTimeMs || 2500,
-            `hash_flux_${Date.now()}_${i}`,
-            true,
-            builtPrompt.finalPrompt.slice(0, 80),
-            `FLUX.1 Image ${res.width || 1024}x${res.height || 1024}`,
-            res
-          );
-        } else {
-          throw new Error(response.error?.message || (en ? "FLUX.1 Generation Failed" : "فشل توليد الصورة"));
-        }
+      const seedNumber = seed.trim() ? Number(seed) : Math.floor(Math.random() * 1000000);
+      if (!Number.isSafeInteger(seedNumber) || seedNumber < 0 || seedNumber > 4294967291) {
+        throw new Error(en ? "Seed must be a whole number between 0 and 4294967291" : "البذرة لازم تكون عدداً صحيحاً بين 0 و4294967291");
       }
-
-      aiRuntime.progressManager.updateProgress(jobId, 100, en ? "Generation Completed!" : "تم التوليد بنجاح!", "completed");
-      setGeneratedResults(results);
-      setActiveResultIndex(0);
-      playSfx("success");
-      toast.success(en ? `Successfully created ${results.length} FLUX.1 image(s)!` : `تم توليد ${results.length} صورة بنجاح!`);
-    } catch (err: any) {
-      console.error("[FluxImageCreator] Generation error:", err);
-      const errMsg = err?.message || (en ? "Failed to generate image with FLUX.1" : "حدث خطأ أثناء التوليد");
-      setGenerationError(errMsg);
-      toast.error(errMsg);
+      const images = await generateLocalImages({ prompt, styleSuffix: styleObj?.promptSuffix ?? "", aspectRatio, outputFormat, seed: seedNumber, count: batchCount }, controller.signal, message => {
+        setProgressPercent(previous => Math.max(previous, message.percent));
+        const stages = {
+          loading: en ? "Downloading / loading local model..." : "تنزيل / تحميل النموذج المحلي...",
+          translation: en ? "Translating on device..." : "ترجمة الوصف على الجهاز...",
+          generation: en ? "Generating on device..." : "توليد الصور على الجهاز...",
+          verification: en ? "Verifying image..." : "فحص الصورة الناتجة...",
+        };
+        setProgressStage(stages[message.stage]);
+      });
+      if (controller.signal.aborted) return;
+      const results: FluxImageResult[] = images.map(image => {
+        const url = URL.createObjectURL(image.blob);
+        return { imageUrl: url, outputImageBase64OrUrl: url, mimeType: image.blob.type, width: image.width, height: image.height, seed: image.seed, processingType: "text-to-image", appliedEngine: "local-sd-turbo", executionTimeMs: Math.round(image.timeMs), qualityMetrics: { isLocalExecution: true }, status: "Ready" };
+      });
+      const previousUrls = urlsRef.current;
+      urlsRef.current = results.map(result => result.imageUrl);
+      setGeneratedResults(results); setActiveResultIndex(0); setProgressPercent(100);
+      previousUrls.forEach(url => URL.revokeObjectURL(url));
+      toast.success(en ? `Created ${results.length} local image(s)` : `تم إنشاء ${results.length} صورة محلياً`);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const code = error instanceof Error ? error.message : "";
+      const message = code === "LOCAL_GPU_UNSUPPORTED" ? (en ? "Local images require a WebGPU-capable browser and GPU. No cloud request was sent." : "إنشاء الصور المحلي يحتاج متصفح وجهاز يدعم WebGPU؛ ما انرسل أي طلب سحابي.")
+        : code === "LOCAL_MEMORY_INSUFFICIENT" ? (en ? "This device has insufficient memory for the local image model." : "ذاكرة الجهاز ما تكفي لتشغيل نموذج الصور المحلي بأمان.")
+        : code === "LOCAL_STORAGE_INSUFFICIENT" ? (en ? "Free at least 2.6 GB for the local model." : "وفّر مساحة 2.6 جيجابايت على الأقل للنموذج المحلي.")
+        : (en ? "Local generation failed. Check model download, available memory and WebGPU support; your prompt is preserved." : "تعذر التوليد المحلي؛ تأكد من اكتمال تنزيل النموذج والذاكرة ودعم WebGPU، وصفك بقي محفوظ.");
+      setGenerationError(message); toast.error(message);
     } finally {
-      unsubscribe();
-      setIsGenerating(false);
+      abortRef.current = null; setIsGenerating(false);
     }
   };
 
@@ -269,21 +198,22 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
           img.src = imageUrl;
         });
       }
-      const file = new File([blob], `${name}_${Date.now()}.${outputFormat}`, { type: blob.type || `image/${outputFormat}` });
-      await addFiles([file]);
-      return true;
+      const file = new File([blob], `${name}_${Date.now()}.${blob.type.split("/")[1] || "png"}`, { type: blob.type || "image/png" });
+      const added = await addFiles([file]);
+      return added[0]?.url ?? null;
     } catch (e) {
       console.error("Failed to add generated image to media context:", e);
-      return false;
+      return null;
     }
   };
 
   // Action Handlers
   const handleUseInPhotoEditor = async (imageUrl: string) => {
     playSfx("pop");
-    await saveToMediaLibrary(imageUrl, "FLUX_Photo_Edit");
+    const savedUrl = await saveToMediaLibrary(imageUrl, "AI_Photo_Edit");
+    if (!savedUrl) return;
     if (onOpenPhotoEditor) {
-      onOpenPhotoEditor(imageUrl);
+      onOpenPhotoEditor(savedUrl);
     } else {
       toast.info(en ? "Image added to Photo Editor gallery!" : "تمت إضافة الصورة لمعرض محرر الصور!");
     }
@@ -295,8 +225,8 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
     if (success) {
       toast.success(en ? "Image added to Video Clip library!" : "تمت إضافة الصورة لمقاطع الفيديو!");
     }
-    if (onOpenVideoEditor) {
-      onOpenVideoEditor(imageUrl);
+    if (success && onOpenVideoEditor) {
+      onOpenVideoEditor(success);
     }
   };
 
@@ -304,7 +234,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
     playSfx("click");
     const a = document.createElement("a");
     a.href = imageUrl;
-    a.download = `Vireon_FLUX1_${Date.now()}.${outputFormat}`;
+    a.download = `Vireon_AI_${Date.now()}.${activeResult?.mimeType.split("/")[1] || "png"}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -312,24 +242,13 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
   };
 
   const handleShare = async (imageUrl: string) => {
-    playSfx("click");
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: "FLUX.1 AI Image",
-          text: prompt || "Created with Vireon FLUX.1 AI Engine",
-          url: imageUrl,
-        });
-        return;
-      } catch {
-        // Fallback
-      }
-    }
     try {
-      await navigator.clipboard.writeText(imageUrl);
-      toast.success(en ? "Image URL copied to clipboard!" : "تم نسخ رابط الصورة إلى الحافظة!");
-    } catch {
-      toast.error(en ? "Unable to share" : "تعذر المشاركة");
+      const blob = await (await fetch(imageUrl)).blob();
+      const file = new File([blob], `Vireon_AI.${blob.type.split("/")[1] || "png"}`, { type: blob.type });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ title: "Vireon AI", files: [file] });
+      else handleDownload(imageUrl);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(en ? "Unable to share image" : "تعذر مشاركة الصورة");
     }
   };
 
@@ -346,14 +265,14 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="font-heading text-base font-bold text-foreground">
-                {en ? "FLUX.1 AI Image Generator" : "منشئ الصور الذكي FLUX.1"}
+                {en ? "Local AI Image Generator" : "منشئ الصور المحلي"}
               </h2>
               <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-400 text-[10px] font-extrabold uppercase">
-                BFL FLUX.1
+                SD-Turbo · LOCAL
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              {en ? "High-fidelity Text-to-Image generation powered by Black Forest Labs" : "توليد صور فائقة الدقة والواقعية باستخدام محرك FLUX.1 الرسمية"}
+              {en ? "SD-Turbo · 512px native output" : "SD-Turbo · الدقة الأصلية 512 بكسل"}
             </p>
           </div>
         </div>
@@ -396,7 +315,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
                     ) : (
                       <Sparkles className="w-3 h-3 text-amber-300" />
                     )}
-                    <span>{en ? "Optimize & Translate" : "تحسين وترجمة"}</span>
+                    <span>{en ? "Refine prompt" : "تحسين الوصف"}</span>
                   </button>
                 )}
                 <button
@@ -430,8 +349,8 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
                 <Globe className="w-4 h-4 shrink-0 text-purple-400" />
                 <span>
                   {en
-                    ? "Arabic script detected: Will auto-translate to English and append 4K clarity modifiers for optimal model rendering."
-                    : "تم رصد نص باللغة العربية: سيتم تحويله تلقائياً إلى الإنجليزية مع إضافة محسنات الدقة (4K, High Quality, Sharp Focus) لضمان أعلى جودة للصورة."}
+                    ? "Arabic translation runs locally after downloading the translation model."
+                    : "ترجمة الوصف العربي تجري محلياً بعد تنزيل نموذج الترجمة."}
                 </span>
               </div>
             )}
@@ -451,7 +370,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
                     </span>
                   ) : (
                     <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-[10px] font-semibold text-purple-400">
-                      {en ? "4K Enhanced" : "معزز بالدقة العالية"}
+                      {en ? "Refined" : "وصف محسّن"}
                     </span>
                   )}
                 </div>
@@ -567,7 +486,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
           {/* Aspect Ratio Selector */}
           <div>
             <label className="text-xs font-bold text-foreground block mb-1.5">
-              📐 {en ? "Aspect Ratio & Dimensions" : "أبعاد الصورة ونسبة العرض"}
+              📐 {en ? "Aspect Ratio (center crop)" : "نسبة الأبعاد (قص من الوسط)"}
             </label>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
               {ASPECT_RATIOS.map((ar) => (
@@ -595,7 +514,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
           <div className="flex items-center justify-between p-3 rounded-2xl bg-secondary/30 border border-border">
             <div>
               <span className="text-xs font-bold text-foreground block">{en ? "Image Generation Count" : "عدد الصور المتولدة"}</span>
-              <span className="text-[10px] text-muted-foreground">{en ? "Generate multiple variations at once" : "توليد عدة تنويعات متزامنة"}</span>
+              <span className="text-[10px] text-muted-foreground">{en ? "Generate variations sequentially" : "توليد تنويعات بالتتابع"}</span>
             </div>
             <div className="flex gap-1.5">
               {[1, 2, 3, 4].map((cnt) => (
@@ -629,61 +548,12 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
               <span>
                 {showAdvanced
                   ? en ? "Hide Advanced Settings" : "إخفاء الإعدادات المتقدمة"
-                  : en ? "Show Advanced Settings (Seed, Steps, Guidance)" : "عرض الإعدادات المتقدمة (الخطوات، الإرشادات)"}
+                  : en ? "Show Advanced Settings (Seed, Format)" : "عرض الإعدادات المتقدمة (البذرة، الصيغة)"}
               </span>
             </button>
 
             {showAdvanced && (
               <div className="mt-2.5 p-3.5 rounded-2xl bg-secondary/30 border border-border space-y-3 animate-fade-in">
-                {/* Negative Prompt */}
-                <div>
-                  <label className="text-[11px] font-bold text-foreground block mb-1">
-                    {en ? "Negative Prompt (What to exclude)" : "الوصف السلبي (استبعاد عناصر)"}
-                  </label>
-                  <input
-                    type="text"
-                    value={negativePrompt}
-                    onChange={(e) => setNegativePrompt(e.target.value)}
-                    placeholder={en ? "e.g. blur, low quality, noise, watermark" : "مثال: تشويش، نص، جودة منخفضة"}
-                    className="w-full rounded-xl bg-card border border-border px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-purple-500"
-                  />
-                </div>
-
-                {/* Guidance & Steps Sliders */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold text-foreground mb-1">
-                      <span>{en ? "Guidance Scale:" : "قوة التوجيه:"}</span>
-                      <span className="text-purple-400">{guidanceScale}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="1.5"
-                      max="10.0"
-                      step="0.5"
-                      value={guidanceScale}
-                      onChange={(e) => setGuidanceScale(parseFloat(e.target.value))}
-                      className="w-full accent-purple-500 cursor-pointer"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold text-foreground mb-1">
-                      <span>{en ? "Inference Steps:" : "عدد الخطوات:"}</span>
-                      <span className="text-purple-400">{steps}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="1"
-                      max="50"
-                      step="1"
-                      value={steps}
-                      onChange={(e) => setSteps(parseInt(e.target.value, 10))}
-                      className="w-full accent-purple-500 cursor-pointer"
-                    />
-                  </div>
-                </div>
-
                 {/* Output Format & Seed */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -718,25 +588,15 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
             )}
           </div>
 
-          {/* Generate Button */}
-          <button
-            type="button"
-            onClick={handleGenerate}
-            disabled={isGenerating || !prompt.trim()}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 text-white font-extrabold text-xs shadow-xl shadow-purple-500/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 active:scale-98 transition-all"
-          >
-            {isGenerating ? (
-              <>
-                <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>{en ? "FLUX.1 Neural Synthesis..." : "جاري توليد الصورة بمحرك FLUX.1..."}</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4 text-amber-200" />
-                <span>{en ? `Generate FLUX.1 Image (${batchCount})` : `توليد الصور باستخدام FLUX.1 (${batchCount})`}</span>
-              </>
-            )}
-          </button>
+          <label className="flex items-start gap-2 text-xs text-muted-foreground">
+            <Checkbox checked={downloadConsent} onCheckedChange={value => setDownloadConsent(value === true)} disabled={isGenerating} />
+            <span>{en ? "Allow the initial model download (~2.4 GB; Arabic translation may need another download). Requires WebGPU and sufficient memory. Later generation runs locally from cache." : "أوافق على تنزيل النموذج أول مرة (حوالي 2.4 جيجابايت؛ الترجمة العربية قد تحتاج تنزيلاً إضافياً). يتطلب WebGPU وذاكرة كافية، وبعد التنزيل يعمل محلياً من الملفات المحفوظة."}</span>
+          </label>
+          <Button onClick={handleGenerate} disabled={isGenerating || !prompt.trim() || !downloadConsent} className="w-full gap-2">
+            {isGenerating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+            {isGenerating ? (en ? "Generating locally..." : "جاري التوليد محلياً...") : (en ? `Generate local images (${batchCount})` : `إنشاء صور محلياً (${batchCount})`)}
+          </Button>
+          {isGenerating && <Button variant="outline" onClick={() => abortRef.current?.abort()} className="w-full gap-2"><X className="w-4 h-4" />{en ? "Cancel" : "إلغاء"}</Button>}
         </div>
 
         {/* Right Column: Output Preview & Actions */}
@@ -754,10 +614,10 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
                   <RefreshCw className="w-8 h-8 text-purple-400 animate-spin" />
                 </div>
                 <h4 className="font-bold text-sm text-foreground mb-1">
-                  {progressStage || (en ? "Synthesizing FLUX.1 Latent Layers..." : "جاري المعالجة بواسطة FLUX.1...")}
+                  {progressStage || (en ? "Generating locally..." : "جاري التوليد محلياً...")}
                 </h4>
                 <p className="text-[11px] text-muted-foreground mb-4">
-                  {en ? "Black Forest Labs FLUX.1 Neural Engine" : "معالجة عصبونية فائقة الجودة من Black Forest Labs"}
+                  {en ? "SD-Turbo · on device" : "SD-Turbo · على جهازك"}
                 </p>
 
                 {/* Progress Bar */}
@@ -782,8 +642,8 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
                 </h4>
                 <p className="text-xs text-muted-foreground max-w-sm mb-4 leading-relaxed">
                   {generationError || (en
-                    ? "The synthesis server returned an unreadable response or timed out. Click below to retry immediately with enhanced parameters."
-                    : "واجه خادم التوليد مهلة مؤقتة أو استجابة غير مكتملة. اضغط على الزر أدناه لإعادة المحاولة فوراً.")}
+                    ? "The local image could not be decoded."
+                    : "تعذر قراءة الصورة المحلية الناتجة.")}
                 </p>
                 <div className="flex items-center gap-2">
                   <button
@@ -916,18 +776,18 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
             )}
 
             {/* Empty State placeholder */}
-            {!isGenerating && !activeResult && (
+            {!isGenerating && !activeResult && !generationError && (
               <div className="flex-1 min-h-[260px] rounded-2xl border-2 border-dashed border-border bg-secondary/20 p-6 flex flex-col items-center justify-center text-center">
                 <div className="w-14 h-14 rounded-2xl bg-purple-500/10 flex items-center justify-center mb-3">
                   <Sparkles className="w-7 h-7 text-purple-400" />
                 </div>
                 <h4 className="font-bold text-xs text-foreground mb-1">
-                  {en ? "Ready to Create with FLUX.1" : "جاهز للتوليد باستخدام FLUX.1"}
+                  {en ? "SD-Turbo" : "SD-Turbo"}
                 </h4>
                 <p className="text-[10px] text-muted-foreground max-w-xs">
                   {en
-                    ? "Enter your text prompt on the left and hit generate to synthesize high-resolution images instantly."
-                    : "اكتب وصف الصورة في الخانة اليسرى واضغط زر التوليد لبدء الإنتاج الفوري."}
+                    ? "512 × 512"
+                    : "512 × 512"}
                 </p>
               </div>
             )}

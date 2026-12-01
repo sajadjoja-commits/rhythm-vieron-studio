@@ -8,3 +8,5 @@
 - Render motion layers through the shared canvas drawing utility in preview and export; timeline time, not wall-clock time, drives animation.
 - The local motion director extracts bounded frames and delegates visual scoring to the existing video-analysis worker; failed analysis never replaces layers with fabricated scores.
 - Smart montage results carry motion overlays, and every template application path consumes them alongside filters and VFX.
+- Resolve legacy and generated browser-client imports to the environment-configured Cloud client through identical build/test aliases; managed integration files remain untouched and all auth consumers share one session.
+- Generate images only in a dedicated on-device WebGPU worker using the diffusion library; downloads require explicit consent, unsupported devices fail without cloud fallback, and native output dimensions remain truthful.

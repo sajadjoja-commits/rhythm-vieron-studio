@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { lovable } from "@/integrations/lovable";
+import { Button } from "@/components/ui/button";
 import {
   Loader2,
   LogIn,
@@ -251,96 +253,24 @@ const AuthScreen = ({ onGuestLogin, onLoginSuccess }: AuthScreenProps) => {
     }
   };
 
-  const handleGoogle = async () => {
-    if (busy) {
-      console.log("[OAuth Audit Step 1] handleGoogle triggered but busy=true, aborting.");
-      return;
-    }
-    console.log("[OAuth Audit Step 1] handleGoogle initiated. Platform isNative:", Capacitor.isNativePlatform());
+  const handleSocial = async (provider: "google" | "lovable") => {
+    if (busy) return;
     setGoogleLoading(true);
     try {
-      const isNative = Capacitor.isNativePlatform();
-
-      if (isNative) {
-        const redirectUrl = "vireon://auth-callback";
-        console.log("[OAuth Audit Step 1.1] Native platform detected. Calling supabase.auth.signInWithOAuth with redirectTo:", redirectUrl);
-        
-        const { data, error } = await supabase.auth.signInWithOAuth({
-          provider: "google",
-          options: {
-            redirectTo: redirectUrl,
-            skipBrowserRedirect: true,
-            queryParams: {
-              access_type: "offline",
-              prompt: "select_account",
-            },
-          },
-        });
-
-        if (error) {
-          console.error("[OAuth Audit Step 1.ERR] Supabase signInWithOAuth returned error:", error);
-          throw error;
-        }
-
-        console.log("[OAuth Audit Step 2] Supabase signInWithOAuth returned URL:", data?.url);
-        if (data?.url) {
-          console.log("[OAuth Audit Step 2.1] Opening Chrome Custom Tab / System Browser via Browser.open()...");
-          await Browser.open({ url: data.url });
-          console.log("[OAuth Audit Step 2.2] Browser.open call executed successfully. Awaiting user interaction in Browser...");
-        } else {
-          console.warn("[OAuth Audit Step 2.WARN] No URL in signInWithOAuth response data!");
-        }
+      if (Capacitor.isNativePlatform()) {
+        if (provider !== "google") throw new Error(en ? "Use Google on the Android app" : "استخدم تسجيل Google بتطبيق أندرويد");
+        const { data, error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: "vireon://auth-callback", skipBrowserRedirect: true, queryParams: { prompt: "select_account" } } });
+        if (error) throw error;
+        if (!data.url) throw new Error("Sign-in could not start");
+        await Browser.open({ url: data.url });
       } else {
-        const redirectUrl = `${window.location.origin}/`;
-        console.log("[OAuth Audit Step 1.WEB] Web platform detected. Calling signInWithOAuth with redirectTo:", redirectUrl);
-        
-        const { data, error } = await supabase.auth.signInWithOAuth({
-          provider: "google",
-          options: {
-            redirectTo: redirectUrl,
-            skipBrowserRedirect: false,
-            queryParams: {
-              access_type: "offline",
-              prompt: "select_account",
-            },
-          },
-        });
-
-        if (error) {
-          console.error("[OAuth Audit Step 1.WEB_ERR] Supabase signInWithOAuth returned error:", error);
-          throw error;
-        }
-
-        console.log("[OAuth Audit Step 2.WEB] Web signInWithOAuth data URL:", data?.url);
-        if (data?.url) {
-          window.location.href = data.url;
-        }
+        const result = await lovable.auth.signInWithOAuth(provider, { redirect_uri: window.location.origin });
+        if (result.error) throw result.error;
+        if (!result.redirected) onLoginSuccess?.();
       }
-    } catch (error: any) {
-      console.error("[OAuth Audit Step 1.EX] Google Auth Exception caught:", error);
-      const msg = String(error?.message || error || "").toLowerCase();
-      if (msg.includes("browser") && msg.includes("not implemented")) {
-        console.log("[OAuth Audit Step 1.FALLBACK] Browser plugin not implemented fallback triggered.");
-        try {
-          const { data } = await supabase.auth.signInWithOAuth({
-            provider: "google",
-            options: {
-              redirectTo: `${window.location.origin}/`,
-              skipBrowserRedirect: false,
-            },
-          });
-          if (data?.url) window.location.href = data.url;
-        } catch (e) {
-          toast.error(friendlyError(e));
-        }
-      } else {
-        toast.error(friendlyError(error));
-      }
-    } finally {
-      setTimeout(() => {
-        setGoogleLoading(false);
-      }, 5000);
-    }
+    } catch (error) {
+      toast.error(friendlyError(error));
+    } finally { setGoogleLoading(false); }
   };
 
   return (
@@ -393,7 +323,7 @@ const AuthScreen = ({ onGuestLogin, onLoginSuccess }: AuthScreenProps) => {
         {/* Google Auth Button */}
         <button
           type="button"
-          onClick={handleGoogle}
+          onClick={() => handleSocial("google")}
           disabled={busy}
           className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-white text-gray-900 font-bold text-sm border border-gray-200 hover:bg-gray-50 disabled:opacity-50 transition-all active:scale-[0.98] shadow-sm"
         >
@@ -404,6 +334,8 @@ const AuthScreen = ({ onGuestLogin, onLoginSuccess }: AuthScreenProps) => {
           )}
           <span>{googleLoading ? (en ? "Opening Google..." : "جارٍ فتح Google...") : t("auth.signInGoogle")}</span>
         </button>
+
+        {!Capacitor.isNativePlatform() && <Button variant="outline" disabled={busy} onClick={() => handleSocial("lovable")} className="w-full gap-2"><LogIn className="w-4 h-4" />{en ? "Sign in with Lovable" : "تسجيل الدخول مع لوفبل"}</Button>}
 
         <div className="flex items-center gap-3">
           <div className="flex-1 h-px bg-border/80" />

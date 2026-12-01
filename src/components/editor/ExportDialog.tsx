@@ -1504,7 +1504,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       // Draw Active Sticker/Image/Video Overlays with Preview-Matching Scale & Bounding
       for (let oi = 0; oi < overlays.length; oi++) {
         const o = overlays[oi];
-        if (elapsed < o.start || elapsed > o.end) continue;
+        if (elapsed < o.start || elapsed >= o.end) continue;
         if (o.type === "motion" && o.motion) {
           const base = motionBaseSize(o.motion);
           const drawW = base.w / previewW * exportWidth * (o.scale ?? 1);

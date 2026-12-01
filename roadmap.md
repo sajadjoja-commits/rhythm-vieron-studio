@@ -11,3 +11,9 @@
 - [ ] Script/video director and editable local motion library
 - [ ] Smart template integration
 - [ ] Tests and real-video preview/export verification
+
+## Application completion
+- [ ] Verify Lovable Cloud connection while retaining device-only project saving
+- [ ] Replace cloud image generation with genuine on-device inference
+- [ ] Resolve legacy cloud asset references
+- [ ] Run focused tests and real-video motion preview/export verification

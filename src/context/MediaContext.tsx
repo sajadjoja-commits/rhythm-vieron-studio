@@ -1466,9 +1466,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       setClips((prev) => prev.map((c, i) => (i === 0 ? c : { ...c, transitionIn: { type: tpl.transition, duration: transitionDuration } })));
     }
     setCaptionStyle((s) => ({ ...s, ...style.captionStyle }));
-    if (style.overlays.length) {
-      setOverlays((prev) => [...prev.filter((o) => !o.id.startsWith("tplmg-")), ...style.overlays]);
-    }
+    setOverlays((prev) => [...prev.filter((o) => !o.id.startsWith("tplmg-")), ...style.overlays]);
     if (tpl.segmentSec > 0) {
       const beats: number[] = [];
       for (let t = tpl.segmentSec; t < dur - 0.2; t += tpl.segmentSec) beats.push(t);

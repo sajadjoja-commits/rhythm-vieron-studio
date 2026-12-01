@@ -13,6 +13,10 @@ export default defineConfig({
     exclude: ["src/services/packaging/__tests__/packagingVerification.test.ts"],
   },
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: {
+      "@/integrations/supabase/client": path.resolve(__dirname, "./src/lib/cloudClient.ts"),
+      "../supabase/client": path.resolve(__dirname, "./src/lib/cloudClient.ts"),
+      "@": path.resolve(__dirname, "./src"),
+    },
   },
 });
