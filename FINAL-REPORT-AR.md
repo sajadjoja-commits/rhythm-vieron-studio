@@ -1,6 +1,8 @@
 # التقرير النهائي — إصلاح VIERON وتحويله إلى تطبيق أندرويد أصلي
 
-> الفرع: `vieron/native-android-repair` — آخر كوميت: `e131c80`
+> الفرع: `vieron/native-android-repair` — آخر كوميت: `e091ccc`
+> الفرع مرفوع على GitHub، ورابط فتح Pull Request:
+> https://github.com/sajadjoja-commits/rhythm-vieron-studio/pull/new/vieron/native-android-repair
 > لم يتم تعديل `main` إطلاقاً.
 > تاريخ التنفيذ: 2026-12-01
 
