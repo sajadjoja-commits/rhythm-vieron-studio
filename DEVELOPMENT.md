@@ -88,25 +88,23 @@ npm run build
 
 #### الخطوة 1: تثبيت Capacitor
 ```bash
-npm install @capacitor/core @capacitor/cli
-npm install @capacitor/android @capacitor/ios
+# Capacitor has been removed from this project.
+# Use: npm run build:android  (see ANDROID-NATIVE.md)
 ```
 
 #### الخطوة 2: بناء التطبيق
 ```bash
 npm run build
-npx cap add android
-npx cap add ios
-npx cap sync
+npm run sync:android
 ```
 
 #### الخطوة 3: فتح في Android Studio أو Xcode
 ```bash
 # للأندرويد
-npx cap open android
+# open the android/ folder in Android Studio
 
 # لـ iOS
-npx cap open ios
+# iOS is not part of the native shell
 ```
 
 ## ملفات التكوين الجديدة
