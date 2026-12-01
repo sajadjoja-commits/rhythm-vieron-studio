@@ -417,16 +417,12 @@ describe("Project State Performance & Storage Integrity Suite", () => {
   });
 
   // --------------------------------------------------------------------------
-  // (هـ) Cloud sync rate-limited to max once per 20s across 10 consecutive edits
+  // (هـ) Projects stay local: editing never writes project rows to Supabase
   // --------------------------------------------------------------------------
-  it("(هـ) should upload to Supabase at most once per 20 seconds across 10 consecutive edits and skip unchanged content", async () => {
+  it("(هـ) should keep project edits in IndexedDB and never write project rows to Supabase", async () => {
     vi.useFakeTimers();
 
     const upsertMock = vi.fn().mockResolvedValue({ error: null });
-    vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
-      data: { session: { user: { id: "user-1" } } as any },
-      error: null,
-    });
     vi.spyOn(supabase, "from").mockImplementation((table: string) => {
       if (table === "projects") {
         return { upsert: upsertMock } as any;
@@ -463,32 +459,21 @@ describe("Project State Performance & Storage Integrity Suite", () => {
       });
     }
 
-    // Within the first 10 seconds, trailing 20s cloud sync has not fired yet (0 uploads so far)
+    // The project is saved locally in IndexedDB with the latest edit.
     expect(upsertMock).toHaveBeenCalledTimes(0);
+    const savedProj = idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId);
+    expect(savedProj).toBeDefined();
+    expect(savedProj.name).toBe("Edit #10");
 
-    // Advance remaining time to reach the 20s window
+    // Advancing past the old 20s cloud window must not upload anything.
     await act(async () => {
       vi.advanceTimersByTime(11_000);
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(upsertMock).toHaveBeenCalledTimes(0);
 
-    // Exactly 1 cloud upload occurred across all 10 edits, carrying the latest state ("Edit #10")
-    expect(upsertMock).toHaveBeenCalledTimes(1);
-    expect(upsertMock.mock.calls[0][0].name).toBe("Edit #10");
-
-    // Re-triggering local save with identical content should NOT trigger another cloud upload
-    act(() => {
-      ctxRef!.setProjectName("Edit #10");
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(21_000);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(upsertMock).toHaveBeenCalledTimes(1);
-
-    // Changing content and firing pagehide flushes immediately without waiting 20s
+    // Pagehide must not trigger a cloud upload either.
     act(() => {
       ctxRef!.setProjectName("Before Exit");
     });
@@ -497,8 +482,7 @@ describe("Project State Performance & Storage Integrity Suite", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(upsertMock).toHaveBeenCalledTimes(2);
-    expect(upsertMock.mock.calls[1][0].name).toBe("Before Exit");
+    expect(upsertMock).toHaveBeenCalledTimes(0);
   });
 
   // --------------------------------------------------------------------------

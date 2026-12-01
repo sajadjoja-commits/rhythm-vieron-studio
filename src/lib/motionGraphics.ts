@@ -295,7 +295,7 @@ export const MOTION_PRESETS: MotionPreset[] = [
       ctx.globalAlpha = envelope(t, d, 0.5);
       const a = t * 1.2, b = t * 0.8, size = w * 0.26 * easeBack(clamp(t / 0.6));
       const V = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]].map(([x,y,z]) => {
-        let X = x * Math.cos(a) - z * Math.sin(a); let Z = x * Math.sin(a) + z * Math.cos(a);
+        const X = x * Math.cos(a) - z * Math.sin(a); let Z = x * Math.sin(a) + z * Math.cos(a);
         const Y = y * Math.cos(b) - Z * Math.sin(b); Z = y * Math.sin(b) + Z * Math.cos(b);
         const p = 3 / (3 + Z); return [w / 2 + X * size * p, h / 2 + Y * size * p, Z];
       });
