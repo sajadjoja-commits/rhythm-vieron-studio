@@ -785,6 +785,7 @@ export const ALL_NATIVE_PLUGINS = [
   "VireonApp",
   "VireonSystem",
   "VireonProjects",
+  "VireonEditor",
 ] as const;
 
 export default Capacitor;

@@ -1,291 +1,351 @@
 package com.vireon.ai
 
+import android.Manifest
 import android.content.Intent
-import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Native Android launcher.
+ * Native Android launcher and navigation shell.
  *
- * Shows real device capabilities and the saved-project index that the shared
- * web editor mirrors through `VireonProjects`. It does not own project content:
- * tapping a project opens the editor, which loads the real project from
- * IndexedDB. If the index is empty, the empty state is shown instead of fake
- * rows.
+ * Hosts the five bottom destinations (Home / Create / Media / Studio / Settings)
+ * plus the four Studio children (Effects / Audio / AI / Export). Screens
+ * delegate every real action back to the host, which either opens the real web
+ * editor through the bridge or triggers the native permission/import flows.
+ *
+ * Project content is never owned here: project rows come from the native
+ * metadata index, and the editor itself keeps owning content in IndexedDB.
  */
-class LauncherActivity : AppCompatActivity() {
+class LauncherActivity : AppCompatActivity(), VireonHost {
 
     companion object {
-        /** Keep the launcher fast; the full list stays in the web Projects screen. */
-        private const val MAX_VISIBLE_PROJECTS = 50
+        const val EXTRA_DESTINATION = "com.vireon.ai.extra.DESTINATION"
     }
 
-    private lateinit var projectList: LinearLayout
-    private lateinit var emptyProjects: View
-    private lateinit var projectCount: TextView
-    private lateinit var deviceTitle: TextView
-    private lateinit var deviceDetail: TextView
-    private lateinit var storageDetail: TextView
+    private lateinit var topBar: LinearLayout
+    private lateinit var topTitle: TextView
+    private lateinit var topSubtitle: TextView
+    private lateinit var btnBack: ImageButton
+    private lateinit var btnTopAction: ImageButton
+    private lateinit var screenContainer: FrameLayout
+    private lateinit var bottomNav: BottomNavigationView
+
+    private var current: Destination = Destination.HOME
+    private var currentScreen: ShellScreen? = null
+    private var navigationInProgress = false
 
     private val indexStore by lazy {
         ProjectIndexStore(File(filesDir, "projects/index.json"))
     }
 
+    private val mediaPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            val ok = granted.values.all { it }
+            if (ok) {
+                refreshCurrentScreen()
+            } else {
+                notify(getString(R.string.action_continue))
+            }
+        }
+
+    private var pendingMediaPick = false
+    private var mediaPickHandler: ((List<Uri>) -> Unit)? = null
+
+    private val multipleDocumentPicker =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            val handler = mediaPickHandler
+            pendingMediaPick = false
+            mediaPickHandler = null
+            handler?.invoke(uris ?: emptyList())
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        EditorPrefs.applyTheme(this)
+        EditorPrefs.applyLanguage(this)
         setContentView(R.layout.activity_launcher)
         applySystemBars()
 
-        projectList = findViewById(R.id.projectList)
-        emptyProjects = findViewById(R.id.emptyProjects)
-        projectCount = findViewById(R.id.projectCount)
-        deviceTitle = findViewById(R.id.deviceTitle)
-        deviceDetail = findViewById(R.id.deviceDetail)
-        storageDetail = findViewById(R.id.storageDetail)
+        topBar = findViewById(R.id.topBar)
+        topTitle = findViewById(R.id.topTitle)
+        topSubtitle = findViewById(R.id.topSubtitle)
+        btnBack = findViewById(R.id.btnBack)
+        btnTopAction = findViewById(R.id.btnTopAction)
+        screenContainer = findViewById(R.id.screenContainer)
+        bottomNav = findViewById(R.id.bottomNav)
 
-        findViewById<MaterialButton>(R.id.btnNewProject).setOnClickListener { openNewProject() }
-        findViewById<MaterialButton>(R.id.btnOpenLast).setOnClickListener { openMostRecentOrNew() }
-        findViewById<MaterialButton>(R.id.btnRefresh).setOnClickListener { renderProjects() }
+        bottomNav.setOnItemSelectedListener { item ->
+            if (navigationInProgress) return@setOnItemSelectedListener true
+            val destination = when (item.itemId) {
+                R.id.nav_home -> Destination.HOME
+                R.id.nav_create -> Destination.CREATE
+                R.id.nav_media -> Destination.MEDIA
+                R.id.nav_studio -> Destination.STUDIO
+                R.id.nav_settings -> Destination.SETTINGS
+                else -> return@setOnItemSelectedListener false
+            }
+            navigateTo(destination)
+            true
+        }
 
-        renderCapabilities()
+        btnBack.setOnClickListener {
+            if (NavModel.isStudioChild(current)) navigateTo(Destination.STUDIO) else navigateTo(Destination.HOME)
+        }
+        btnTopAction.setOnClickListener {
+            when (current) {
+                Destination.HOME -> refreshCurrentScreen()
+                Destination.MEDIA -> requestMediaPermission()
+                else -> {}
+            }
+        }
+
+        val startDestination = intent?.getIntExtra(EXTRA_DESTINATION, Destination.HOME.ordinal)
+            ?.let { raw -> if (raw in Destination.values().indices) Destination.values()[raw] else Destination.HOME }
+            ?: Destination.HOME
+        navigateTo(startDestination)
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (NavModel.isStudioChild(current)) {
+                        navigateTo(Destination.STUDIO)
+                    } else if (current != Destination.HOME) {
+                        navigateTo(Destination.HOME)
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        )
     }
 
     override fun onResume() {
         super.onResume()
-        // The editor may have autosaved while this activity was stopped.
-        renderProjects()
+        currentScreen?.onResume()
+    }
+
+    override fun onStop() {
+        super.onStop()
     }
 
     /* ------------------------------------------------------------------ */
-    /* Capabilities                                                       */
+    /* VireonHost                                                         */
     /* ------------------------------------------------------------------ */
 
-    private fun renderCapabilities() {
-        val info = CapabilityReporter.describe(this)
-        val capabilities = info.optJSONObject("capabilities")
-        val device = capabilities?.optJSONObject("device")
-        val storage = capabilities?.optJSONObject("storage")
-
-        val model = listOf(Build.MANUFACTURER, Build.MODEL)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-            .ifBlank { getString(R.string.launcher_device_unknown) }
-
-        deviceTitle.text = model
-
-        val protocol = info.optInt("protocolVersion", 0)
-        val tier = device?.optString("performanceTier").orEmpty().ifBlank { "unknown" }
-        val cores = device?.optInt("cpuCores", 0) ?: 0
-        val availableMb = device?.optLong("availableMemoryMB", 0L) ?: 0L
-        val totalMb = device?.optLong("totalMemoryMB", 0L) ?: 0L
-
-        deviceDetail.text = buildString {
-            append(getString(R.string.launcher_protocol))
-            append(": v")
-            append(protocol)
-            append("  |  ")
-            append(getString(R.string.launcher_tier))
-            append(": ")
-            append(tier)
-            append('\n')
-            append(getString(R.string.launcher_memory))
-            append(": ")
-            append(formatBytes(availableMb * 1024L * 1024L))
-            append(" / ")
-            append(formatBytes(totalMb * 1024L * 1024L))
-            if (cores > 0) {
-                append("  |  ")
-                append(cores)
-                append(" cores")
-            }
-        }
-
-        val freeBytes = storage?.optLong("freeBytes", 0L) ?: 0L
-        val totalBytes = storage?.optLong("totalBytes", 0L) ?: 0L
-        storageDetail.text = buildString {
-            append(getString(R.string.launcher_storage))
-            append(": ")
-            append(formatBytes(freeBytes))
-            append(" / ")
-            append(formatBytes(totalBytes))
-        }
+    override fun navigate(destination: Destination) {
+        navigateTo(destination)
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Projects                                                           */
-    /* ------------------------------------------------------------------ */
-
-    private fun renderProjects() {
-        val projects = try {
-            indexStore.read()
-        } catch (_: Exception) {
-            JSONArray()
-        }
-
-        projectCount.text = getString(R.string.launcher_project_count, projects.length())
-        projectList.removeAllViews()
-
-        if (projects.length() == 0) {
-            emptyProjects.visibility = View.VISIBLE
+    override fun openProject(
+        projectId: String,
+        panel: String?,
+        export: Boolean,
+        quality: Int?,
+        fps: Int?
+    ) {
+        if (!MainActivity.isValidProjectId(projectId)) {
+            notify(getString(R.string.launcher_untitled))
             return
         }
-        emptyProjects.visibility = View.GONE
-
-        val visibleCount = minOf(projects.length(), MAX_VISIBLE_PROJECTS)
-        for (i in 0 until visibleCount) {
-            val project = projects.optJSONObject(i) ?: continue
-            projectList.addView(buildProjectCard(project))
-        }
+        val intent = Intent(this, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_PROJECT_ID, projectId.trim())
+            .putExtra(MainActivity.EXTRA_OPEN_EDITOR, true)
+        panel?.let { intent.putExtra(MainActivity.EXTRA_PANEL, it) }
+        export?.let { intent.putExtra(MainActivity.EXTRA_EXPORT, true) }
+        quality?.let { intent.putExtra(MainActivity.EXTRA_EXPORT_QUALITY, it) }
+        fps?.let { intent.putExtra(MainActivity.EXTRA_EXPORT_FPS, it) }
+        startActivity(intent)
     }
 
-    private fun buildProjectCard(project: JSONObject): View {
-        val id = project.optString("id")
-        val name = project.optString("name").ifBlank { getString(R.string.launcher_untitled) }
-        val duration = project.optDouble("duration", 0.0)
-        val updatedAt = project.optLong("updatedAt", 0L)
+    override fun createProject(
+        name: String?,
+        config: CreationConfig,
+        panel: String?,
+        export: Boolean,
+        quality: Int?,
+        fps: Int?
+    ) {
+        val query = CreationConfig.buildQuery(name, config) +
+            (panel?.let { "&panel=" + android.net.Uri.encode(it) } ?: "") +
+            (export?.let { "&export=1" } ?: "")
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_LAUNCH_QUERY, query)
+        )
+    }
 
-        val card = MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-            setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_bg))
-            setStrokeColor(ContextCompat.getColor(context, R.color.card_border))
-            strokeWidth = dp(1)
-            radius = dp(18).toFloat()
-            cardElevation = 0f
-            isClickable = true
-            isFocusable = true
-            contentDescription = name
-            setOnClickListener { openProject(id) }
+    override fun openEditor(
+        panel: String?,
+        export: Boolean,
+        quality: Int?,
+        fps: Int?
+    ): Boolean {
+        val latest = latestProjectId()
+        if (latest != null) {
+            openProject(latest, panel, export, quality, fps)
+            return true
         }
+        val config = EditorPrefs.creationConfig(this)
+        createProject(null, config, panel, export, quality, fps)
+        return false
+    }
 
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
+    override fun latestProjectId(): String? = try {
+        val projects = indexStore.read()
+        if (projects.length() == 0) null else projects.optJSONObject(0)?.optString("id")
+    } catch (_: Exception) {
+        null
+    }
 
-        val badge = TextView(this).apply {
-            text = name.trim().take(1).uppercase(Locale.getDefault()).ifBlank { "V" }
-            gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(context, R.color.accent_blue))
-            textSize = 17f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(
-                    ColorUtils.setAlphaComponent(
-                        ContextCompat.getColor(context, R.color.accent_blue),
-                        40
-                    )
+    override fun requestMediaPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            mediaPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_AUDIO
                 )
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            )
+        } else {
+            mediaPermissionLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
         }
-
-        val textColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { marginStart = dp(12) }
-        }
-
-        val nameView = TextView(this).apply {
-            text = name
-            setTextColor(ContextCompat.getColor(context, R.color.text_white))
-            textSize = 15f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            maxLines = 2
-        }
-
-        val metaView = TextView(this).apply {
-            text = buildString {
-                append(getString(R.string.launcher_duration, formatDuration(duration)))
-                if (updatedAt > 0) {
-                    append("  |  ")
-                    append(getString(R.string.launcher_last_updated, formatDate(updatedAt)))
-                }
-            }
-            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-            textSize = 11.5f
-            setPadding(0, dp(4), 0, 0)
-        }
-
-        textColumn.addView(nameView)
-        textColumn.addView(metaView)
-
-        val openButton = MaterialButton(
-            this,
-            null,
-            com.google.android.material.R.attr.materialButtonOutlinedStyle
-        ).apply {
-            text = getString(R.string.launcher_open)
-            textSize = 12f
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(dp(14), 0, dp(14), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(38)
-            ).apply { marginStart = dp(10) }
-            setOnClickListener { openProject(id) }
-        }
-
-        row.addView(badge)
-        row.addView(textColumn)
-        row.addView(openButton)
-        card.addView(row)
-        return card
     }
 
-    private fun openMostRecentOrNew() {
-        val projects = try {
-            indexStore.read()
-        } catch (_: Exception) {
-            JSONArray()
+    override fun pickMediaFiles(onPicked: (uris: List<Uri>) -> Unit) {
+        mediaPickHandler = onPicked
+        pendingMediaPick = true
+        val mimeTypes = arrayOf("video/*", "image/*", "audio/*")
+        try {
+            // Multiple selection keeps studio imports predictable.
+            multipleDocumentPicker.launch(mimeTypes)
+        } catch (e: Exception) {
+            pendingMediaPick = false
+            mediaPickHandler = null
         }
-        val mostRecent = projects.optJSONObject(0)
-        val id = mostRecent?.optString("id").orEmpty()
-        if (id.isNotBlank()) openProject(id) else openNewProject()
     }
 
-    private fun openProject(projectId: String) {
-        if (!ProjectIndexStore.isValidId(projectId)) return
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_PROJECT_ID, projectId)
-                .putExtra(MainActivity.EXTRA_OPEN_EDITOR, true)
-        )
+    override fun notify(message: CharSequence) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    override fun onPreferencesChanged(recreate: Boolean) {
+        if (recreate) recreate()
     }
 
-    private fun openNewProject() {
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_NEW_PROJECT, true)
-                .putExtra(MainActivity.EXTRA_OPEN_EDITOR, true)
-        )
+    override fun setEditorBarVisible(visible: Boolean) {
+        EditorPrefs.saveEditorBar(this, visible)
+    }
+
+    override fun refreshCurrentScreen() {
+        val screen = createScreen(current)
+        currentScreen?.onPause()
+        currentScreen = screen
+        screenContainer.removeAllViews()
+        screenContainer.addView(screen.createView())
+        screen.onResume()
     }
 
     /* ------------------------------------------------------------------ */
-    /* Formatting                                                         */
+    /* Navigation                                                         */
     /* ------------------------------------------------------------------ */
+
+    fun navigateTo(destination: Destination) {
+        if (navigationInProgress) return
+        if (destination == current) return
+        navigationInProgress = true
+        try {
+            current = destination
+            showScreen(destination)
+            updateTopBar(destination)
+            val selected = NavModel.owningDestination(destination)
+            if (bottomNav.selectedItemId != menuId(selected)) {
+                bottomNav.selectedItemId = menuId(selected)
+            }
+        } finally {
+            navigationInProgress = false
+        }
+    }
+
+    private fun showScreen(destination: Destination) {
+        val screen = createScreen(destination)
+        currentScreen?.onPause()
+        currentScreen = screen
+        screenContainer.removeAllViews()
+        screenContainer.addView(screen.createView())
+        screen.onResume()
+    }
+
+    private fun createScreen(destination: Destination): ShellScreen = when (destination) {
+        Destination.HOME -> HomeScreen(this, this)
+        Destination.CREATE -> CreateScreen(this, this)
+        Destination.MEDIA -> MediaScreen(this, this)
+        Destination.STUDIO -> StudioScreen(this, this)
+        Destination.EFFECTS -> EffectsScreen(this, this)
+        Destination.AUDIO -> AudioScreen(this, this)
+        Destination.AI -> AiScreen(this, this)
+        Destination.EXPORT -> ExportScreen(this, this)
+        Destination.SETTINGS -> SettingsScreen(this, this)
+    }
+
+    private fun menuId(destination: Destination): Int = when (destination) {
+        Destination.HOME -> R.id.nav_home
+        Destination.CREATE -> R.id.nav_create
+        Destination.MEDIA -> R.id.nav_media
+        Destination.STUDIO, Destination.EFFECTS, Destination.AUDIO, Destination.AI, Destination.EXPORT -> R.id.nav_studio
+        Destination.SETTINGS -> R.id.nav_settings
+    }
+
+    private fun updateTopBar(destination: Destination) {
+        topTitle.text = when (destination) {
+            Destination.HOME -> getString(R.string.screen_home_title)
+            Destination.CREATE -> getString(R.string.screen_create_title)
+            Destination.MEDIA -> getString(R.string.screen_media_title)
+            Destination.STUDIO -> getString(R.string.screen_studio_title)
+            Destination.EFFECTS -> getString(R.string.screen_effects_title)
+            Destination.AUDIO -> getString(R.string.screen_audio_title)
+            Destination.AI -> getString(R.string.screen_ai_title)
+            Destination.EXPORT -> getString(R.string.screen_export_title)
+            Destination.SETTINGS -> getString(R.string.screen_settings_title)
+        }
+        topSubtitle.text = when (destination) {
+            Destination.HOME -> getString(R.string.screen_home_subtitle)
+            Destination.CREATE -> getString(R.string.screen_create_subtitle)
+            Destination.MEDIA -> getString(R.string.screen_media_subtitle)
+            Destination.STUDIO -> getString(R.string.screen_studio_subtitle)
+            Destination.EFFECTS -> getString(R.string.screen_effects_subtitle)
+            Destination.AUDIO -> getString(R.string.screen_audio_subtitle)
+            Destination.AI -> getString(R.string.screen_ai_subtitle)
+            Destination.EXPORT -> getString(R.string.screen_export_subtitle)
+            Destination.SETTINGS -> getString(R.string.screen_settings_subtitle)
+        }
+        btnBack.visibility = if (NavModel.isStudioChild(destination)) View.VISIBLE else View.GONE
+        btnTopAction.visibility = when (destination) {
+            Destination.HOME -> View.VISIBLE
+            Destination.MEDIA -> View.VISIBLE
+            else -> View.GONE
+        }
+        btnTopAction.setOnClickListener {
+            when (current) {
+                Destination.HOME -> refreshCurrentScreen()
+                Destination.MEDIA -> requestMediaPermission()
+                else -> {}
+            }
+        }
+    }
 
     private fun applySystemBars() {
         val background = ContextCompat.getColor(this, R.color.bg_dark)
@@ -295,41 +355,6 @@ class LauncherActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
-    }
-
-    private fun formatDate(epochMs: Long): String = try {
-        DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(epochMs))
-    } catch (_: Exception) {
-        "—"
-    }
-
-    private fun formatDuration(seconds: Double): String {
-        val total = seconds.takeIf { it.isFinite() && it > 0 }?.toLong() ?: 0L
-        val hours = total / 3600
-        val minutes = (total % 3600) / 60
-        val secs = total % 60
-        return if (hours > 0) {
-            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, secs)
-        } else {
-            String.format(Locale.US, "%d:%02d", minutes, secs)
-        }
-    }
-
-    private fun formatBytes(bytes: Long): String {
-        if (bytes <= 0) return "—"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
-        var value = bytes.toDouble()
-        var unit = 0
-        while (value >= 1024.0 && unit < units.lastIndex) {
-            value /= 1024.0
-            unit++
-        }
-        return String.format(
-            Locale.US,
-            if (unit == 0) "%.0f %s" else "%.1f %s",
-            value,
-            units[unit]
-        )
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

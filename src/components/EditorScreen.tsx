@@ -44,12 +44,18 @@ import { VireonLogo } from "@/components/VireonLogo";
 import { ASPECT_RATIOS, findClosestRatioIndex } from "@/lib/aspectRatios";
 import { VideoJobManager, VideoMemoryManager, PreviewIntegrationError } from "@/ai/video";
 import { verifyProcessedVideoSource } from "@/lib/processedVideoPreview";
+import { readLaunchRequest } from "@/lib/native/launchProject";
+import { callNative } from "@/lib/native";
+import { registerEditorCommandHandler, isEditorPanelCommand } from "@/lib/native/editorCommands";
 
 interface EditorScreenProps {
   onBack: () => void;
 }
 
 type Tool = "transition" | "caption" | "music" | "filter" | "vfx" | "ratio" | "overlay" | "speed" | "cover" | "ai" | "keyframe" | "mask" | null;
+
+// Snapshot of the validated native launch query (creation defaults + deep links).
+const NATIVE_LAUNCH = readLaunchRequest();
 
 // Which timeline track is focused — determines which handles are visible
 type FocusedTrack = "video" | "caption" | "audio" | "filter" | "vfx" | "overlay" | null;
@@ -68,8 +74,11 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   const [isFreeformMaskDraw, setIsFreeformMaskDraw] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [showSmartCut, setShowSmartCut] = useState(false);
-  const [activeRatio, setActiveRatio] = useState(0);
-  const [userHasSetRatio, setUserHasSetRatio] = useState(false);
+  const [activeRatio, setActiveRatio] = useState(() => {
+    const idx = ASPECT_RATIOS.findIndex((r) => r.id === NATIVE_LAUNCH.aspect);
+    return idx >= 0 ? idx : 0;
+  });
+  const [userHasSetRatio, setUserHasSetRatio] = useState(NATIVE_LAUNCH.aspect != null);
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [fitMode, setFitMode] = useState<"contain" | "cover" | "blur">("contain");
   const [tool, setTool] = useState<Tool>(null);
@@ -112,6 +121,112 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   const [mediaReady, setMediaReady] = useState(true);
   const [mediaError, setMediaError] = useState(false);
   const overlayDragRef = useRef<{ id: string; startX: number; startY: number; ox: number; oy: number } | null>(null);
+
+  // Native launch deep links: source picker, editor panel and export defaults.
+  const launchedRef = useRef(false);
+  useEffect(() => {
+    if (launchedRef.current) return;
+    launchedRef.current = true;
+    const raf = requestAnimationFrame(() => {
+      const req = NATIVE_LAUNCH;
+      if (req.source === "media") {
+        const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-accept]"));
+        const target =
+          buttons.find((b) => b.dataset.accept === "video") ??
+          buttons.find((b) => b.dataset.accept === "both") ??
+          buttons[0];
+        target?.click();
+        return;
+      }
+      if (req.panel) {
+        if (req.panel === "transition" && clips.length < 2) {
+          toast.error(t("toast.needTwoClips"));
+          return;
+        }
+        if (req.panel === "transition") {
+          setTransitionClipId(clips[1]?.id ?? null);
+        } else {
+          setTransitionClipId(null);
+        }
+        if (req.panel === "music") setFocusedTrack("audio");
+        else if (req.panel === "caption") setFocusedTrack("caption");
+        else if (req.panel === "filter") setFocusedTrack("filter");
+        else if (req.panel === "vfx") setFocusedTrack("vfx");
+        else if (req.panel === "overlay") setFocusedTrack("overlay");
+        else setFocusedTrack("video");
+        setTool(req.panel);
+      }
+      if (req.export) onExport();
+    });
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Native editor chrome: register undo/redo/split/delete/export/play/import and
+  // panel commands so the Android bar and deep links drive the real editor.
+  const editorCommandRef = useRef<(command: string) => boolean>(() => false);
+  useEffect(() => {
+    editorCommandRef.current = (command: string): boolean => {
+      switch (command) {
+        case "undo":
+          undo();
+          return true;
+        case "redo":
+          redo();
+          return true;
+        case "split":
+          handleManualCut();
+          return true;
+        case "delete":
+          handleDeleteItem();
+          return true;
+        case "export":
+          onExport();
+          return true;
+        case "play":
+          togglePlay();
+          return true;
+        case "pause":
+          setIsPlaying(false);
+          return true;
+        case "import": {
+          const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-accept]"));
+          const target =
+            buttons.find((b) => b.dataset.accept === "video") ??
+            buttons.find((b) => b.dataset.accept === "both") ??
+            buttons[0];
+          target?.click();
+          return true;
+        }
+        default: {
+          if (isEditorPanelCommand(command)) {
+            const panel = command.slice("panel:".length) as Tool;
+            if (panel === "transition" && clips.length < 2) {
+              toast.error(t("toast.needTwoClips"));
+              return true;
+            }
+            if (panel === "transition") {
+              setTransitionClipId(clips[1]?.id ?? null);
+            } else {
+              setTransitionClipId(null);
+            }
+            if (panel === "music") setFocusedTrack("audio");
+            else if (panel === "caption") setFocusedTrack("caption");
+            else if (panel === "filter") setFocusedTrack("filter");
+            else if (panel === "vfx") setFocusedTrack("vfx");
+            else if (panel === "overlay") setFocusedTrack("overlay");
+            else setFocusedTrack("video");
+            setTool(panel);
+            return true;
+          }
+          return false;
+        }
+      }
+    };
+    const unregister = registerEditorCommandHandler((command) => editorCommandRef.current(command));
+    return unregister;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Dual-video ping-pong player elements to eliminate gapless buffer pauses across clip transitions
   const videoRefA = useRef<HTMLVideoElement>(null);
@@ -1742,6 +1857,25 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     { id: "ratio", icon: Ratio, label: t("tool.ratio") },
   ];
 
+  // Push real editor state to the native chrome (undo/redo/selection/play).
+  const lastStatePushRef = useRef(0);
+  useEffect(() => {
+    const now = Date.now();
+    if (now - lastStatePushRef.current < 300) return;
+    lastStatePushRef.current = now;
+    const state = {
+      canUndo: canUndo,
+      canRedo: canRedo,
+      hasMedia,
+      hasSelection: Boolean(deletableItem),
+      playing: isPlaying,
+      tool: tool,
+    };
+    callNative("VireonEditor", "reportState", { state }).catch(() => {
+      /* the native bar simply keeps its last known state */
+    });
+  }, [canUndo, canRedo, hasMedia, deletableItem, isPlaying, tool]);
+
   // Immediate manual cut at the playhead — no panel
   const handleManualCut = () => {
     splitTrackAt(focusedTrack || "video", currentTime);
@@ -2885,6 +3019,8 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         onStopPlay={() => setIsPlaying(false)}
         seekToStart={() => seek(0)}
         activeRatio={activeRatio}
+        initialQuality={NATIVE_LAUNCH.exportQuality}
+        initialFps={NATIVE_LAUNCH.exportFps}
       />
 
       {/* Publish Template Dialog */}

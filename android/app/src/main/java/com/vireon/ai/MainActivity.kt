@@ -5,6 +5,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +19,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
@@ -27,6 +29,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
@@ -34,6 +37,11 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_PROJECT_ID = "com.vireon.ai.extra.PROJECT_ID"
         const val EXTRA_NEW_PROJECT = "com.vireon.ai.extra.NEW_PROJECT"
         const val EXTRA_OPEN_EDITOR = "com.vireon.ai.extra.OPEN_EDITOR"
+        const val EXTRA_PANEL = "com.vireon.ai.extra.PANEL"
+        const val EXTRA_EXPORT = "com.vireon.ai.extra.EXPORT"
+        const val EXTRA_EXPORT_QUALITY = "com.vireon.ai.extra.EXPORT_QUALITY"
+        const val EXTRA_EXPORT_FPS = "com.vireon.ai.extra.EXPORT_FPS"
+        const val EXTRA_LAUNCH_QUERY = "com.vireon.ai.extra.LAUNCH_QUERY"
 
         private val PROJECT_ID_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
 
@@ -47,12 +55,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var errorView: LinearLayout
     private lateinit var btnRetry: Button
 
+    private val editorActionButtons = mutableMapOf<String, ImageButton?>()
+
     private lateinit var bridge: VireonBridge
     private lateinit var assetLoader: WebViewAssetLoader
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPickerRequestId: Long = -1L
     private var pendingWebPermission: PermissionRequest? = null
+
+    /** Pushed by the web editor through the VireonEditor bridge plugin. */
+    private var onEditorState: ((String) -> Unit)? = null
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -105,9 +118,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         initViews()
+        buildEditorBar()
         setupWebView()
         setupBackNavigation()
-
         handleLaunchIntent(intent, initial = true)
     }
 
@@ -129,6 +142,87 @@ class MainActivity : AppCompatActivity() {
         }
         super.onDestroy()
     }
+
+    /** Called from the JS bridge when the editor pushes its state. */
+    private fun handleEditorState(json: String) {
+        try {
+            val state = org.json.JSONObject(json)
+            val undoButton = editorActionButtons["undo"]
+            val redoButton = editorActionButtons["redo"]
+            undoButton?.isEnabled = state.optBoolean("canUndo", false)
+            redoButton?.isEnabled = state.optBoolean("canRedo", false)
+            val splitButton = editorActionButtons["split"]
+            splitButton?.isEnabled = state.optBoolean("selected", false)
+            val deleteButton = editorActionButtons["delete"]
+            deleteButton?.isEnabled = state.optBoolean("selected", false)
+            val playButton = editorActionButtons["play"]
+            val pauseButton = editorActionButtons["pause"]
+            val playing = state.optBoolean("playing", false)
+            playButton?.isEnabled = !playing
+            pauseButton?.isEnabled = playing
+        } catch (_: Exception) {
+            // A malformed state payload must never crash the editor chrome.
+        }
+    }
+
+    /** Pushes a real editor command into the web editor (undo/redo/split/delete/export/play, panel:<tool>, import). */
+    fun notifyEditorCommand(command: String) {
+        webView.evaluateJavascript(
+            "window.__vireonEditorCommand && window.__vireonEditorCommand(" + org.json.JSONObject.quote(command) + ");",
+            null
+        )
+    }
+
+    private fun onEditorAction(id: String) {
+        val command = when (id) {
+            "undo" -> "undo"
+            "redo" -> "redo"
+            "split" -> "split"
+            "delete" -> "delete"
+            "export" -> "export"
+            "play" -> "play"
+            "pause" -> "pause"
+            "import" -> "import"
+            else -> "panel:" + id
+        }
+        notifyEditorCommand(command)
+    }
+
+    private fun buildEditorBar() {
+        val bar = findViewById<LinearLayout>(R.id.editorBar)
+        bar.visibility = View.GONE
+        val back = findViewById<ImageButton>(R.id.editorBarBack)
+        back.visibility = View.VISIBLE
+        back.setOnClickListener { finish() }
+        val scroller = findViewById<androidx.core.widget.NestedScrollView>(R.id.editorActionsScroller)
+        val actionsRow = findViewById<LinearLayout>(R.id.editorActions)
+        val playPause = ImageButton(this).apply {
+            contentDescription = getString(R.string.editor_action_ai)
+            setOnClickListener { notifyEditorCommand("play") }
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(2) }
+        }
+        editorActionButtons["play"] = playPause
+        editorActionButtons["pause"] = playPause
+        for (action in EditorPrefs.actions(this)) {
+            val button = ImageButton(this).apply {
+                contentDescription = action.labelEn
+                setImageResource(action.iconRes)
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                isEnabled = false
+                setOnClickListener { onEditorAction(action.id) }
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                }
+            }
+            editorActionButtons[action.id] = button
+            actionsRow.addView(button)
+        }
+        scroller.addView(actionsRow)
+        bar.visibility = if (EditorPrefs.editorBarEnabled(this)) View.VISIBLE else View.GONE
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun initViews() {
         webView = findViewById(R.id.webView)
@@ -182,6 +276,9 @@ class MainActivity : AppCompatActivity() {
         bridge = VireonBridge(this, this) { webView }
         bridge.onOpenMediaPicker = { type, multiple, requestId ->
             launchMediaPicker(type, multiple, requestId)
+        }
+        bridge.onEditorState = { json ->
+            handleEditorState(json)
         }
         webView.addJavascriptInterface(bridge, "VireonNative")
 
@@ -292,6 +389,10 @@ class MainActivity : AppCompatActivity() {
         val projectId = intent.getStringExtra(EXTRA_PROJECT_ID)
         val newProject = intent.getBooleanExtra(EXTRA_NEW_PROJECT, false)
         val openEditor = intent.getBooleanExtra(EXTRA_OPEN_EDITOR, false)
+        val panel = intent.getStringExtra(EXTRA_PANEL)
+        val export = intent.getBooleanExtra(EXTRA_EXPORT, false)
+        val quality = intent.getIntExtra(EXTRA_EXPORT_QUALITY, -1)
+        val fps = intent.getIntExtra(EXTRA_EXPORT_FPS, -1)
 
         if (projectId.isNullOrBlank() && !newProject && !openEditor) {
             if (initial) loadBundledApp()
@@ -309,12 +410,34 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val params = buildList {
-            if (isValidProjectId(projectId)) add("projectId=" + Uri.encode(projectId!!.trim()))
-            if (newProject) add("newProject=1")
-            if (openEditor) add("open=editor")
+        val launchQuery = intent.getStringExtra(EXTRA_LAUNCH_QUERY)
+        if (launchQuery != null) {
+            loadBundledApp(launchQuery)
+            return
         }
-        loadBundledApp(params.joinToString("&"))
+        loadBundledApp(buildLaunchQuery(projectId, newProject, openEditor, panel, export, quality, fps))
+    }
+
+    private fun buildLaunchQuery(
+        projectId: String?,
+        newProject: Boolean,
+        openEditor: Boolean,
+        panel: String?,
+        export: Boolean,
+        quality: Int,
+        fps: Int
+    ): String {
+        val parts = mutableListOf<String>()
+        if (newProject) parts.add("newProject=1")
+        if (openEditor || newProject) parts.add("open=editor")
+        projectId?.let { value ->
+            if (isValidProjectId(value)) parts.add("projectId=" + android.net.Uri.encode(value.trim()))
+        }
+        panel?.let { parts.add("panel=" + android.net.Uri.encode(it)) }
+        if (export) parts.add("export=1")
+        if (quality > 0) parts.add("exportQuality=" + quality)
+        if (fps > 0) parts.add("exportFps=" + fps)
+        return parts.joinToString("&")
     }
 
     private fun isDeepLink(intent: Intent?): Boolean =

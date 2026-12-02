@@ -79,6 +79,9 @@ class VireonBridge(
     /** Set by MainActivity so the picker UI lives in the Activity, not the bridge. */
     var onOpenMediaPicker: ((type: String, multiple: Boolean, requestId: Long) -> Unit)? = null
 
+    /** Set by MainActivity; receives serialized editor state pushed by the web side. */
+    var onEditorState: ((json: String) -> Unit)? = null
+
     /* ------------------------------------------------------------------ */
     /* JS entry points                                                     */
     /* ------------------------------------------------------------------ */
@@ -225,6 +228,14 @@ class VireonBridge(
         evaluateJs("window.__vireonBridge && window.__vireonBridge.event('openEditor', '{}');")
     }
 
+    /** Pushes a real editor command into the web editor (undo/redo/split/delete/export/play, panel:<tool>). */
+    fun notifyEditorCommand(command: String) {
+        evaluateJs(
+            "window.__vireonEditorCommand && window.__vireonEditorCommand(" +
+                JSONObject.quote(command) + ");"
+        )
+    }
+
     /* ------------------------------------------------------------------ */
     /* Dispatch                                                            */
     /* ------------------------------------------------------------------ */
@@ -245,6 +256,7 @@ class VireonBridge(
             "VireonNative" -> handleNative(method, args, operationId)
             "VireonSystem" -> handleSystem(method, args)
             "VireonProjects" -> handleProjects(method, args)
+            "VireonEditor" -> handleEditor(method, args, operationId)
             else -> throw BridgeException("PLUGIN_NOT_FOUND", "Unknown native plugin: $plugin")
         }
     }
@@ -320,6 +332,19 @@ class VireonBridge(
                     .put("removed", projectIndex.remove(id))
             }
             else -> throw BridgeException("METHOD_NOT_FOUND", "VireonProjects.$method is not implemented")
+        }
+    }
+
+    private fun handleEditor(method: String, args: JSONObject, operationId: String): JSONObject {
+        return when (method) {
+            "reportState" -> {
+                val state = args.optJSONObject("state") ?: JSONObject()
+                val json = state.toString()
+                mainHandler.post { onEditorState?.invoke(json) }
+                JSONObject().put("success", true)
+            }
+            "getState" -> JSONObject().put("success", true)
+            else -> throw BridgeException("METHOD_NOT_FOUND", "VireonEditor.$method is not implemented")
         }
     }
 

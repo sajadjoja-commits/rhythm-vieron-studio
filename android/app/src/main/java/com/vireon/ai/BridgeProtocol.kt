@@ -55,7 +55,8 @@ object CapabilityReporter {
         "VireonHaptics",
         "VireonApp",
         "VireonSystem",
-        "VireonProjects"
+        "VireonProjects",
+        "VireonEditor"
     )
 
     fun describe(context: Context, freeStorageBytes: Long = freeBytes(context)): JSONObject {

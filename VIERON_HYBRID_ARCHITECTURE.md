@@ -1,7 +1,7 @@
 # VIERON Hybrid Architecture
 
-**Status:** Hybrid foundation plus the native launcher/project-index slice implemented on branch
-`vieron/hybrid-android` (additive; the proven Web path is untouched).
+**Status:** Hybrid foundation plus the native launcher/project-index/Android UI slice implemented on branch
+`vieron/hybrid-android` (additive; the proven Web path is untouched). New: `VIERON_ANDROID_UI_GUIDE.md`.
 **Scope:** One repository, one business core, two UI layers, native Android services behind a versioned bridge.
 
 ---
@@ -401,7 +401,7 @@ projects for speed; the complete list remains in the web Projects screen.
 | Check | Result |
 |---|---|
 | `npx tsc -p tsconfig.app.json --noEmit` | 0 errors |
-| `npx vitest run` | 40 files / 316 tests passed (+44 new) |
+| `npx vitest run` | 40 files / 321 tests passed |
 | `npm run build` | success |
 | `node scripts/sync-android-assets.cjs` | 162 files, 286.9 MB |
 | `node scripts/gradle-build.cjs assembleDebug` | `BUILD SUCCESSFUL` |

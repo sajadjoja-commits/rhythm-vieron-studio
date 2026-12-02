@@ -1,4 +1,4 @@
-import { useRef, useId, ReactNode } from "react";
+import { useRef, useId, useEffect, ReactNode } from "react";
 import { Capacitor } from "@/lib/native";
 import { getNativeMediaPlugin } from "@/services/nativeMediaPlugin";
 import { useMedia } from "@/context/MediaContext";
@@ -12,6 +12,7 @@ export interface MediaPickerProps {
   multiple?: boolean;
   capture?: boolean;
   isNewProject?: boolean;
+  autoOpen?: boolean;
   onBeforePick?: () => void;
   onPicked?: () => void;
   className?: string;
@@ -23,14 +24,24 @@ export const MediaPicker = ({
   multiple = true,
   capture = false,
   isNewProject = false,
+  autoOpen = false,
   onBeforePick,
   onPicked,
   className,
   children,
 }: MediaPickerProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const { addFiles, createNewProjectWithFiles } = useMedia();
   const inputId = useId();
+
+  useEffect(() => {
+    if (!autoOpen) return;
+    const timer = setTimeout(() => {
+      buttonRef.current?.click();
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [autoOpen]);
 
   const acceptAttr =
     accept === "video" ? "video/*" : accept === "image" ? "image/*" : "image/*,video/*";
@@ -150,6 +161,8 @@ export const MediaPicker = ({
       <button
         type="button"
         id={`media-picker-btn-${inputId}`}
+        ref={buttonRef}
+        data-accept={accept}
         className={className}
         onClick={handleClick}
       >

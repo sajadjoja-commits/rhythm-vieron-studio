@@ -178,6 +178,8 @@ interface Props {
   onStopPlay: () => void;
   seekToStart: () => void;
   activeRatio?: number;
+  initialQuality?: number;
+  initialFps?: number;
 }
 
 const QUALITY_OPTIONS = [
@@ -237,7 +239,7 @@ const SOCIALS = [
 
 import { ASPECT_RATIOS, AspectRatioOption } from "@/lib/aspectRatios";
 
-const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, videoRef, onPlayForExport, onStopPlay, seekToStart, activeRatio = 1 }: Props) => {
+const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, videoRef, onPlayForExport, onStopPlay, seekToStart, activeRatio = 1, initialQuality, initialFps }: Props) => {
   const {
     coverImage,
     clips = [],
@@ -253,8 +255,14 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
     videoAudioFx,
     resolveTimelineTime,
   } = useMedia();
-  const [quality, setQuality] = useState(2); // default to 1080p
-  const [fps, setFps] = useState(1); // default to 30fps
+  const [quality, setQuality] = useState(() => {
+    const idx = QUALITY_OPTIONS.findIndex((q) => q.value === initialQuality);
+    return idx >= 0 ? idx : 2; // default to 1080p
+  });
+  const [fps, setFps] = useState(() => {
+    const idx = FPS_OPTIONS.indexOf(initialFps ?? 30);
+    return idx >= 0 ? idx : 1; // default to 30fps
+  });
   const [twoPass, setTwoPass] = useState(false); // optional maximum quality for 2K/4K
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);

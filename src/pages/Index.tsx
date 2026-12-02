@@ -14,6 +14,7 @@ import { Capacitor } from "@/lib/native";
 import { Browser } from "@/lib/native";
 import { App as CapApp } from "@/lib/native";
 import { addNativeListener } from "@/lib/native";
+import { dispatchEditorCommand } from "@/lib/native/editorCommands";
 import { isValidProjectId, readLaunchRequest } from "@/lib/native/launchProject";
 
 // Helper function to safely handle dynamic imports with automatic retry/reload if module fetch fails
@@ -204,11 +205,18 @@ const Index = () => {
       showEditorView();
     });
 
+    // Native chrome pushes real editor commands (undo/redo/split/delete/export/play, panel:<tool>).
+    const editorCommandSub = addNativeListener("editorCommand", (payload: any) => {
+      const command = typeof payload?.command === "string" ? payload.command : "";
+      dispatchEditorCommand(command);
+    });
+
     return () => {
       disposed = true;
       void openSub.remove();
       void newSub.remove();
       void editorSub.remove();
+      void editorCommandSub.remove();
     };
   }, [loadProject, newProject]);
 

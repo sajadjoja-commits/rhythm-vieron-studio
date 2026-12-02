@@ -17,6 +17,15 @@ describe("native launch request", () => {
       projectId: "1700000000000-abc123",
       newProject: false,
       openEditor: true,
+      aspect: undefined,
+      resolution: undefined,
+      fps: undefined,
+      source: undefined,
+      panel: undefined,
+      export: false,
+      exportQuality: undefined,
+      exportFps: undefined,
+      projectName: undefined,
     });
   });
 
@@ -25,7 +34,53 @@ describe("native launch request", () => {
       projectId: undefined,
       newProject: true,
       openEditor: true,
+      aspect: undefined,
+      resolution: undefined,
+      fps: undefined,
+      source: undefined,
+      panel: undefined,
+      export: false,
+      exportQuality: undefined,
+      exportFps: undefined,
+      projectName: undefined,
     });
+  });
+
+  it("parses validated creation defaults", () => {
+    expect(
+      readLaunchRequest("?newProject=1&open=editor&aspect=16_9&resolution=1080&fps=60&source=media&projectName=My%20Film")
+    ).toEqual({
+      projectId: undefined,
+      newProject: true,
+      openEditor: true,
+      aspect: "16_9",
+      resolution: 1080,
+      fps: 60,
+      source: "media",
+      panel: undefined,
+      export: false,
+      exportQuality: undefined,
+      exportFps: undefined,
+      projectName: "My Film",
+    });
+  });
+
+  it("ignores unknown creation defaults", () => {
+    expect(readLaunchRequest("?newProject=1&aspect=weird&resolution=9999&fps=12&source=cloud")).toEqual(
+      expect.objectContaining({ aspect: undefined, resolution: undefined, fps: undefined, source: undefined })
+    );
+  });
+
+  it("parses export deep links", () => {
+    expect(
+      readLaunchRequest("?newProject=1&open=editor&panel=filter&export=1&exportQuality=1440&exportFps=24")
+    ).toEqual(
+      expect.objectContaining({ panel: "filter", export: true, exportQuality: 1440, exportFps: 24 })
+    );
+  });
+
+  it("ignores unsafe panel ids", () => {
+    expect(readLaunchRequest("?newProject=1&open=editor&panel=hacked").panel).toBeUndefined();
   });
 
   it("ignores unsafe project ids", () => {
@@ -52,5 +107,25 @@ describe("native launch request", () => {
     expect(params.has("projectId")).toBe(false);
     expect(params.has("newProject")).toBe(false);
     expect(params.has("open")).toBe(false);
+    expect(params.has("aspect")).toBe(false);
+    expect(params.has("resolution")).toBe(false);
+    expect(params.has("panel")).toBe(false);
+    expect(params.has("export")).toBe(false);
+  });
+});
+
+describe("native editor commands", () => {
+  it("queues commands until the editor registers a handler", async () => {
+    const { dispatchEditorCommand, registerEditorCommandHandler } = await import("@/lib/native/editorCommands");
+    const calls: string[] = [];
+    const unregister = registerEditorCommandHandler((command) => {
+      calls.push(command);
+      return true;
+    });
+    expect(dispatchEditorCommand("undo")).toBe(true);
+    expect(calls).toEqual(["undo"]);
+    unregister();
+    expect(dispatchEditorCommand("redo")).toBe(false);
+    expect(dispatchEditorCommand("panel:filter")).toBe(false);
   });
 });

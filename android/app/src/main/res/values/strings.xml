@@ -24,4 +24,233 @@
     <string name="launcher_last_updated">آخر تعديل: %1$s</string>
     <string name="launcher_duration">المدة: %1$s</string>
     <string name="launcher_untitled">مشروع بدون اسم</string>
+
+    <!-- Native navigation -->
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_create">إنشاء</string>
+    <string name="nav_media">الوسائط</string>
+    <string name="nav_studio">الاستوديو</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="screen_home_title">VIERON</string>
+    <string name="screen_home_subtitle">استوديو الفيديو بالذكاء الاصطناعي</string>
+    <string name="screen_create_title">مشروع جديد</string>
+    <string name="screen_create_subtitle">اختر القالب والإعدادات</string>
+    <string name="screen_media_title">مكتبة الوسائط</string>
+    <string name="screen_media_subtitle">ملفاتك على الجهاز</string>
+    <string name="screen_studio_title">الاستوديو</string>
+    <string name="screen_studio_subtitle">أدوات متقدمة للمشروع</string>
+    <string name="screen_effects_title">المؤثرات</string>
+    <string name="screen_effects_subtitle">انتقالات وفلاتر ونصوص</string>
+    <string name="screen_audio_title">استوديو الصوت</string>
+    <string name="screen_audio_subtitle">استماع وخلط ومزج</string>
+    <string name="screen_ai_title">استوديو الذكاء الاصطناعي</string>
+    <string name="screen_ai_subtitle">النماذج المحلية وحالتها</string>
+    <string name="screen_export_title">مركز التصدير</string>
+    <string name="screen_export_subtitle">الجودة والترميز</string>
+    <string name="screen_settings_title">الإعدادات</string>
+    <string name="screen_settings_subtitle">المظهر والتخزين والأداء</string>
+
+    <!-- Shared actions -->
+    <string name="action_back">رجوع</string>
+    <string name="action_more">المزيد</string>
+    <string name="action_open_editor">فتح المحرر</string>
+    <string name="action_new_project">مشروع جديد</string>
+    <string name="action_media_library">مكتبة الوسائط</string>
+    <string name="action_ai_studio">استوديو الذكاء</string>
+    <string name="action_export">تصدير</string>
+    <string name="action_refresh">تحديث</string>
+    <string name="action_import">استيراد</string>
+    <string name="action_play">تشغيل</string>
+    <string name="action_pause">إيقاف</string>
+    <string name="action_share">مشاركة</string>
+    <string name="action_details">تفاصيل</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_close">إغلاق</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_done">تم</string>
+    <string name="action_search">بحث</string>
+    <string name="action_sort">ترتيب</string>
+    <string name="action_clear">مسح</string>
+    <string name="action_apply">تطبيق</string>
+    <string name="action_open">فتح</string>
+    <string name="action_view_all">عرض الكل</string>
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_allow">السماح</string>
+    <string name="action_continue">متابعة</string>
+
+    <!-- Home -->
+    <string name="home_projects">مشاريعي</string>
+    <string name="home_recent">الأحدث</string>
+    <string name="home_empty_title">لا توجد مشاريع محفوظة بعد</string>
+    <string name="home_empty_body">أنشئ مشروعاً جديداً وسيظهر هنا بعد الحفظ التلقائي.</string>
+    <string name="home_open_last">فتح آخر مشروع</string>
+    <string name="home_manage_files">إدارة الملفات</string>
+    <string name="home_quick_actions">إجراءات سريعة</string>
+    <string name="home_device">جهازك</string>
+    <string name="home_storage">التخزين</string>
+    <string name="home_models">النماذج</string>
+    <string name="home_device_ready">جاهز</string>
+    <string name="home_projects_count">%1$d مشروع</string>
+    <string name="home_stats_storage">المساحة الحرة</string>
+    <string name="home_stats_models">موديلات محلية</string>
+    <string name="home_stats_projects">مشاريع</string>
+    <string name="home_tier">فئة الأداء</string>
+    <string name="home_open_project">فتح المشروع</string>
+    <string name="home_no_project">لا يوجد مشروع بعد</string>
+    <string name="home_edit_hint">افتح المحرر لبدء التحرير</string>
+
+    <!-- Create -->
+    <string name="create_aspect">نسبة العرض</string>
+    <string name="create_resolution">الدقة</string>
+    <string name="create_fps">الإطارات</string>
+    <string name="create_source">مصدر الوسائط</string>
+    <string name="create_source_blank">بداية فارغة</string>
+    <string name="create_source_media">استيراد من الجهاز</string>
+    <string name="create_source_blank_body">افتح تايم لاين فارغاً وأضف الوسائط لاحقاً.</string>
+    <string name="create_source_media_body">يفتح المحرر ويطلب اختيار فيديو أو صورة.</string>
+    <string name="create_name_hint">اسم المشروع (اختياري)</string>
+    <string name="create_button">إنشاء وفتح المحرر</string>
+    <string name="create_note">يمكنك تغيير كل هذه الإعدادات لاحقاً داخل المحرر.</string>
+    <string name="create_4k_warning">4K قد يكون بطيئاً على هذا الجهاز.</string>
+    <string name="create_summary">%1$s · %2$d · %3$d إطار/ث</string>
+
+    <!-- Media -->
+    <string name="media_all">الكل</string>
+    <string name="media_videos">فيديو</string>
+    <string name="media_images">صور</string>
+    <string name="media_audio">صوت</string>
+    <string name="media_search_hint">ابحث في الوسائط</string>
+    <string name="media_sort_newest">الأحدث</string>
+    <string name="media_sort_oldest">الأقدم</string>
+    <string name="media_sort_name">الاسم</string>
+    <string name="media_sort_size">الحجم</string>
+    <string name="media_empty_title">لا توجد وسائط</string>
+    <string name="media_empty_body">امنح الإذن أو استورد ملفات لعرضها هنا.</string>
+    <string name="media_permission_title">نحتاج إذن الوسائط</string>
+    <string name="media_permission_body">لعرض فيديوهاتك وصورك وصوتياتك داخل التطبيق.</string>
+    <string name="media_import_success">تم استيراد %1$d ملف</string>
+    <string name="media_import_failed">تعذر استيراد الملف</string>
+    <string name="media_preview">معاينة</string>
+    <string name="media_meta_duration">المدة: %1$s</string>
+    <string name="media_meta_size">الحجم: %1$s</string>
+    <string name="media_meta_date">التاريخ: %1$s</string>
+    <string name="media_meta_resolution">الدقة: %1$s</string>
+    <string name="media_open_editor">فتح في المحرر</string>
+    <string name="media_share">مشاركة</string>
+    <string name="media_import">استيراد ملفات</string>
+    <string name="media_count">%1$d عنصر</string>
+
+    <!-- Studio hub -->
+    <string name="studio_effects_title">المؤثرات والانتقالات</string>
+    <string name="studio_effects_body">استعرض الانتقالات والفلاتر والمؤثرات والنصوص.</string>
+    <string name="studio_audio_title">استوديو الصوت</string>
+    <string name="studio_audio_body">استمع للملفات واضبط الصوت والمزج داخل المحرر.</string>
+    <string name="studio_ai_title">استوديو الذكاء الاصطناعي</string>
+    <string name="studio_ai_body">حالة النماذج المحلية وأدوات الذكاء.</string>
+    <string name="studio_export_title">مركز التصدير</string>
+    <string name="studio_export_body">الجودة والدقة والترميز وملفات التصدير.</string>
+    <string name="studio_tip">كل الأدوات تفتح داخل المحرر الحقيقي؛ لا توجد معاينات وهمية.</string>
+
+    <!-- Effects -->
+    <string name="effects_categories">الفئات</string>
+    <string name="effects_featured_transitions">انتقالات مميزة</string>
+    <string name="effects_featured_filters">فلاتر مميزة</string>
+    <string name="effects_open_panel">فتح اللوحة في المحرر</string>
+    <string name="effects_note">اختر الفئة أو المؤثر ثم طبّقه داخل المحرر على المقطع المحدد.</string>
+    <string name="effects_count">%1$d أداة</string>
+
+    <!-- Audio -->
+    <string name="audio_tracks">ملفات الصوت على الجهاز</string>
+    <string name="audio_empty">لا توجد ملفات صوتية.</string>
+    <string name="audio_open_tools">فتح أدوات الصوت في المحرر</string>
+    <string name="audio_features">ما يمكنك فعله</string>
+    <string name="audio_feature_noise">إزالة الضوضاء</string>
+    <string name="audio_feature_noise_body">متاحة داخل المحرر على مسار الصوت.</string>
+    <string name="audio_feature_mix">المزج ومستوى الصوت</string>
+    <string name="audio_feature_mix_body">تحكم كامل بمستوى كل مسار.</string>
+    <string name="audio_feature_wave">الموجات والتحليل</string>
+    <string name="audio_feature_wave_body">موجات صوتية وكشف الإيقاع داخل المحرر.</string>
+    <string name="audio_feature_volume">مستوى المعاينة</string>
+    <string name="audio_now_playing">قيد التشغيل</string>
+    <string name="audio_stop">إيقاف المعاينة</string>
+
+    <!-- AI -->
+    <string name="ai_models">النماذج المحلية</string>
+    <string name="ai_runtime">وقت التشغيل</string>
+    <string name="ai_runtime_web">ONNX / WASM داخل المحرر</string>
+    <string name="ai_runtime_native">أصلي (غير مفعّل)</string>
+    <string name="ai_tools">أدوات الذكاء</string>
+    <string name="ai_available">جاهز</string>
+    <string name="ai_unavailable">غير متوفر</string>
+    <string name="ai_memory_budget">ميزانية الذاكرة: %1$d م.ب</string>
+    <string name="ai_open_studio">فتح استوديو الذكاء في المحرر</string>
+    <string name="ai_models_count">%1$d ملف · %2$s</string>
+    <string name="ai_note">الحالة مقروءة من ملفات APK الفعلية، وليس تقديراً.</string>
+    <string name="ai_model_files">%1$d ملف</string>
+    <string name="ai_native_note">التشغيل الأصلي غير مفعّل بعد؛ الأدوات تعمل عبر ONNX/WASM.</string>
+
+    <!-- Export -->
+    <string name="export_presets">أطوال التصدير</string>
+    <string name="export_quality">جودة الدقة</string>
+    <string name="export_fps">معدل الإطارات</string>
+    <string name="export_fast_path">المسار السريع الأصلي</string>
+    <string name="export_fast_path_on">متاح لقص فيديو واحد بدون إعادة ترميز</string>
+    <string name="export_fast_path_off">غير متاح لهذا المشروع</string>
+    <string name="export_last">أحدث ملفات التصدير</string>
+    <string name="export_none">لا توجد ملفات تصدير بعد.</string>
+    <string name="export_open">فتح نافذة التصدير في المحرر</string>
+    <string name="export_note">الإعدادات هنا تعرض ما سيدعمه المحرك؛ التصدير نفسه يتم داخل المحرر.</string>
+    <string name="export_quality_item">%1$dp</string>
+    <string name="export_fps_item">%1$d إطار/ث</string>
+
+    <!-- Settings -->
+    <string name="settings_appearance">المظهر</string>
+    <string name="settings_theme">الثيم</string>
+    <string name="settings_tier_label">فئة الأداء</string>
+    <string name="settings_theme_value">الوضع: %1$s</string>
+    <string name="settings_theme_dark">داكن</string>
+    <string name="settings_theme_light">فاتح</string>
+    <string name="settings_theme_system">النظام</string>
+    <string name="settings_language">اللغة</string>
+    <string name="settings_language_system">النظام</string>
+    <string name="settings_language_ar">العربية</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_performance">الأداء والجهاز</string>
+    <string name="settings_storage">التخزين</string>
+    <string name="settings_models">النماذج</string>
+    <string name="settings_editor_bar">شريط أدوات المحرر</string>
+    <string name="settings_editor_bar_hint">اختر من 2 إلى 6 أدوات تظهر فوق المحرر.</string>
+    <string name="settings_clear_cache">مسح ذاكرة التخزين المؤقت</string>
+    <string name="settings_cache_cleared">تم مسح %1$s</string>
+    <string name="settings_about">حول التطبيق</string>
+    <string name="settings_version">الإصدار</string>
+    <string name="settings_build">رقم البناء</string>
+    <string name="settings_protocol">بروتوكول الجسر</string>
+    <string name="settings_cores">الأنوية</string>
+    <string name="settings_memory">الذاكرة</string>
+    <string name="settings_free_storage">المساحة الحرة</string>
+    <string name="settings_sdk">إصدار Android</string>
+    <string name="settings_device_model">الجهاز</string>
+    <string name="settings_reset">إعادة ضبط شريط الأدوات</string>
+    <string name="settings_reset_done">تمت إعادة الضبط</string>
+    <string name="settings_note">التخزين والنماذج تُقرأ من الجهاز وAPK مباشرة.</string>
+
+    <!-- Native editor bar -->
+    <string name="editor_bar_title">المحرر</string>
+    <string name="editor_bar_back">رجوع</string>
+    <string name="editor_action_undo">تراجع</string>
+    <string name="editor_action_redo">إعادة</string>
+    <string name="editor_action_split">تقسيم</string>
+    <string name="editor_action_delete">حذف</string>
+    <string name="editor_action_export">تصدير</string>
+    <string name="editor_action_ai">ذكاء</string>
+    <string name="editor_action_caption">نص</string>
+    <string name="editor_action_music">صوت</string>
+    <string name="editor_action_filter">فلتر</string>
+    <string name="editor_action_vfx">مؤثر</string>
+    <string name="editor_action_overlay">طبقة</string>
+    <string name="editor_action_import">استيراد</string>
+    <string name="editor_command_unavailable">الأداة غير جاهزة بعد</string>
+    <string name="editor_more_tools">أدوات</string>
 </resources>

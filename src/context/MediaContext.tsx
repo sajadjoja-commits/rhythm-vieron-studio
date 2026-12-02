@@ -463,7 +463,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     if (LAUNCH_NEW_PROJECT_ID) return LAUNCH_NEW_PROJECT_ID;
     return localStorage.getItem(ACTIVE_KEY) || uid();
   });
-  const [projectName, setProjectName] = useState<string>(() => t("editor.projectName"));
+  const [projectName, setProjectName] = useState<string>(() => LAUNCH_REQUEST.projectName?.trim() || t("editor.projectName"));
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
   const [captions, setCaptions] = useState<Caption[]>([]);
