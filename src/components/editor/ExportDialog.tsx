@@ -11,6 +11,7 @@ import { Capacitor, Share } from "@/lib/native";
 import { getNativeMediaPlugin } from '@/services/nativeMediaPlugin';
 import { saveVideoToGallery } from "@/services/NativeService";
 import { mediaService, resolveExportPath } from "@/services/media";
+import { getCachedCapabilities } from "@/services/platform/NativeCapabilityService";
 import PublishTemplateDialog from "@/components/editor/PublishTemplateDialog";
 import { robustSeekVideo } from "@/lib/videoSeeking";
 import { validateExportedVideo } from "@/lib/videoValidator";
@@ -535,7 +536,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       return;
     }
 
-    // Phase 5.1 Export Decision Layer
+    // Phase 5.1 Export Decision Layer (shared with the Android UI)
     const exportDecision = resolveExportPath({
       clips,
       media,
@@ -545,6 +546,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       overlays,
       audioTracks,
       isNativePlatform: Capacitor.isNativePlatform(),
+      capabilities: getCachedCapabilities(),
     });
 
     if (process.env.NODE_ENV !== "production") {

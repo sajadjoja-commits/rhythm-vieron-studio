@@ -4,4 +4,24 @@
     <string name="offline_title">لا يوجد اتصال بالإنترنت</string>
     <string name="offline_message">يرجى التحقق من اتصالك بالشبكة ثم إعادة المحاولة.</string>
     <string name="retry">إعادة المحاولة</string>
+
+    <!-- Native launcher -->
+    <string name="launcher_tagline">استوديو الفيديو بالذكاء الاصطناعي</string>
+    <string name="launcher_device">جهازك</string>
+    <string name="launcher_device_unknown">جهاز Android</string>
+    <string name="launcher_protocol">بروتوكول الجسر</string>
+    <string name="launcher_memory">الذاكرة</string>
+    <string name="launcher_storage">المساحة المتاحة</string>
+    <string name="launcher_tier">فئة الأداء</string>
+    <string name="launcher_projects">مشاريعي</string>
+    <string name="launcher_project_count">%1$d مشروع</string>
+    <string name="launcher_empty_title">لا توجد مشاريع محفوظة بعد</string>
+    <string name="launcher_empty_body">ابدأ مشروعاً جديداً، وسيظهر هنا بعد الحفظ التلقائي.</string>
+    <string name="launcher_new_project">مشروع جديد</string>
+    <string name="launcher_open_last">فتح المحرر</string>
+    <string name="launcher_open">فتح</string>
+    <string name="launcher_refresh">تحديث</string>
+    <string name="launcher_last_updated">آخر تعديل: %1$s</string>
+    <string name="launcher_duration">المدة: %1$s</string>
+    <string name="launcher_untitled">مشروع بدون اسم</string>
 </resources>

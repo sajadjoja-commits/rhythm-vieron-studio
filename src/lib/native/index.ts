@@ -37,6 +37,16 @@ export interface VireonNativeInterface {
   webPathFor(path: string): string;
 }
 
+/**
+ * Protocol version implemented by this TypeScript bridge.
+ *
+ * v1: `{id, plugin, method, args}` requests, positional resolve callbacks.
+ * v2: adds `protocol` + `operationId`, structured errors, capability discovery,
+ *     progress events and real cancellation. v1 devices keep working because
+ *     every new field is optional on the Kotlin side.
+ */
+export const NATIVE_PROTOCOL_VERSION = 2;
+
 interface NativeInfo {
   native: boolean;
   platform: string;
@@ -47,6 +57,20 @@ interface NativeInfo {
   mediaDir?: string;
   filesDir?: string;
   cacheDir?: string;
+  protocolVersion?: number;
+  bridgeVersion?: string;
+  capabilities?: Record<string, any>;
+  freeStorageBytes?: number;
+}
+
+export interface NativeOperationProgress {
+  operationId: string;
+  /** 0..1 when a total is known; null for indeterminate work. */
+  ratio: number | null;
+  processed: number;
+  total: number;
+  stage: string;
+  message?: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -62,10 +86,20 @@ const pending = new Map<
     resolve: (value: any) => void;
     reject: (reason: any) => void;
     timer: ReturnType<typeof setTimeout> | null;
+    operationId?: string;
+    onProgress?: (progress: NativeOperationProgress) => void;
   }
 >();
 
+/** operationId -> request id, so cancels and progress can find the call. */
+const operationIndex = new Map<string, number>();
+
 const listeners = new Map<string, Set<(payload: any) => void>>();
+
+/** Hard ceiling for a single bridge message (chunks are ~2.7 MB base64). */
+const MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+
+const UNSAFE_METHODS = new Set(["exec", "eval", "shell", "readRawFile", "writeRawFile", "loadLibrary"]);
 
 function getNative(): VireonNativeInterface | null {
   if (typeof window === "undefined") return null;
@@ -94,6 +128,10 @@ function readNativeInfo(): NativeInfo | null {
         mediaDir: parsed.mediaDir,
         filesDir: parsed.filesDir,
         cacheDir: parsed.cacheDir,
+        protocolVersion: Number(parsed.protocolVersion) || 1,
+        bridgeVersion: typeof parsed.bridgeVersion === "string" ? parsed.bridgeVersion : "unknown",
+        capabilities: parsed.capabilities && typeof parsed.capabilities === "object" ? parsed.capabilities : undefined,
+        freeStorageBytes: Number(parsed.freeStorageBytes) || 0,
       };
       return cachedInfo;
     }
@@ -115,6 +153,20 @@ export function getPlatform(): NativePlatform {
 
 export function getNativeInfo(): NativeInfo | null {
   return readNativeInfo();
+}
+
+/** Protocol version reported by the attached Kotlin bridge (1 on legacy builds). */
+export function getProtocolVersion(): number {
+  return readNativeInfo()?.protocolVersion ?? 0;
+}
+
+/** Raw capability block reported by the native bridge, if any. */
+export function getRawNativeCapabilities(): Record<string, any> | null {
+  return readNativeInfo()?.capabilities ?? null;
+}
+
+export function isBridgeV2(): boolean {
+  return getProtocolVersion() >= NATIVE_PROTOCOL_VERSION;
 }
 
 export function isPluginAvailable(name: string): boolean {
@@ -146,11 +198,18 @@ function emitEvent(event: string, payload: any) {
 
 export interface NativeCallOptions {
   timeoutMs?: number;
+  /** Stable id used for progress events and cancellation. */
+  operationId?: string;
+  onProgress?: (progress: NativeOperationProgress) => void;
 }
 
 /**
  * Call a native plugin method. Resolves with the parsed response payload.
- * Rejects with `{ code, message }` if the native side reports an error.
+ * Rejects with `{ code, message, details }` if the native side reports an error.
+ *
+ * v2 additions (all optional, v1 bridges ignore them):
+ *  - `protocol` tells Kotlin which front-end contract sent the request.
+ *  - `operationId` enables progress events + real cancellation.
  */
 export function callNative(
   plugin: string,
@@ -167,14 +226,32 @@ export function callNative(
     );
   }
 
+  if (!plugin || typeof plugin !== "string") {
+    return Promise.reject(Object.assign(new Error("Native plugin name is required"), { code: "INVALID_ARGS" }));
+  }
+  if (typeof method !== "string" || !method || method.startsWith("_") || UNSAFE_METHODS.has(method)) {
+    return Promise.reject(
+      Object.assign(new Error(`Refusing unsafe native method: ${plugin}.${method}`), { code: "UNSAFE_METHOD" })
+    );
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return Promise.reject(Object.assign(new Error("Native args must be a plain object"), { code: "INVALID_ARGS" }));
+  }
+
   const id = ++requestCounter;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // Accept an operationId inside args as well, so existing call sites that
+  // already send `{ operationId }` get progress + cancellation for free.
+  const operationId =
+    options.operationId ||
+    (typeof (args as any).operationId === "string" ? (args as any).operationId : undefined);
 
   return new Promise((resolve, reject) => {
     const timer =
       timeoutMs > 0
         ? setTimeout(() => {
             pending.delete(id);
+            if (operationId) operationIndex.delete(operationId);
             reject(
               Object.assign(new Error(`Native call timed out: ${plugin}.${method}`), {
                 code: "TIMEOUT",
@@ -183,16 +260,64 @@ export function callNative(
           }, timeoutMs)
         : null;
 
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve, reject, timer, operationId, onProgress: options.onProgress });
+    if (operationId) operationIndex.set(operationId, id);
 
+    let message: string;
     try {
-      native.postMessage(JSON.stringify({ id, plugin, method, args }));
+      message = JSON.stringify({
+        id,
+        plugin,
+        method,
+        args,
+        protocol: NATIVE_PROTOCOL_VERSION,
+        ...(operationId ? { operationId } : {}),
+      });
     } catch (err: any) {
       pending.delete(id);
       if (timer) clearTimeout(timer);
+      if (operationId) operationIndex.delete(operationId);
+      reject(Object.assign(new Error(err?.message || "Native arguments are not serialisable"), { code: "INVALID_ARGS" }));
+      return;
+    }
+
+    if (message.length > MAX_MESSAGE_BYTES) {
+      pending.delete(id);
+      if (timer) clearTimeout(timer);
+      if (operationId) operationIndex.delete(operationId);
+      reject(
+        Object.assign(new Error(`Native message exceeds ${MAX_MESSAGE_BYTES} bytes`), {
+          code: "MESSAGE_TOO_LARGE",
+        })
+      );
+      return;
+    }
+
+    try {
+      native.postMessage(message);
+    } catch (err: any) {
+      pending.delete(id);
+      if (timer) clearTimeout(timer);
+      if (operationId) operationIndex.delete(operationId);
       reject(Object.assign(new Error(err?.message || "Failed to post native message"), { code: "POST_FAILED" }));
     }
   });
+}
+
+/**
+ * Ask the native side to stop a long-running operation. The originating
+ * `callNative()` promise rejects with `{ code: "CANCELLED", cancelled: true }`
+ * once Kotlin confirms, so callers never have to poll for cancellation.
+ */
+export async function cancelNativeOperation(operationId: string): Promise<{ cancelled: boolean }> {
+  if (!operationId) return { cancelled: false };
+  if (!isNativePlatform()) return { cancelled: false };
+  try {
+    return await callNative("VireonMedia", "cancelMediaOperation", { operationId }, { timeoutMs: 10_000 });
+  } catch (err) {
+    console.warn("[Native] cancel failed:", err);
+    return { cancelled: false };
+  }
 }
 
 /** Resolve a native file path to a URL the WebView can load. */
@@ -229,6 +354,7 @@ if (typeof window !== "undefined") {
       if (!entry) return;
       pending.delete(id);
       if (entry.timer) clearTimeout(entry.timer);
+      if (entry.operationId) operationIndex.delete(entry.operationId);
       let payload: any = null;
       try {
         payload = payloadJson ? JSON.parse(payloadJson) : null;
@@ -239,10 +365,12 @@ if (typeof window !== "undefined") {
       if (ok) {
         entry.resolve(payload);
       } else {
+        const cancelled = payload?.cancelled === true || payload?.code === "CANCELLED";
         entry.reject(
           Object.assign(new Error(payload?.message || "Native call failed"), {
             code: payload?.code || "NATIVE_ERROR",
             details: payload,
+            ...(cancelled ? { cancelled: true } : {}),
           })
         );
       }
@@ -254,7 +382,33 @@ if (typeof window !== "undefined") {
       } catch {
         payload = payloadJson;
       }
+
+      if (name === "operationProgress" && payload && typeof payload === "object") {
+        const operationId = String(payload.operationId || "");
+        const requestId = operationId ? operationIndex.get(operationId) : undefined;
+        const entry = requestId != null ? pending.get(requestId) : undefined;
+        if (entry?.onProgress) {
+          const processed = Number(payload.processed) || 0;
+          const total = Number(payload.total) || 0;
+          const ratio =
+            typeof payload.ratio === "number"
+              ? payload.ratio
+              : total > 0
+                ? Math.min(1, Math.max(0, processed / total))
+                : null;
+          entry.onProgress({
+            operationId,
+            ratio,
+            processed,
+            total,
+            stage: String(payload.stage || "working"),
+            message: payload.message ? String(payload.message) : undefined,
+          });
+        }
+      }
+
       emitEvent(name, payload);
+      if (name === "operationProgress") emitEvent("progress", payload);
     },
   };
 }
@@ -299,7 +453,7 @@ export function registerPlugin<T = any>(name: string): T {
         }
         if (typeof prop !== "string") return undefined;
 
-        return (args: Record<string, any> = {}) => {
+        return (args: Record<string, any> = {}, callOptions: NativeCallOptions = {}) => {
           if (!isPluginAvailable(name)) {
             return Promise.reject(
               Object.assign(new Error(`Plugin "${name}" is not installed`), {
@@ -309,10 +463,14 @@ export function registerPlugin<T = any>(name: string): T {
           }
           // Long running operations get a longer window.
           const timeoutMs =
-            prop === "transcribe" || prop === "generateProxyVideo" || prop === "exportMediaNatively"
+            prop === "transcribe" || prop === "generateProxyVideo" || prop === "exportMediaNatively" || prop === "generateWaveform"
               ? 0
               : DEFAULT_TIMEOUT_MS;
-          return callNative(name, prop, args, { timeoutMs });
+          return callNative(name, prop, args, {
+            timeoutMs,
+            operationId: callOptions.operationId,
+            onProgress: callOptions.onProgress,
+          });
         };
       },
     }
@@ -625,6 +783,8 @@ export const ALL_NATIVE_PLUGINS = [
   "VireonBrowser",
   "VireonHaptics",
   "VireonApp",
+  "VireonSystem",
+  "VireonProjects",
 ] as const;
 
 export default Capacitor;

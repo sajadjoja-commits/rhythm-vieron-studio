@@ -10,180 +10,30 @@ import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryServi
 import { buildSmartTemplateStyle } from "@/lib/smartTemplates";
 import { STORE_PROJECTS, STORE_FILES, idbPut, idbGet, idbAll, idbDel } from "@/lib/idbStore";
 import type { WordAnimationConfig, CharacterAnimationConfig } from "@/types/textTemplate";
+import { clearLaunchParams, readLaunchRequest } from "@/lib/native/launchProject";
+import {
+  projectMetaFromRecord,
+  removeNativeProject,
+  syncNativeProjectIndex,
+  upsertNativeProject,
+} from "@/services/platform/NativeProjectIndex";
 
-export type MediaType = "video" | "image";
+import type { Clip, Keyframe, MediaItem, MediaType, Transition } from "@/core/media/types";
+import { resolveTimelineTime as resolveTimelineTimeCore, totalTimelineDuration } from "@/core/media/timeline";
+import type { ExportPreset, ProjectMeta } from "@/core/projects/types";
 
-export interface MediaItem {
-  id: string;
-  url: string;
-  type: MediaType;
-  name: string;
-  size: number;
-  duration: number;
-  file: File;
-  thumbnail?: string;
-  mediaRevision?: number;
-  processedUrl?: string;
-  originalUrl?: string;
-  hasAlpha?: boolean;
-  nativePath?: string;
-  nativeUri?: string;
-  width?: number;
-  height?: number;
-}
-
-export type TransitionType = 
-  | "none" 
-  | "fade" 
-  | "slide" 
-  | "zoom" 
-  | "wipe" 
-  | "blur" 
-  | "dissolve" 
-  | "glitch" 
-  | "spin" 
-  | "flash" 
-  | "shutter" 
-  | "iris" 
-  | "split" 
-  | "mosaic" 
-  | "ripple" 
-  | "radar" 
-  | "whip-pan" 
-  | "zoom-blur" 
-  | "glitch-slice" 
-  | "page-flip" 
-  | "gsap-elastic-zoom" 
-  | "gsap-3d-flip" 
-  | "gsap-stagger-wipe" 
-  | "gsap-elastic-bounce"
-  | "sun-flare"
-  | "light-leak"
-  | "brush-paint"
-  | "bokeh-blur"
-  | "cinematic-bars"
-  | "cube-rotate"
-  | "color-flow"
-  | "retro-pixel"
-  | "star-warp"
-  | "liquid-melt"
-  | "cross-zoom"
-  | "glitch-rgb-shatter"
-  | "burn-film"
-  | "kaleido-spin"
-  | "heart-zoom"
-  | "gsap-vortex-portal"
-  | "gsap-whip-pan-blur"
-  | "gsap-shatter-prism"
-  | "gsap-pendulum-swing"
-  | "diagonal-blade-split"
-  | "shutter-blinds-wipe"
-  | "cyber-datamosh-glitch"
-  | "vhs-rewind-snap"
-  | "supernova-burst"
-  | "origami-fold-3d";
-
-export interface Transition {
-  type: TransitionType;
-  duration: number;
-}
-
-export interface Keyframe {
-  id: string;
-  time: number; // relative to item start in seconds
-  property: string;
-  value: number;
-  easing?: "linear" | "easeIn" | "easeOut" | "easeInOut" | (string & {});
-}
-
-export interface Clip {
-  id: string;
-  mediaId: string;
-  in: number;
-  out: number;
-  transitionIn?: Transition;
-  speed?: number;
-  scale?: number;
-  panX?: number;
-  panY?: number;
-  flipH?: boolean;
-  flipV?: boolean;
-  rotation?: number;
-  opacity?: number;
-  volume?: number;
-  keyframes?: Keyframe[];
-  cropX?: number;
-  cropY?: number;
-  cropW?: number;
-  cropH?: number;
-  speedCurve?: { id: string; timePct: number; value: number }[];
-  mediaRevision?: number;
-  processedUrl?: string;
-  originalUrl?: string;
-  useProcessed?: boolean;
-  hasAlpha?: boolean;
-  previewBgMode?: "checkerboard" | "black" | "green" | "white" | "custom";
-  previewBgColor?: string;
-  processedAudioUrl?: string;
-  muteOriginalAudio?: boolean;
-  editable?: boolean;
-  duration?: number;
-  mask?: import("@/lib/maskEngine").MaskConfig;
-}
-
-export function interpolateKeyframes(
-  item: { keyframes?: Keyframe[] },
-  property: string,
-  time: number,
-  defaultValue: number
-): number {
-  if (!item.keyframes || item.keyframes.length === 0) return defaultValue;
-  
-  // Filter keyframes for this specific property
-  const kfs = item.keyframes
-    .filter(k => k.property === property)
-    .sort((a, b) => a.time - b.time);
-    
-  if (kfs.length === 0) return defaultValue;
-  
-  // If time is before the first keyframe, return first keyframe's value
-  if (time <= kfs[0].time) return kfs[0].value;
-  
-  // If time is after the last keyframe, return last keyframe's value
-  if (time >= kfs[kfs.length - 1].time) return kfs[kfs.length - 1].value;
-  
-  // Find the two keyframes surrounding the current time
-  let k1 = kfs[0];
-  let k2 = kfs[0];
-  for (let i = 0; i < kfs.length - 1; i++) {
-    if (time >= kfs[i].time && time <= kfs[i + 1].time) {
-      k1 = kfs[i];
-      k2 = kfs[i + 1];
-      break;
-    }
-  }
-  
-  const duration = k2.time - k1.time;
-  if (duration <= 0) return k2.value;
-  
-  // Normalized time ratio (0 to 1)
-  let t = (time - k1.time) / duration;
-  
-  // Apply cubic/bezier easing functions
-  const easing = k2.easing || "linear";
-  if (easing === "easeIn") {
-    t = t * t * t;
-  } else if (easing === "easeOut") {
-    const f = t - 1;
-    t = f * f * f + 1;
-  } else if (easing === "easeInOut") {
-    t = t < 0.5 ? 4 * t * t * t : (t - 1) * (2 * t - 2) * (2 * t - 2) + 1;
-  }
-  
-  return k1.value + (k2.value - k1.value) * t;
-}
-
-export const clipTimelineLen = (c: Clip) => Math.max(0, c.out - c.in) / (c.speed && c.speed > 0 ? c.speed : 1);
+// Re-exported so every existing `@/context/MediaContext` import keeps working
+// while the canonical definitions live in the framework-free shared core.
+export type {
+  Clip,
+  Keyframe,
+  MediaItem,
+  MediaType,
+  Transition,
+  TransitionType,
+} from "@/core/media/types";
+export type { ExportPreset, ProjectMeta } from "@/core/projects/types";
+export { clipTimelineLen, interpolateKeyframes } from "@/core/media/timeline";
 
 export type CaptionAnimation = "none" | "fade" | "slide-up" | "slide-down" | "pop" | "typewriter" | "bounce" | "glitch" | "zoom-fade" | "scale-up" | "rotate-in" | "blur-in" | "elastic-drop" | "swing-in" | "reveal-left" | "reveal-right" | "heartbeat" | "neon-flicker" | "3d-flip" | "wave-bounce" | "curtain-reveal" | "shatter-pop";
 
@@ -408,10 +258,6 @@ export interface OverlayItem {
   customPoints?: Array<{ x: number; y: number }>;
 }
 
-export type ExportPreset = "reels-15" | "reels-30" | "reels-60" | "story-60" | "full";
-
-export interface ProjectMeta { id: string; name: string; updatedAt: number; duration: number; preset: ExportPreset; thumb?: string; coverImage?: string | null; }
-
 interface MediaContextType {
   filters: FilterItem[]; vfx: VfxItem[]; overlays: OverlayItem[];
   selectedClipId?: string | null; selectedOverlayId?: string | null; currentTime?: number;
@@ -601,13 +447,22 @@ const extractVideoFrameThumbnail = async (file: File): Promise<string> => {
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
+const LAUNCH_REQUEST = readLaunchRequest();
+// Generated once at module load so React StrictMode double-rendering cannot
+// produce two different ids for the same "new project" launch.
+const LAUNCH_NEW_PROJECT_ID = LAUNCH_REQUEST.newProject ? uid() : null;
+
 const ACTIVE_KEY = "vireon:activeProjectId";
 const CLOUD_SYNC_INTERVAL_MS = 20_000;
 const trackColors = ["#a855f7", "#ec4899", "#f59e0b", "#10b981", "#06b6d4", "#3b82f6"];
 
 export const MediaProvider = ({ children }: { children: ReactNode }) => {
-  const freshStartRef = useRef(false);
-  const [projectId, setProjectId] = useState<string>(() => localStorage.getItem(ACTIVE_KEY) || uid());
+  const freshStartRef = useRef(LAUNCH_REQUEST.newProject);
+  const [projectId, setProjectId] = useState<string>(() => {
+    if (LAUNCH_REQUEST.projectId) return LAUNCH_REQUEST.projectId;
+    if (LAUNCH_NEW_PROJECT_ID) return LAUNCH_NEW_PROJECT_ID;
+    return localStorage.getItem(ACTIVE_KEY) || uid();
+  });
   const [projectName, setProjectName] = useState<string>(() => t("editor.projectName"));
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
@@ -705,6 +560,17 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   const canRedo = futureRef.current.length > 0;
 
   useEffect(() => {
+    if (!LAUNCH_REQUEST.projectId && !LAUNCH_NEW_PROJECT_ID && !LAUNCH_REQUEST.openEditor) return;
+    if (LAUNCH_REQUEST.projectId || LAUNCH_NEW_PROJECT_ID) {
+      localStorage.setItem(ACTIVE_KEY, projectId);
+    }
+    // Launcher-only parameters must not survive a reload; the active project
+    // id is now the source of truth for the next session.
+    clearLaunchParams();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (freshStartRef.current) {
       console.log("[MediaContext] freshStart detected, setting hydrated=true");
       hydratedRef.current = true;
@@ -767,11 +633,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const totalDuration = useMemo(() => {
-    const clipsLen = clips.reduce((acc, c) => acc + clipTimelineLen(c), 0);
-    const audioLen = audioTracks.reduce((acc, t) => Math.max(acc, t.start + t.duration), 0);
-    return Math.max(clipsLen, audioLen);
-  }, [clips, audioTracks]);
+  const totalDuration = useMemo(
+    () => totalTimelineDuration(clips, audioTracks),
+    [clips, audioTracks]
+  );
 
   const lastCloudSyncSigRef = useRef<string | null>(null);
   const pendingCloudPayloadRef = useRef<{ record: Record<string, any>; sig: string } | null>(null);
@@ -881,6 +746,13 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
         await idbPut(STORE_PROJECTS, undefined, payload);
         localStorage.setItem(ACTIVE_KEY, projectId);
         projectRecoveryService.saveSnapshot(projectId, projectName, payload);
+
+        // Mirror metadata to the native launcher. This is best-effort and
+        // never blocks the real IndexedDB save above.
+        if (Capacitor.isNativePlatform()) {
+          const nativeMeta = projectMetaFromRecord(payload);
+          if (nativeMeta) void upsertNativeProject(nativeMeta);
+        }
 
         const nextCloud = buildCloudPayloadRef.current();
         if (nextCloud.sig !== lastCloudSyncSigRef.current) {
@@ -1130,24 +1002,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     toast.success("تم إضافة لقطة التوقف (3 ثوانٍ) كصورة داخل المسار بنجاح!");
   }, []);
 
-  const resolveTimelineTime = useCallback((t: number) => {
-    const currentClips = clipsRef.current;
-    let acc = 0;
-    const clipsLen = currentClips.reduce((sum, c) => sum + clipTimelineLen(c), 0);
-    if (t > clipsLen) return null;
-
-    for (let i = 0; i < currentClips.length; i++) {
-      const c = currentClips[i];
-      const sp = c.speed && c.speed > 0 ? c.speed : 1;
-      const len = clipTimelineLen(c);
-      if (t < acc + len || i === currentClips.length - 1) {
-        const localT = Math.min(Math.max(0, t - acc), len);
-        return { clip: c, clipIndex: i, mediaTime: c.in + localT * sp, clipStart: acc };
-      }
-      acc += len;
-    }
-    return null;
-  }, []);
+  const resolveTimelineTime = useCallback(
+    (t: number) => resolveTimelineTimeCore(clipsRef.current, t),
+    []
+  );
 
   const splitTrackAt = useCallback((trackType: "video" | "audio" | "caption" | "filter" | "vfx" | "overlay", time: number) => {
     let success = false;
@@ -1411,6 +1269,26 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     return localProjects.sort((a, b) => b.updatedAt - a.updatedAt);
   }, []);
 
+  // Keep the native launcher's metadata mirror in step with IndexedDB. Runs
+  // once after hydration so a cold start shows every saved project. The short
+  // delay lets the initial autosave settle before the full snapshot lands.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const projects = await listProjects();
+        if (!cancelled) await syncNativeProjectIndex(projects);
+      } catch (error) {
+        console.warn("[ProjectIndex] initial sync failed:", error);
+      }
+    }, 1_200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [listProjects]);
+
   const deleteProject = useCallback(async (id: string) => {
     const proj = await idbGet<any>(STORE_PROJECTS, id);
     if (proj) {
@@ -1430,6 +1308,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       }
     }
     await idbDel(STORE_PROJECTS, id);
+    await removeNativeProject(id);
     toast.success(t("toast.projectDeleted"));
   }, []);
 

@@ -52,6 +52,9 @@ export interface NativeMediaPlugin {
     endTime?: number;
     saveToGallery?: boolean;
     operationId?: string;
+  }, callOptions?: {
+    operationId?: string;
+    onProgress?: (progress: { ratio: number | null; stage: string }) => void;
   }): Promise<{
     success: boolean;
     path: string;
@@ -310,14 +313,26 @@ export class AndroidMediaProvider implements MediaProvider {
         message: "Starting native media processing on Android...",
       });
 
-      const res = await plugin.exportMediaNatively({
-        inputUri: config.inputUri!,
-        outputFileName: config.outputFileName,
-        startTime: config.startTime,
-        endTime: config.endTime,
-        saveToGallery: config.saveToGallery !== false,
-        operationId,
-      });
+      const res = await plugin.exportMediaNatively(
+        {
+          inputUri: config.inputUri!,
+          outputFileName: config.outputFileName,
+          startTime: config.startTime,
+          endTime: config.endTime,
+          saveToGallery: config.saveToGallery !== false,
+          operationId,
+        },
+        {
+          operationId,
+          onProgress: (p) => {
+            onProgress?.({
+              phase: "processing",
+              progress: p.ratio ?? 0.5,
+              message: p.stage === "finalizing" ? "Finalising native export..." : "Processing natively on Android...",
+            });
+          },
+        }
+      );
 
       signal?.removeEventListener("abort", abortListener);
 
@@ -340,6 +355,9 @@ export class AndroidMediaProvider implements MediaProvider {
       };
     } catch (err: any) {
       signal?.removeEventListener("abort", abortListener);
+      if (err?.cancelled || err?.code === "CANCELLED") {
+        throw err;
+      }
       console.warn("[AndroidMediaProvider] Native export failed, attempting Web fallback:", err);
       if (config.blob) {
         return this.fallbackWebProvider.exportMedia(config, onProgress, signal);

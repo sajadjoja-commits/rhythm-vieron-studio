@@ -30,6 +30,17 @@ import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val EXTRA_PROJECT_ID = "com.vireon.ai.extra.PROJECT_ID"
+        const val EXTRA_NEW_PROJECT = "com.vireon.ai.extra.NEW_PROJECT"
+        const val EXTRA_OPEN_EDITOR = "com.vireon.ai.extra.OPEN_EDITOR"
+
+        private val PROJECT_ID_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
+
+        fun isValidProjectId(value: String?): Boolean =
+            value != null && PROJECT_ID_PATTERN.matches(value.trim())
+    }
+
     private lateinit var webView: WebView
     private lateinit var swipeRefreshLayout: SwipeRefreshLayout
     private lateinit var progressBar: ProgressBar
@@ -97,14 +108,18 @@ class MainActivity : AppCompatActivity() {
         setupWebView()
         setupBackNavigation()
 
-        handleDeepLink(intent)
-        loadBundledApp()
+        handleLaunchIntent(intent, initial = true)
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent?.let { handleDeepLink(it) }
+        intent ?: return
+        if (isDeepLink(intent)) {
+            handleDeepLink(intent)
+        } else {
+            handleLaunchIntent(intent, initial = false)
+        }
     }
 
     override fun onDestroy() {
@@ -249,10 +264,61 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun loadBundledApp() {
+    private fun loadBundledApp(query: String = "") {
         hideError()
-        webView.loadUrl("https://${VireonBridge.ASSET_HOST}/index.html")
+        val suffix = if (query.isBlank()) "" else "?$query"
+        webView.loadUrl("https://${VireonBridge.ASSET_HOST}/index.html$suffix")
     }
+
+    /**
+     * Routes a launcher intent. Cold starts pass a query to the web app; warm
+     * starts emit a bridge event so the current editor state is never thrown
+     * away by a full WebView reload.
+     */
+    private fun handleLaunchIntent(intent: Intent?, initial: Boolean) {
+        if (intent == null) {
+            if (initial) loadBundledApp()
+            return
+        }
+
+        if (isDeepLink(intent)) {
+            if (!initial) handleDeepLink(intent)
+            // On a cold start the web app reads the same intent through
+            // VireonApp.getLaunchUrl() once the bundle is ready.
+            if (initial) loadBundledApp()
+            return
+        }
+
+        val projectId = intent.getStringExtra(EXTRA_PROJECT_ID)
+        val newProject = intent.getBooleanExtra(EXTRA_NEW_PROJECT, false)
+        val openEditor = intent.getBooleanExtra(EXTRA_OPEN_EDITOR, false)
+
+        if (projectId.isNullOrBlank() && !newProject && !openEditor) {
+            if (initial) loadBundledApp()
+            return
+        }
+
+        val webViewReady = webView.url?.startsWith("https://${VireonBridge.ASSET_HOST}/") == true &&
+            webView.progress >= 100
+        if (!initial && webViewReady) {
+            when {
+                isValidProjectId(projectId) -> bridge.notifyOpenProject(projectId!!.trim())
+                newProject -> bridge.notifyNewProject()
+                openEditor -> bridge.notifyOpenEditor()
+            }
+            return
+        }
+
+        val params = buildList {
+            if (isValidProjectId(projectId)) add("projectId=" + Uri.encode(projectId!!.trim()))
+            if (newProject) add("newProject=1")
+            if (openEditor) add("open=editor")
+        }
+        loadBundledApp(params.joinToString("&"))
+    }
+
+    private fun isDeepLink(intent: Intent?): Boolean =
+        intent?.data?.scheme?.lowercase() == "vireon"
 
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {

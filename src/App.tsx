@@ -9,6 +9,7 @@ import NotFound from "./pages/NotFound";
 import { MediaProvider } from "./context/MediaContext";
 import { AdGateProvider } from "./context/AdGateContext";
 import InstallPrompt from "./components/InstallPrompt";
+import NativeChrome from "./components/NativeChrome";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { useEffect } from "react";
 import { webUpdateService } from "@/services/ota";
@@ -43,6 +44,7 @@ const App = () => (
       <TooltipProvider>
         <Toaster />
         <Sonner />
+        <NativeChrome />
         <OtaLifecycleManager />
         <MediaProvider>
           <AdGateProvider>

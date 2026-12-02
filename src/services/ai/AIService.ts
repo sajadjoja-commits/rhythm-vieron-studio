@@ -14,6 +14,8 @@ import {
 } from "./types";
 import { benchmarkRegistry } from "./benchmark";
 import { imageUpscalerService, UpscaleOptions, UpscaleResult } from "./ImageUpscalerService";
+import { selectAIRuntime, type AIRuntimeSelection, type AITask } from "@/core/ai/runtime";
+import { getCachedCapabilities } from "@/services/platform/NativeCapabilityService";
 
 export class AIService {
   private static instance: AIService | null = null;
@@ -156,8 +158,7 @@ export class AIService {
     return this.webProvider.getModelStatus(modelId);
   }
 
-  public async getCapabilities(forceRefresh = false): Promise<AICapabilities> {
-    if (this.cachedCapabilities && !forceRefresh) {
+  public async getCapabilities(forceRefresh = false): Promise<AICapabilities> {    if (this.cachedCapabilities && !forceRefresh) {
       return this.cachedCapabilities;
     }
 
@@ -168,6 +169,15 @@ export class AIService {
       this.cachedCapabilities = await this.webProvider.getCapabilities();
     }
     return this.cachedCapabilities;
+  }
+
+  /**
+   * Shared AI-runtime plan for a task. Consumers use this instead of guessing
+   * whether a native or web backend is active. Mirrors provider routing above,
+   * but stays usable from the Android UI and background jobs.
+   */
+  public getRuntimePlan(task: AITask): AIRuntimeSelection {
+    return selectAIRuntime(task, getCachedCapabilities());
   }
 
   public async removeBackground(

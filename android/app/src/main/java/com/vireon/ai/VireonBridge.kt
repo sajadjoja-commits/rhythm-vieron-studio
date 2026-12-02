@@ -63,12 +63,18 @@ class VireonBridge(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessions = ConcurrentHashMap<String, SaveSession>()
     private val requestIds = AtomicLong(0)
-    private val cancelledOperations = ConcurrentHashMap.newKeySet<String>()
+    private val operations = OperationRegistry { payload ->
+        evaluateJs(
+            "window.__vireonBridge && window.__vireonBridge.event('operationProgress', " +
+                JSONObject.quote(payload.toString()) + ");"
+        )
+    }
 
     private val mediaDir: File = File(context.filesDir, "media").apply { mkdirs() }
     private val thumbDir: File = File(context.cacheDir, "vireon-thumbs").apply { mkdirs() }
     private val exportCacheDir: File = File(context.cacheDir, "vireon-exports").apply { mkdirs() }
     private val projectsDir: File = File(context.filesDir, "projects").apply { mkdirs() }
+    private val projectIndex = ProjectIndexStore(File(projectsDir, "index.json"))
 
     /** Set by MainActivity so the picker UI lives in the Activity, not the bridge. */
     var onOpenMediaPicker: ((type: String, multiple: Boolean, requestId: Long) -> Unit)? = null
@@ -89,6 +95,7 @@ class VireonBridge(
         val plugin = json.optString("plugin")
         val method = json.optString("method")
         val args = json.optJSONObject("args") ?: JSONObject()
+        val operationId = json.optString("operationId", id.toString())
 
         // Media picker requests are handled on the main thread by MainActivity
         // and answered later, once the user finishes choosing files.
@@ -116,10 +123,10 @@ class VireonBridge(
 
         executor.execute {
             try {
-                val result = dispatch(plugin, method, args, id)
+                val result = dispatch(plugin, method, args, operationId)
                 respond(id, result)
             } catch (e: BridgeException) {
-                respondError(id, e.code, e.message ?: "Native error")
+                respondError(id, e.code, e.message ?: "Native error", e.details, e.cancelled)
             } catch (e: Exception) {
                 respondError(id, "NATIVE_ERROR", e.message ?: e.javaClass.simpleName)
             }
@@ -129,26 +136,12 @@ class VireonBridge(
     /** Synchronous bootstrap payload read by src/lib/native/index.ts. */
     @JavascriptInterface
     fun getInfo(): String {
-        val info = JSONObject()
-        info.put("native", true)
-        info.put("platform", "android")
+        val info = CapabilityReporter.describe(context, freeStorageBytes())
         info.put("version", BuildConfig.VERSION_NAME)
         info.put("versionCode", BuildConfig.VERSION_CODE)
-        info.put("sdkInt", Build.VERSION.SDK_INT)
         info.put("mediaDir", mediaDir.absolutePath)
         info.put("filesDir", context.filesDir.absolutePath)
         info.put("cacheDir", context.cacheDir.absolutePath)
-        val plugins = JSONArray()
-        listOf(
-            "VireonNative",
-            "VireonMedia",
-            "VireonFilesystem",
-            "VireonShare",
-            "VireonBrowser",
-            "VireonHaptics",
-            "VireonApp"
-        ).forEach { plugins.put(it) }
-        info.put("plugins", plugins)
         return info.toString()
     }
 
@@ -208,31 +201,125 @@ class VireonBridge(
         evaluateJs("window.__vireonBridge && window.__vireonBridge.event('appUrlOpen', ${JSONObject.quote(payload.toString())});")
     }
 
+    /**
+     * Warm-start navigation from the native launcher. The web editor loads the
+     * project in place instead of reloading the whole bundle, so unsaved work is
+     * never discarded by a WebView navigation.
+     */
+    fun notifyOpenProject(projectId: String) {
+        if (!ProjectIndexStore.isValidId(projectId)) return
+        val payload = JSONObject().put("projectId", projectId)
+        evaluateJs("window.__vireonBridge && window.__vireonBridge.event('openProject', ${JSONObject.quote(payload.toString())});")
+    }
+
+    fun notifyNewProject() {
+        evaluateJs("window.__vireonBridge && window.__vireonBridge.event('newProject', '{}');")
+    }
+
+    /**
+     * Open the editor on the project that is already hydrated in the WebView.
+     * Used by the launcher's "Open editor" action so a warm start never swaps
+     * the user's active project for whatever happens to be newest on disk.
+     */
+    fun notifyOpenEditor() {
+        evaluateJs("window.__vireonBridge && window.__vireonBridge.event('openEditor', '{}');")
+    }
+
     /* ------------------------------------------------------------------ */
     /* Dispatch                                                            */
     /* ------------------------------------------------------------------ */
 
-    private fun dispatch(plugin: String, method: String, args: JSONObject, requestId: Long): JSONObject {
+    private fun dispatch(
+        plugin: String,
+        method: String,
+        args: JSONObject,
+        operationId: String
+    ): JSONObject {
         return when (plugin) {
-            "VireonMedia" -> handleMedia(method, args)
+            "VireonMedia" -> handleMedia(method, args, operationId)
             "VireonFilesystem" -> handleFilesystem(method, args)
             "VireonShare" -> handleShare(method, args)
             "VireonBrowser" -> handleBrowser(method, args)
             "VireonHaptics" -> handleHaptics(method, args)
             "VireonApp" -> handleApp(method)
-            "VireonNative" -> handleNative(method, args)
+            "VireonNative" -> handleNative(method, args, operationId)
+            "VireonSystem" -> handleSystem(method, args)
+            "VireonProjects" -> handleProjects(method, args)
             else -> throw BridgeException("PLUGIN_NOT_FOUND", "Unknown native plugin: $plugin")
         }
     }
 
-    private fun handleNative(method: String, args: JSONObject): JSONObject {
+    private fun handleNative(method: String, args: JSONObject, operationId: String): JSONObject {
         return when (method) {
-            "getCapabilities", "ping" -> JSONObject()
-                .put("native", true)
-                .put("platform", "android")
-                .put("sdkInt", Build.VERSION.SDK_INT)
-                .put("freeStorageBytes", freeStorageBytes())
+            "getCapabilities", "ping" ->
+                CapabilityReporter.describe(context, freeStorageBytes())
+                    .put("version", BuildConfig.VERSION_NAME)
+                    .put("versionCode", BuildConfig.VERSION_CODE)
+            "getVersion" -> JSONObject()
+                .put("protocolVersion", BRIDGE_PROTOCOL_VERSION)
+                .put("bridgeVersion", BRIDGE_IMPLEMENTATION_VERSION)
+                .put("version", BuildConfig.VERSION_NAME)
+                .put("versionCode", BuildConfig.VERSION_CODE)
+            "cancelOperation" -> {
+                val target = args.optString("operationId", operationId)
+                JSONObject().put("cancelled", operations.cancel(target))
+            }
             else -> throw BridgeException("METHOD_NOT_FOUND", "VireonNative.$method is not implemented")
+        }
+    }
+
+    private fun handleSystem(method: String, args: JSONObject): JSONObject {
+        return when (method) {
+            "getCapabilities" -> CapabilityReporter.describe(context, freeStorageBytes())
+            "getMemory" -> {
+                val info = CapabilityReporter.describe(context, freeStorageBytes())
+                info.optJSONObject("capabilities")?.optJSONObject("device") ?: JSONObject()
+            }
+            "getNetwork" -> NetworkReporter.describe(context)
+            "setSystemBars" -> {
+                mainHandler.post { SystemBarController.apply(activity, args) }
+                JSONObject().put("success", true)
+            }
+            else -> throw BridgeException("METHOD_NOT_FOUND", "VireonSystem.$method is not implemented")
+        }
+    }
+
+    /**
+     * Project index mirror used by the native launcher. Metadata only: the web
+     * editor keeps owning project content in IndexedDB.
+     */
+    private fun handleProjects(method: String, args: JSONObject): JSONObject {
+        return when (method) {
+            "getIndex" -> {
+                val projects = projectIndex.read()
+                JSONObject()
+                    .put("success", true)
+                    .put("projects", projects)
+                    .put("count", projects.length())
+            }
+            "syncIndex" -> {
+                val incoming = args.optJSONArray("projects")
+                    ?: throw BridgeException("BAD_ARGS", "Missing projects array")
+                val saved = projectIndex.replace(incoming)
+                JSONObject()
+                    .put("success", true)
+                    .put("projects", saved)
+                    .put("count", saved.length())
+            }
+            "upsert" -> {
+                val project = args.optJSONObject("project")
+                    ?: throw BridgeException("BAD_ARGS", "Missing project object")
+                JSONObject()
+                    .put("success", true)
+                    .put("project", projectIndex.upsert(project))
+            }
+            "remove" -> {
+                val id = args.optString("id")
+                JSONObject()
+                    .put("success", true)
+                    .put("removed", projectIndex.remove(id))
+            }
+            else -> throw BridgeException("METHOD_NOT_FOUND", "VireonProjects.$method is not implemented")
         }
     }
 
@@ -263,7 +350,7 @@ class VireonBridge(
         var bytesWritten: Long = 0
     }
 
-    private fun handleMedia(method: String, args: JSONObject): JSONObject {
+    private fun handleMedia(method: String, args: JSONObject, operationId: String): JSONObject {
         return when (method) {
             "beginSaveFile" -> beginSaveFile(args)
             "writeChunk" -> writeChunk(args)
@@ -275,8 +362,11 @@ class VireonBridge(
             "shareFile" -> shareFile(args)
             "getMediaMetadata" -> getMediaMetadata(args)
             "prepareMediaInput", "copyMediaToAppStorage" -> copyMediaToAppStorage(args)
-            "exportMediaNatively" -> exportMediaNatively(args)
-            "cancelMediaOperation" -> JSONObject().put("cancelled", true)
+            "exportMediaNatively" -> exportMediaNatively(args, operationId)
+            "cancelMediaOperation" -> {
+                val target = args.optString("operationId", operationId)
+                JSONObject().put("cancelled", operations.cancel(target))
+            }
             "releaseMediaResource" -> releaseMediaResource(args)
             "generateThumbnail" -> generateThumbnail(args)
             "getStorageDiagnostics" -> getStorageDiagnostics()
@@ -335,6 +425,9 @@ class VireonBridge(
             ?: throw BridgeException("SESSION_NOT_FOUND", "Save session expired or was cancelled")
         val data = args.optString("data", "")
         if (data.isEmpty()) throw BridgeException("EMPTY_CHUNK", "Received an empty data chunk")
+        if (data.length > MAX_CHUNK_BASE64_CHARS) {
+            throw BridgeException("CHUNK_TOO_LARGE", "Chunk exceeds the ${MAX_CHUNK_BASE64_CHARS} character limit")
+        }
         val bytes = try {
             Base64.decode(data, Base64.DEFAULT)
         } catch (e: Exception) {
@@ -623,7 +716,7 @@ class VireonBridge(
      * MediaExtractor + MediaMuxer. The result is written straight into the
      * gallery (or the app cache when saveToGallery is false).
      */
-    private fun exportMediaNatively(args: JSONObject): JSONObject {
+    private fun exportMediaNatively(args: JSONObject, operationId: String): JSONObject {
         val input = args.optString("inputUri")
         if (input.isEmpty()) throw BridgeException("BAD_ARGS", "Missing inputUri")
         val startSeconds = args.optDouble("startTime", 0.0).coerceAtLeast(0.0)
@@ -633,6 +726,17 @@ class VireonBridge(
             args.optString("outputFileName").ifBlank { "vireon_${System.currentTimeMillis()}.mp4" },
             "video/mp4"
         )
+
+        val startUs = (startSeconds * 1_000_000L).toLong()
+        val endUs = if (endSeconds > 0) (endSeconds * 1_000_000L).toLong() else Long.MAX_VALUE
+        val sourceDurationUs = mediaDurationUs(input)
+        val totalUs = when {
+            endUs != Long.MAX_VALUE && endUs > startUs -> endUs - startUs
+            sourceDurationUs > startUs -> sourceDurationUs - startUs
+            else -> 0L
+        }
+
+        operations.begin(operationId)
 
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -660,17 +764,16 @@ class VireonBridge(
             }
             muxerRef.start()
 
-            val startUs = (startSeconds * 1_000_000L).toLong()
             if (startUs > 0) {
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
-            val endUs = if (endSeconds > 0) (endSeconds * 1_000_000L).toLong() else Long.MAX_VALUE
 
             val maxBuffer = 1 shl 20 // 1 MB
             val buffer = ByteBuffer.allocate(maxBuffer)
             val info = MediaCodec.BufferInfo()
-            var progressSamples = 0L
+            operations.progress(operationId, 0L, totalUs, "exporting", minIntervalMs = 0)
             while (true) {
+                operations.throwIfCancelled(operationId)
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
                 val timeUs = extractor.sampleTime
@@ -682,10 +785,16 @@ class VireonBridge(
                     info.flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                     val outTrack = indexMap[extractor.sampleTrackIndex] ?: -1
                     if (outTrack >= 0) muxerRef.writeSampleData(outTrack, buffer, info)
-                    progressSamples++
+                    operations.progress(
+                        operationId,
+                        (timeUs - startUs).coerceAtLeast(0L),
+                        totalUs,
+                        "exporting"
+                    )
                 }
                 if (!extractor.advance()) break
             }
+            operations.progress(operationId, totalUs, totalUs, "finalizing", minIntervalMs = 0)
 
             muxerRef.stop()
             muxerRef.release()
@@ -720,6 +829,8 @@ class VireonBridge(
             try { extractor.release() } catch (_: Exception) {}
             tempFile?.delete()
             throw if (e is BridgeException) e else BridgeException("EXPORT_FAILED", e.message ?: "Native export failed")
+        } finally {
+            operations.finish(operationId)
         }
     }
 
@@ -1015,8 +1126,16 @@ class VireonBridge(
         evaluateJs("window.__vireonBridge && window.__vireonBridge.resolve($id, true, ${JSONObject.quote(result.toString())});")
     }
 
-    private fun respondError(id: Long, code: String, message: String) {
+    private fun respondError(
+        id: Long,
+        code: String,
+        message: String,
+        details: JSONObject? = null,
+        cancelled: Boolean = false
+    ) {
         val payload = JSONObject().put("code", code).put("message", message)
+        if (details != null) payload.put("details", details)
+        if (cancelled) payload.put("cancelled", true)
         evaluateJs("window.__vireonBridge && window.__vireonBridge.resolve($id, false, ${JSONObject.quote(payload.toString())});")
     }
 
@@ -1118,8 +1237,23 @@ class VireonBridge(
         }
     }
 
-    private fun sizeOf(raw: String): Long {
+    private fun mediaDurationUs(raw: String): Long {
         return try {
+            val retriever = MediaMetadataRetriever()
+            try {
+                setDataSource(retriever, raw)
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                durationMs * 1000L
+            } finally {
+                try { retriever.release() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun sizeOf(raw: String): Long {        return try {
             when {
                 raw.startsWith("content://") -> contentUriSize(Uri.parse(raw))
                 raw.startsWith("file://") -> File(Uri.parse(raw).path ?: raw).length()
@@ -1220,5 +1354,3 @@ class VireonBridge(
         const val ASSET_HOST = "appassets.androidplatform.net"
     }
 }
-
-class BridgeException(val code: String, message: String) : Exception(message)

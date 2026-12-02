@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vireon AI Studio</string>
+    <string name="offline_title">No internet connection</string>
+    <string name="offline_message">Check your network connection and try again.</string>
+    <string name="retry">Retry</string>
+
+    <!-- Native launcher -->
+    <string name="launcher_tagline">AI video studio</string>
+    <string name="launcher_device">Your device</string>
+    <string name="launcher_device_unknown">Android device</string>
+    <string name="launcher_protocol">Bridge protocol</string>
+    <string name="launcher_memory">Memory</string>
+    <string name="launcher_storage">Free storage</string>
+    <string name="launcher_tier">Performance tier</string>
+    <string name="launcher_projects">My projects</string>
+    <string name="launcher_project_count">%1$d projects</string>
+    <string name="launcher_empty_title">No saved projects yet</string>
+    <string name="launcher_empty_body">Start a new project. It will appear here after autosave.</string>
+    <string name="launcher_new_project">New project</string>
+    <string name="launcher_open_last">Open editor</string>
+    <string name="launcher_open">Open</string>
+    <string name="launcher_refresh">Refresh</string>
+    <string name="launcher_last_updated">Updated: %1$s</string>
+    <string name="launcher_duration">Duration: %1$s</string>
+    <string name="launcher_untitled">Untitled project</string>
+</resources>

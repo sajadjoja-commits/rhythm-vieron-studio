@@ -258,7 +258,8 @@ describe("Phase 5: High-Performance Media Pipeline Tests", () => {
           startTime: 2.0,
           endTime: 12.5,
           saveToGallery: true,
-        })
+        }),
+        expect.objectContaining({ operationId: expect.any(String) })
       );
 
       expect(result.success).toBe(true);

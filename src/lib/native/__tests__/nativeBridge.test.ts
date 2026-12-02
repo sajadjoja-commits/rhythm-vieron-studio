@@ -5,6 +5,8 @@ interface RecordedCall {
   plugin: string;
   method: string;
   args: Record<string, any>;
+  protocol?: number;
+  operationId?: string;
 }
 
 /**
@@ -39,6 +41,8 @@ describe("Vireon native bridge (JS side)", () => {
           plugin: parsed.plugin,
           method: parsed.method,
           args: parsed.args || {},
+          protocol: parsed.protocol,
+          operationId: parsed.operationId,
         };
         calls.push(call);
 
@@ -172,5 +176,87 @@ describe("Vireon native bridge (JS side)", () => {
     expect(methods).toContain("beginSaveFile");
     expect(methods).toContain("cancelSaveFile");
     expect(methods).not.toContain("finishSaveFile");
+  });
+
+  it("stamps protocol v2 on every request and reports a legacy bootstrap as v1", async () => {
+    const native = await loadNative();
+    expect(native.getProtocolVersion()).toBe(1);
+    const media = native.registerPlugin("VireonMedia");
+    await media.getMediaMetadata({ uri: "/a.mp4" });
+    expect(calls[0].protocol).toBe(2);
+  });
+
+  it("delivers progress events for the caller's operationId", async () => {
+    const seen: any[] = [];
+    respond = (call) => {
+      if (call.method === "exportMediaNatively") {
+        setTimeout(() => {
+          (window as any).__vireonBridge.event(
+            "operationProgress",
+            JSON.stringify({
+              operationId: call.operationId,
+              processed: 5,
+              total: 10,
+              ratio: 0.5,
+              stage: "exporting",
+            })
+          );
+        }, 0);
+      }
+      return null;
+    };
+
+    const native = await loadNative();
+    const media = native.registerPlugin("VireonMedia");
+    await media.exportMediaNatively(
+      { inputUri: "/a.mp4" },
+      { operationId: "op-1", onProgress: (p: any) => seen.push(p) }
+    );
+
+    expect(calls[0].operationId).toBe("op-1");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ operationId: "op-1", ratio: 0.5, stage: "exporting" });
+  });
+
+  it("promotes an operationId supplied inside args", async () => {
+    const native = await loadNative();
+    const media = native.registerPlugin("VireonMedia");
+    await media.exportMediaNatively({ inputUri: "/a.mp4", operationId: "from-args" });
+    expect(calls[0].operationId).toBe("from-args");
+  });
+
+  it("rejects unsafe native methods before posting", async () => {
+    const native = await loadNative();
+    await expect(native.callNative("VireonMedia", "exec", { cmd: "rm -rf /" })).rejects.toMatchObject({
+      code: "UNSAFE_METHOD",
+    });
+    expect(calls.length).toBe(0);
+  });
+
+  it("surfaces a native cancellation as a cancelled error", async () => {
+    respond = () => ({
+      ok: false,
+      payload: { code: "CANCELLED", message: "Operation cancelled by the user", cancelled: true },
+    });
+    const native = await loadNative();
+    const media = native.registerPlugin("VireonMedia");
+    await expect(media.exportMediaNatively({ inputUri: "/a.mp4" })).rejects.toMatchObject({
+      code: "CANCELLED",
+      cancelled: true,
+    });
+  });
+
+  it("forwards cancellation to the native cancellation method", async () => {
+    respond = (call) =>
+      call.method === "cancelMediaOperation"
+        ? { ok: true, payload: { cancelled: true } }
+        : null;
+    const native = await loadNative();
+    const result = await native.cancelNativeOperation("op-9");
+    expect(result).toEqual({ cancelled: true });
+    expect(calls.at(-1)).toMatchObject({
+      method: "cancelMediaOperation",
+      args: { operationId: "op-9" },
+    });
   });
 });

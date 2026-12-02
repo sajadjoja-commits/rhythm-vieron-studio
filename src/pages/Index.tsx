@@ -13,6 +13,8 @@ import { VireonLogo } from "@/components/VireonLogo";
 import { Capacitor } from "@/lib/native";
 import { Browser } from "@/lib/native";
 import { App as CapApp } from "@/lib/native";
+import { addNativeListener } from "@/lib/native";
+import { isValidProjectId, readLaunchRequest } from "@/lib/native/launchProject";
 
 // Helper function to safely handle dynamic imports with automatic retry/reload if module fetch fails
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -54,7 +56,7 @@ const ScreenLoader = () => (
 
 const Index = () => {
   const [activeTab, setActiveTab] = useState("home");
-  const [showEditor, setShowEditor] = useState(false);
+  const [showEditor, setShowEditor] = useState(() => readLaunchRequest().openEditor);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [showPhotoEditor, setShowPhotoEditor] = useState(false);
   const [activeTemplateObj, setActiveTemplateObj] = useState<any | null>(null);
@@ -68,7 +70,7 @@ const Index = () => {
     return window.sessionStorage.getItem("vireon:pending_template_id") || null;
   });
   const [activeSmartTemplate, setActiveSmartTemplate] = useState<any | null>(null);
-  const { media, clips, newProject, addFiles } = useMedia();
+  const { media, clips, newProject, addFiles, loadProject } = useMedia();
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -160,6 +162,55 @@ const Index = () => {
       // ignore theme errors
     }
   }, [showEditor]);
+
+  // Native launcher navigation (warm start). The project is loaded in place,
+  // so the WebView is never reloaded and unsaved editor state is preserved.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
+
+    // One history entry per editor visit: a warm "open" while the editor is
+    // already visible must not stack an extra entry that a single Back press
+    // would have to unwind.
+    const showEditorView = () => {
+      if (!window.history.state?.isEditor) {
+        window.history.pushState({ isEditor: true }, "");
+      }
+      setShowEditor(true);
+    };
+
+    const openSub = addNativeListener("openProject", async (payload) => {
+      const id = typeof payload?.projectId === "string" ? payload.projectId.trim() : "";
+      if (!isValidProjectId(id) || disposed) return;
+      const loaded = await loadProject(id);
+      if (disposed) return;
+      if (!loaded) {
+        toast.error(isRTL() ? "تعذر العثور على المشروع" : "Project not found");
+        return;
+      }
+      showEditorView();
+    });
+
+    const newSub = addNativeListener("newProject", () => {
+      if (disposed) return;
+      newProject();
+      showEditorView();
+    });
+
+    // "Open editor" on a warm start keeps the project already hydrated in this
+    // WebView instead of reloading a different one from the native index.
+    const editorSub = addNativeListener("openEditor", () => {
+      if (disposed) return;
+      showEditorView();
+    });
+
+    return () => {
+      disposed = true;
+      void openSub.remove();
+      void newSub.remove();
+      void editorSub.remove();
+    };
+  }, [loadProject, newProject]);
 
   useEffect(() => {
     let active = true;
