@@ -48,6 +48,8 @@ async function recordCanvasWithMediaRecorder(
   renderFrameAtTime?: (elapsed: number) => Promise<void>
 ): Promise<Blob> {
   return new Promise<Blob>((resolve, reject) => {
+    let stopTimer: ReturnType<typeof setTimeout> | undefined;
+    let recorderStopped = false;
     try {
       const mimeTypeCandidates = [
         "video/mp4;codecs=avc1,mp4a.40.2",
@@ -103,6 +105,10 @@ async function recordCanvasWithMediaRecorder(
       };
 
       const cleanupStreamAndAudio = () => {
+        if (stopTimer !== undefined) {
+          clearTimeout(stopTimer);
+          stopTimer = undefined;
+        }
         try {
           stream.getTracks().forEach((track) => {
             try {
@@ -131,37 +137,57 @@ async function recordCanvasWithMediaRecorder(
         resolve(resultBlob);
       };
 
-      recorder.start(100);
-
-      const dt = 1 / Math.max(1, fpsVal);
-      let elapsedSec = 0;
       const durSec = Math.max(0.5, totalDuration);
+      const frameIntervalMs = Math.max(10, Math.round(1000 / Math.max(1, fpsVal)));
+      const stopRecorder = () => {
+        if (recorderStopped) return;
+        recorderStopped = true;
+        if (stopTimer !== undefined) {
+          clearTimeout(stopTimer);
+          stopTimer = undefined;
+        }
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch {}
+      };
+
+      recorder.start(100);
+      const captureStartedAt = performance.now();
+
+      // MediaRecorder and its audio source advance in real time. Slow seeks must not
+      // stretch the movie by recording one wall-clock interval per requested frame.
+      stopTimer = setTimeout(stopRecorder, Math.ceil(durSec * 1000));
 
       const stepRenderLoop = async () => {
         if (isAborted()) {
-          try { recorder.stop(); } catch {}
+          stopRecorder();
           cleanupStreamAndAudio();
           chunks.length = 0;
           reject(new Error("Export cancelled"));
           return;
         }
+        if (recorderStopped) return;
 
-        if (renderFrameAtTime && elapsedSec <= durSec + 0.05) {
+        const captureElapsed = Math.max(0, (performance.now() - captureStartedAt) / 1000);
+        const timelineTime = Math.min(durSec, captureElapsed);
+        if (renderFrameAtTime) {
           try {
-            await renderFrameAtTime(elapsedSec);
+            await renderFrameAtTime(timelineTime);
           } catch (err) {
             console.warn("Render frame error in MediaRecorder fallback:", err);
           }
-          elapsedSec += dt;
-          const p = Math.min(0.99, elapsedSec / durSec);
-          onProgress(0.85 + 0.14 * p);
-          setTimeout(stepRenderLoop, Math.max(10, Math.round(dt * 1000)));
-        } else {
-          try { recorder.stop(); } catch {}
+        }
+
+        const p = Math.min(1, timelineTime / durSec);
+        onProgress(0.85 + 0.14 * p);
+        if (captureElapsed >= durSec) {
+          stopRecorder();
+        } else if (!recorderStopped) {
+          setTimeout(stepRenderLoop, frameIntervalMs);
         }
       };
 
-      stepRenderLoop();
+      void stepRenderLoop();
     } catch (e) {
       reject(e);
     }

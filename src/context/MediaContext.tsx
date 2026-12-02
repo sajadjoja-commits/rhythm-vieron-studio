@@ -1,7 +1,6 @@
 import { createContext, useContext, useState, useCallback, ReactNode, useMemo, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
-import { supabase } from "@/integrations/supabase/client";
 import { t } from "@/lib/i18n";
 import { triggerHapticTick } from "@/lib/haptics";
 import { robustSeekVideo } from "@/lib/videoSeeking";
@@ -501,15 +500,6 @@ const sanitizeCoverUrl = (url?: string | null): string | null => {
   return url;
 };
 
-const computeCloudSignature = (serialized: string): string => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < serialized.length; i++) {
-    hash ^= serialized.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `${serialized.length}:${hash >>> 0}`;
-};
-
 const getVideoMetadata = async (file: File, nativePath?: string): Promise<{ duration: number; width: number; height: number }> => {
   if (nativePath && Capacitor.isNativePlatform()) {
     try {
@@ -602,7 +592,6 @@ const extractVideoFrameThumbnail = async (file: File): Promise<string> => {
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
 const ACTIVE_KEY = "vireon:activeProjectId";
-const CLOUD_SYNC_INTERVAL_MS = 20_000;
 const trackColors = ["#a855f7", "#ec4899", "#f59e0b", "#10b981", "#06b6d4", "#3b82f6"];
 
 export const MediaProvider = ({ children }: { children: ReactNode }) => {
@@ -773,74 +762,6 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     return Math.max(clipsLen, audioLen);
   }, [clips, audioTracks]);
 
-  const lastCloudSyncSigRef = useRef<string | null>(null);
-  const pendingCloudPayloadRef = useRef<{ record: Record<string, any>; sig: string } | null>(null);
-  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const buildCloudPayloadRef = useRef<() => { record: Record<string, any>; sig: string }>(() => ({ record: {}, sig: "" }));
-  buildCloudPayloadRef.current = () => {
-    const effectiveCover = sanitizeCoverUrl(coverImage) || sanitizeCoverUrl(media[0]?.thumbnail) || null;
-    const record = {
-      id: projectId,
-      name: projectName,
-      export_preset: exportPreset,
-      clips_json: clips as any,
-      captions_json: captions as any,
-      caption_style_json: captionStyle as any,
-      audio_tracks_json: audioTracks.map((a) => ({
-        id: a.id, name: a.name, start: a.start, offset: a.offset, duration: a.duration,
-        sourceDuration: a.sourceDuration, volume: a.volume, muted: a.muted, fx: a.fx,
-        color: a.color, kind: a.kind, url: a.file ? null : a.url,
-      })),
-      filters_json: filters as any,
-      vfx_json: vfx as any,
-      cover_image: effectiveCover,
-      duration: totalDuration,
-    };
-    const serialized = JSON.stringify(record);
-    const sig = computeCloudSignature(serialized);
-    return { record, sig };
-  };
-
-  const flushCloudSync = useCallback(async (fromLifecycle = false) => {
-    if (cloudSyncTimerRef.current) {
-      clearTimeout(cloudSyncTimerRef.current);
-      cloudSyncTimerRef.current = null;
-    }
-    const candidate = fromLifecycle
-      ? buildCloudPayloadRef.current()
-      : pendingCloudPayloadRef.current;
-    if (!candidate) return;
-    pendingCloudPayloadRef.current = null;
-    if (candidate.sig === lastCloudSyncSigRef.current) return;
-
-    // Projects are stored locally only (IndexedDB); no online sync.
-    lastCloudSyncSigRef.current = candidate.sig;
-  }, []);
-
-  useEffect(() => {
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden" && hydratedRef.current) {
-        void flushCloudSync(true);
-      }
-    };
-    const onPageHide = () => {
-      if (hydratedRef.current) {
-        void flushCloudSync(true);
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", onPageHide);
-      if (cloudSyncTimerRef.current) {
-        clearTimeout(cloudSyncTimerRef.current);
-        cloudSyncTimerRef.current = null;
-      }
-    };
-  }, [flushCloudSync]);
-
   useEffect(() => {
     if (!hydratedRef.current) return;
     const t = setTimeout(async () => {
@@ -882,20 +803,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
         localStorage.setItem(ACTIVE_KEY, projectId);
         projectRecoveryService.saveSnapshot(projectId, projectName, payload);
 
-        const nextCloud = buildCloudPayloadRef.current();
-        if (nextCloud.sig !== lastCloudSyncSigRef.current) {
-          pendingCloudPayloadRef.current = nextCloud;
-          if (!cloudSyncTimerRef.current) {
-            cloudSyncTimerRef.current = setTimeout(() => {
-              cloudSyncTimerRef.current = null;
-              void flushCloudSync(false);
-            }, CLOUD_SYNC_INTERVAL_MS);
-          }
-        }
       } catch (e) { console.warn("autosave failed", e); }
     }, 600);
     return () => clearTimeout(t);
-  }, [projectId, projectName, exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage, clips, media, audioTracks, filters, vfx, totalDuration, overlays, flushCloudSync]);
+  }, [projectId, projectName, exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage, clips, media, audioTracks, filters, vfx, totalDuration, overlays]);
 
   useEffect(() => {
     const snap: Snapshot = { clips, captions, filters, vfx, overlays, audioTracks, captionStyle };

@@ -137,7 +137,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
       if (!Number.isSafeInteger(seedNumber) || seedNumber < 0 || seedNumber > 4294967291) {
         throw new Error(en ? "Seed must be a whole number between 0 and 4294967291" : "البذرة لازم تكون عدداً صحيحاً بين 0 و4294967291");
       }
-      const images = await generateLocalImages({ prompt, styleSuffix: styleObj?.promptSuffix ?? "", aspectRatio, outputFormat, seed: seedNumber, count: batchCount }, controller.signal, message => {
+      const images = await generateLocalImages({ prompt: built.finalPrompt, styleSuffix: "", aspectRatio, outputFormat, seed: seedNumber, count: batchCount }, controller.signal, message => {
         setProgressPercent(previous => Math.max(previous, message.percent));
         const stages = {
           loading: en ? "Downloading / loading local model..." : "تنزيل / تحميل النموذج المحلي...",
@@ -388,7 +388,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px] font-medium text-muted-foreground">
-                    <span>{en ? "Final Enhanced Prompt Sent to AI:" : "النص المعزز الكامل المُرسل إلى محرك FLUX:"}</span>
+                    <span>{en ? "Final Enhanced Prompt Sent to Local AI:" : "النص المعزز الكامل المُرسل إلى النموذج المحلي:"}</span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -680,7 +680,7 @@ export const FluxImageCreator: React.FC<FluxImageCreatorProps> = ({
                 <div className="relative rounded-2xl overflow-hidden border border-border bg-black/60 min-h-[260px] max-h-[380px] flex items-center justify-center group shadow-inner">
                   <img
                     src={activeResult.outputImageBase64OrUrl}
-                    alt="FLUX Generated"
+                    alt="Locally generated image"
                     referrerPolicy="no-referrer"
                     onLoad={() => {
                       setImageLoadError(false);

@@ -298,7 +298,7 @@ describe("Project State Performance & Storage Integrity Suite", () => {
   // --------------------------------------------------------------------------
   // (ج) deleteProject deletes all fileKeys (media, audioTracks, overlays) BEFORE project record
   // --------------------------------------------------------------------------
-  it("(ج) should read project first, delete all media/audioTracks/overlays fileKeys, then delete project record and cloud row", async () => {
+  it("(ج) should read project first, delete all media/audioTracks/overlays fileKeys, then delete the local project record", async () => {
     const projId = "proj-to-delete";
     await idbPut(STORE_PROJECTS, undefined, {
       id: projId,
@@ -417,20 +417,14 @@ describe("Project State Performance & Storage Integrity Suite", () => {
   });
 
   // --------------------------------------------------------------------------
-  // (هـ) Cloud sync rate-limited to max once per 20s across 10 consecutive edits
+  // (هـ) Project edits and lifecycle events remain local-only
   // --------------------------------------------------------------------------
-  it("(هـ) should upload to Supabase at most once per 20 seconds across 10 consecutive edits and skip unchanged content", async () => {
+  it("(هـ) should persist repeated edits locally without any project cloud writes", async () => {
     vi.useFakeTimers();
 
     const upsertMock = vi.fn().mockResolvedValue({ error: null });
-    vi.spyOn(supabase.auth, "getSession").mockResolvedValue({
-      data: { session: { user: { id: "user-1" } } as any },
-      error: null,
-    });
-    vi.spyOn(supabase, "from").mockImplementation((table: string) => {
-      if (table === "projects") {
-        return { upsert: upsertMock } as any;
-      }
+    const fromMock = vi.spyOn(supabase, "from").mockImplementation((table: string) => {
+      if (table === "projects") return { upsert: upsertMock } as any;
       return {} as any;
     });
 
@@ -451,11 +445,8 @@ describe("Project State Performance & Storage Integrity Suite", () => {
       await Promise.resolve();
     });
 
-    // Perform 10 consecutive edits spaced by 1s each (10s total, each triggering the 600ms local autosave)
     for (let i = 1; i <= 10; i++) {
-      act(() => {
-        ctxRef!.setProjectName(`Edit #${i}`);
-      });
+      act(() => ctxRef!.setProjectName(`Edit #${i}`));
       await act(async () => {
         vi.advanceTimersByTime(1000);
         await Promise.resolve();
@@ -463,42 +454,27 @@ describe("Project State Performance & Storage Integrity Suite", () => {
       });
     }
 
-    // Within the first 10 seconds, trailing 20s cloud sync has not fired yet (0 uploads so far)
-    expect(upsertMock).toHaveBeenCalledTimes(0);
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId)?.name).toBe("Edit #10");
+    expect(upsertMock).not.toHaveBeenCalled();
 
-    // Advance remaining time to reach the 20s window
-    await act(async () => {
-      vi.advanceTimersByTime(11_000);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    // Exactly 1 cloud upload occurred across all 10 edits, carrying the latest state ("Edit #10")
-    expect(upsertMock).toHaveBeenCalledTimes(1);
-    expect(upsertMock.mock.calls[0][0].name).toBe("Edit #10");
-
-    // Re-triggering local save with identical content should NOT trigger another cloud upload
-    act(() => {
-      ctxRef!.setProjectName("Edit #10");
-    });
     await act(async () => {
       vi.advanceTimersByTime(21_000);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(upsertMock).toHaveBeenCalledTimes(1);
+    expect(upsertMock).not.toHaveBeenCalled();
 
-    // Changing content and firing pagehide flushes immediately without waiting 20s
-    act(() => {
-      ctxRef!.setProjectName("Before Exit");
-    });
+    act(() => ctxRef!.setProjectName("Before Exit"));
     await act(async () => {
       window.dispatchEvent(new Event("pagehide"));
+      vi.advanceTimersByTime(650);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(upsertMock).toHaveBeenCalledTimes(2);
-    expect(upsertMock.mock.calls[1][0].name).toBe("Before Exit");
+
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId)?.name).toBe("Before Exit");
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(fromMock).not.toHaveBeenCalled();
   });
 
   // --------------------------------------------------------------------------
