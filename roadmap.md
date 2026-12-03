@@ -22,3 +22,8 @@
 - [x] Update vulnerable routing, validation, and local inference dependencies and verify compatibility — production dependency scan is clean; all 254 tests pass.
 - [x] Retry real local image generation with the available software WebGPU adapter — model loaded, inference exposed missing shader-f16 support; added caller/worker preflight checks and verified zero downloads or cloud calls on unsupported devices.
 - [ ] Verify a complete generated image on a compatible hardware WebGPU device — the verification adapter lacks shader-f16, required by SD-Turbo's half-precision weights.
+
+## Audio library
+- [ ] Add original bundled music loops and editing sound effects with source/license metadata
+- [ ] Add search, categories, preview controls, and timeline insertion to the existing music/effects tabs
+- [ ] Verify audio decoding, timeline insertion, and mobile layout
