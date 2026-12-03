@@ -2,8 +2,9 @@ export const LOCAL_IMAGE_MODEL_BYTES = 2398 * 1024 * 1024;
 export const LOCAL_IMAGE_SIZE = 512;
 export type LocalImageFailure = "gpu" | "memory" | "storage";
 
-export function localImageDeviceFailure(gpuAvailable: boolean, memoryGB?: number, freeBytes?: number): LocalImageFailure | null {
-  if (!gpuAvailable) return "gpu";
+export function localImageDeviceFailure(gpuAvailable: boolean, memoryGB?: number, freeBytes?: number, shaderF16 = false): LocalImageFailure | null {
+  // SD-Turbo's bundled ONNX weights require native half-precision shaders.
+  if (!gpuAvailable || !shaderF16) return "gpu";
   if (memoryGB !== undefined && memoryGB < 4) return "memory";
   if (freeBytes !== undefined && freeBytes < LOCAL_IMAGE_MODEL_BYTES + 256 * 1024 * 1024) return "storage";
   return null;

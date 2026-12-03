@@ -10,3 +10,5 @@
 - Smart montage results carry motion overlays, and every template application path consumes them alongside filters and VFX.
 - Resolve legacy and generated browser-client imports to the environment-configured Cloud client through identical build/test aliases; managed integration files remain untouched and all auth consumers share one session.
 - Generate images only in a dedicated on-device WebGPU worker using the diffusion library; downloads require explicit consent, unsupported devices fail without cloud fallback, and native output dimensions remain truthful.
+- Bundle Transformers' own resolved ONNX runtime in a separate asset directory from diffusion; differing runtime versions cannot share WASM binaries.
+- Preflight SD-Turbo's shader-f16 requirement in both the caller and worker before any model download; WebGPU availability alone does not guarantee compatible inference.

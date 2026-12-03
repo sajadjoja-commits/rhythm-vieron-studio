@@ -2,11 +2,11 @@ import { localImageDeviceFailure, type LocalImageRequest, type LocalImageOutput,
 
 export async function generateLocalImages(request: LocalImageRequest, signal: AbortSignal, onProgress: (message: Extract<LocalImageWorkerMessage, { type: "progress" }>) => void): Promise<LocalImageOutput[]> {
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> }; deviceMemory?: number });
+  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ features: { has(feature: string): boolean } } | null> }; deviceMemory?: number });
   const adapter = await gpu.gpu?.requestAdapter();
   const estimate = await navigator.storage?.estimate?.();
   const freeBytes = estimate?.quota ? estimate.quota - (estimate.usage ?? 0) : undefined;
-  const failure = localImageDeviceFailure(Boolean(adapter), gpu.deviceMemory, freeBytes);
+  const failure = localImageDeviceFailure(Boolean(adapter), gpu.deviceMemory, freeBytes, adapter?.features.has("shader-f16") ?? false);
   if (failure) throw new Error(failure === "gpu" ? "LOCAL_GPU_UNSUPPORTED" : failure === "memory" ? "LOCAL_MEMORY_INSUFFICIENT" : "LOCAL_STORAGE_INSUFFICIENT");
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
   return new Promise((resolve, reject) => {

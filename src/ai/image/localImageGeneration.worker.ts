@@ -11,19 +11,24 @@ scope.onmessage = async (event: MessageEvent<LocalImageRequest>) => {
   try {
     const request = event.data;
     if (!request.prompt.trim()) throw new Error("Empty image prompt");
+    const gpu = (scope.navigator as WorkerNavigator & { gpu?: { requestAdapter(): Promise<{ features: { has(feature: string): boolean } } | null> } }).gpu;
+    const adapter = await gpu?.requestAdapter();
+    if (!adapter?.features.has("shader-f16")) throw new Error("LOCAL_GPU_UNSUPPORTED");
     const diffusion = await import("web-txt2img");
     unload = () => diffusion.unloadModel("sd-turbo");
-    const { AutoTokenizer, pipeline, env } = await import("@xenova/transformers");
+    const { AutoTokenizer, pipeline, env } = await import("@huggingface/transformers");
     // Tokenization and Arabic translation run here, not through a translation service.
     env.allowLocalModels = false;
     env.allowRemoteModels = true;
     env.useBrowserCache = true;
-    env.backends.onnx.wasm.wasmPaths = "/wasm/ort/";
-    env.backends.onnx.wasm.numThreads = 1;
+    const wasm = env.backends.onnx.wasm;
+    if (!wasm) throw new Error("Local translation runtime unavailable");
+    wasm.wasmPaths = "/wasm/transformers/";
+    wasm.numThreads = 1;
     let prompt = request.prompt.trim();
     if (/[\u0600-\u06ff]/.test(prompt)) {
       send({ type: "progress", percent: 1, stage: "translation" });
-      const translator = await pipeline("translation", "Xenova/opus-mt-ar-en");
+      const translator = await pipeline("translation", "Xenova/opus-mt-ar-en", { dtype: "q8", device: "wasm" });
       try {
         const translated = await translator(prompt) as { translation_text: string }[];
         if (!translated[0]?.translation_text) throw new Error("Arabic translation failed");

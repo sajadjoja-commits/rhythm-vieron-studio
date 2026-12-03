@@ -8,11 +8,11 @@
  * - Clean user messages (no library or vendor names exposed)
  */
 
-import { pipeline, env } from "@xenova/transformers";
+import { pipeline, env } from "@huggingface/transformers";
 
 // 1. Strict offline environment configuration
 env.allowLocalModels = true;
-env.allowRemoteModels = true;
+env.allowRemoteModels = false;
 env.useBrowserCache = true;
 
 // Direct WASM binaries strictly to local app assets
@@ -21,11 +21,13 @@ const origin =
     ? self.location.origin
     : "";
 
-env.backends.onnx.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/";
+const wasm = env.backends.onnx.wasm;
+if (!wasm) throw new Error("Local speech runtime unavailable");
+wasm.wasmPaths = "/wasm/transformers/";
 
 // Configure threads based on device concurrency (safe limit 1-2 for mobile/browser stability)
 const hardwareThreads = typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2;
-env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(2, Math.floor(hardwareThreads / 2) || 1));
+wasm.numThreads = Math.max(1, Math.min(2, Math.floor(hardwareThreads / 2) || 1));
 
 env.localModelPath = "/models/";
 
@@ -149,13 +151,14 @@ async function getLocalTranscriber(
 
     try {
       env.allowLocalModels = true;
-      env.allowRemoteModels = true;
+      env.allowRemoteModels = false;
       env.localModelPath = check.basePath;
 
       postProgress(25, "جارٍ تحميل النموذج من الذاكرة المحلية...");
 
       const transcriber = await pipeline("automatic-speech-recognition", modelCandidate, {
-        quantized: true,
+        dtype: "q8",
+        device: "wasm",
         progress_callback: (info: any) => {
           if (info.status === "progress" && info.total) {
             const pct = Math.min(95, Math.round(25 + (info.loaded / info.total) * 60));
