@@ -27,3 +27,8 @@
 - [ ] Add original bundled music loops and editing sound effects with source/license metadata
 - [ ] Add search, categories, preview controls, and timeline insertion to the existing music/effects tabs
 - [ ] Verify audio decoding, timeline insertion, and mobile layout
+
+## Performance and export hardening
+- [ ] Isolate and harden fallback export lifecycle, cancellation, and audio startup
+- [ ] Remove unnecessary audio-library requests and bounded metadata loading
+- [ ] Check dependency security and run regression tests and real export verification

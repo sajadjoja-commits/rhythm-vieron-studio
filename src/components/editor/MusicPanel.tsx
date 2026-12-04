@@ -4,7 +4,7 @@ import { Upload, Music2, Sparkles, Mic, Wand2, X, Loader2, Activity, Scissors, P
 import { toast } from "sonner";
 import { extractVideoAudioFile } from "@/lib/extractVideoAudio";
 import { analyzeBeats, analyzeBeatsFromUrl } from "@/lib/audioAnalysis";
-import { BUILTIN_SFX, buildBuiltinSfx, BuiltinSfxName, reverseAudioUrl } from "@/lib/audioFx";
+import { reverseAudioUrl } from "@/lib/audioFx";
 import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, removeLibraryTrack, getGenreCoverImage, fetchSupabaseMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
@@ -12,6 +12,10 @@ import { AIToolsPanel } from "@/components/editor/AIToolsPanel";
 import { runSmartBeatMontage } from "@/lib/autoMontage";
 import { analyzeAudioTrack, type BeatAnalysisResult } from "@/lib/beatDetector";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
+import { SoundEffectLibrary } from "./SoundEffectLibrary";
+import { getAudioDuration, type LibraryEffect } from "@/lib/audioLibrary";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   open: boolean;
@@ -318,8 +322,15 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   ]);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
+  const [musicQuery, setMusicQuery] = useState("");
+  const [musicGenre, setMusicGenre] = useState("all");
+  const filteredMusic = libraryTracks.filter(tr => (musicGenre === "all" || tr.genre === musicGenre) && `${tr.title} ${tr.titleEn}`.toLowerCase().includes(musicQuery.toLowerCase().trim()));
+  useEffect(() => {
+    if (!open || tab !== "music") { audioPreviewRef.current?.pause(); setPreviewingId(null); }
+  }, [open, tab]);
 
   useEffect(() => {
+    if (!open) return;
     let active = true;
     fetchSupabaseMusicTracks().then((supabaseTracks) => {
       if (active) {
@@ -341,7 +352,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
         audioPreviewRef.current = null;
       }
     };
-  }, []);
+  }, [open]);
 
   const togglePreview = (tr: BuiltinTrack) => {
     playSfx("click");
@@ -443,7 +454,9 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   const onAddBuiltin = async (track: BuiltinTrack) => {
     setBusy(true);
     try {
-      const dur = await getAudioDuration(track.url);
+      audioPreviewRef.current?.pause();
+      setPreviewingId(null);
+      const dur = track.duration || await getAudioDuration(track.url);
       const coverUrl = track.coverUrl || getGenreCoverImage(track.genre, track.title);
       addAudioTrack({
         name: getLang() === "en" ? track.titleEn : track.title,
@@ -521,12 +534,12 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
     }
   };
 
-  const onAddSfx = async (name: BuiltinSfxName, label: string, labelEn: string) => {
+  const onAddSfx = async (effect: LibraryEffect) => {
     setBusy(true);
     try {
-      const { url, duration } = (await buildBuiltinSfx(name)) as any;
+      const { url, duration } = effect;
       addAudioTrack({
-        name: en ? labelEn : label, url, start: currentTime, offset: 0,
+        name: en ? effect.titleEn : effect.title, url, start: currentTime, offset: 0,
         duration, sourceDuration: duration,
         volume: 0.8, muted: false, fx: "none",
         color: "#f59e0b", kind: "sfx",
@@ -885,8 +898,10 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                 </span>
               </div>
 
+              <Input aria-label={en ? "Search music" : "بحث الموسيقى"} placeholder={en ? "Search music" : "بحث الموسيقى"} value={musicQuery} onChange={e => setMusicQuery(e.target.value)} className="mb-2" />
+              <div className="mb-2 flex gap-1 overflow-x-auto">{[{ id: "all", ar: "الكل", en: "All" }, { id: "lofi", ar: "لوفي", en: "Lofi" }, { id: "cinematic", ar: "سينمائي", en: "Cinematic" }, { id: "electronic", ar: "إلكتروني", en: "Electronic" }, { id: "acoustic", ar: "هادئ", en: "Calm" }, { id: "arabic", ar: "شرقي", en: "Eastern" }, { id: "pop", ar: "حماسي", en: "Upbeat" }].map(g => <Button key={g.id} size="sm" variant={musicGenre === g.id ? "default" : "outline"} onClick={() => setMusicGenre(g.id)}>{en ? g.en : g.ar}</Button>)}</div>
               <div className="space-y-2">
-                {libraryTracks.map((tr) => {
+                {filteredMusic.map((tr) => {
                   const coverSrc = tr.coverUrl || getGenreCoverImage(tr.genre, tr.title);
                   return (
                     <div
@@ -963,7 +978,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                   );
                 })}
 
-                {libraryTracks.length === 0 && (
+                {filteredMusic.length === 0 && (
                   <div className="text-center py-8 px-4 rounded-2xl bg-card/50 border border-dashed border-border space-y-2">
                     <Music2 className="w-8 h-8 text-muted-foreground/50 mx-auto" />
                     <p className="text-xs font-semibold text-foreground">
@@ -1003,21 +1018,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
           </div>
         )}
 
-        {tab === "sfx" && (
-          <div className="grid grid-cols-3 gap-2">
-            {BUILTIN_SFX.map((s) => (
-              <button
-                key={s.name}
-                disabled={busy}
-                onClick={() => onAddSfx(s.name, s.label, s.labelEn)}
-                className="flex flex-col items-center gap-1 p-3 rounded-xl bg-card border border-border hover:border-primary/50"
-              >
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <span className="text-[10px] font-bold text-foreground">{en ? s.labelEn : s.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {tab === "sfx" && <SoundEffectLibrary en={en} busy={busy} onAdd={effect => void onAddSfx(effect)} />}
 
         {tab === "fx" && (
           <div className="space-y-4">
@@ -1637,14 +1638,5 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
     </DraggableLibrarySheet>
   );
 };
-
-const getAudioDuration = (url: string): Promise<number> =>
-  new Promise((res) => {
-    const a = new Audio();
-    a.preload = "metadata";
-    a.onloadedmetadata = () => res(a.duration || 0);
-    a.onerror = () => res(0);
-    a.src = url;
-  });
 
 export default MusicPanel;

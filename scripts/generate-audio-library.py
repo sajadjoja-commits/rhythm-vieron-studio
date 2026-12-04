@@ -80,12 +80,15 @@ for params in [
     ("desert-pulse",100,57,"plucked",True),
     ("documentary-bed",90,50,"soft",False),
     ("bright-vlog",120,60,"bright",True),
+    ("cinematic",110,50,"soft",True),
+    ("chill",85,57,"soft",False),
+    ("upbeat",124,60,"bright",True),
 ]: music(*params)
 
-for name, seconds in [("whoosh",.8),("riser",2.4),("reverse-sweep",1.2),("glitch",.65),("impact",1.8),("bass-drop",1.5),("shutter",.3),("sparkle",1.5),("heartbeat",1.4),("notification",.8),("typing",1.5),("countdown",3.0),("transition-hit",.9),("sci-fi",1.8)]:
+for name, seconds in [("whoosh",.8),("riser",2.4),("reverse-sweep",1.2),("glitch",.65),("impact",1.8),("bass-drop",1.5),("shutter",.3),("sparkle",1.5),("heartbeat",1.4),("notification",.8),("typing",1.5),("countdown",3.0),("transition-hit",.9),("sci-fi",1.8),("click",.12),("pop",.25),("swipe",.5),("success",.9),("error",.6),("applause",2.2)]:
     t=np.arange(round(seconds*RATE))/RATE
-    if name in ["whoosh","riser","reverse-sweep"]:
-        env=np.sin(np.pi*t/seconds)**2 if name=="whoosh" else (t/seconds)**2
+    if name in ["whoosh","riser","reverse-sweep","swipe"]:
+        env=np.sin(np.pi*t/seconds)**2 if name in ["whoosh","swipe"] else (t/seconds)**2
         x=noise(seconds,(400,11000))*env
         if name=="riser": x+=.1*np.sin(2*np.pi*(200*t+700*t*t))*env
     elif name in ["impact","bass-drop","transition-hit"]:
@@ -105,6 +108,14 @@ for name, seconds in [("whoosh",.8),("riser",2.4),("reverse-sweep",1.2),("glitch
             at=i*RATE; pulse=tone(880 if i<2 else 1320,.4,10); x[at:at+len(pulse)]+=pulse
     elif name=="sci-fi":
         x=np.sin(2*np.pi*(160*t+350*t*t))*np.sin(2*np.pi*7*t)*np.exp(-2*t)
+    elif name=="click":
+        x=noise(seconds)*np.exp(-90*t)
+    elif name=="pop":
+        x=np.sin(2*np.pi*(800*t-1000*t*t))*np.exp(-22*t)
+    elif name=="error":
+        x=np.sin(2*np.pi*220*t)*np.exp(-6*t)
+    elif name=="applause":
+        x=noise(seconds,(1000,9000))*(.4+.6*np.sin(2*np.pi*18*t)**2)*np.sin(np.pi*t/seconds)**.5
     else:
         x=np.zeros(len(t))
         for i,freq in enumerate([880,1108.73,1318.51]):

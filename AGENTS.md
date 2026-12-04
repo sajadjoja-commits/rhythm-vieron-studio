@@ -12,3 +12,5 @@
 - Generate images only in a dedicated on-device WebGPU worker using the diffusion library; downloads require explicit consent, unsupported devices fail without cloud fallback, and native output dimensions remain truthful.
 - Bundle Transformers' own resolved ONNX runtime in a separate asset directory from diffusion; differing runtime versions cannot share WASM binaries.
 - Preflight SD-Turbo's shader-f16 requirement in both the caller and worker before any model download; WebGPU availability alone does not guarantee compatible inference.
+- Keep real-time fallback export in its dedicated module; first-frame preparation precedes recording, audio starts with the recorder, and every exit releases resources.
+- Keep bundled editing audio catalog entries on local asset paths; validate metadata with a bounded wait and stop previews when their panel closes.
