@@ -20,6 +20,7 @@ import {
 
 import type { Clip, Keyframe, MediaItem, MediaType, Transition } from "@/core/media/types";
 import { resolveTimelineTime as resolveTimelineTimeCore, totalTimelineDuration } from "@/core/media/timeline";
+import { releaseProjectResources } from "@/core/performance/resourceRegistry";
 import type { ExportPreset, ProjectMeta } from "@/core/projects/types";
 
 // Re-exported so every existing `@/context/MediaContext` import keeps working
@@ -1195,6 +1196,9 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     console.log("[MediaContext] newProject called. Resetting state...");
     mediaRef.current.forEach((m) => URL.revokeObjectURL(m.url));
     audioTracksRef.current.forEach((a) => URL.revokeObjectURL(a.url));
+    // Drop every project-scoped cache (frame cache, decoder pool, …) before the
+    // next project allocates its own.
+    releaseProjectResources();
     const id = uid();
     console.log("[MediaContext] New Project ID generated:", id);
     freshStartRef.current = true; hydratedRef.current = true;
@@ -1218,6 +1222,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     mediaRef.current.forEach((m) => URL.revokeObjectURL(m.url));
     audioTracksRef.current.forEach((a) => URL.revokeObjectURL(a.url));
     overlaysRef.current.forEach((o) => { if (o.file) URL.revokeObjectURL(o.url); });
+    releaseProjectResources();
     setProjectId(id); localStorage.setItem(ACTIVE_KEY, id);
     setProjectName(proj.name || t("editor.projectName"));
     setExportPreset(proj.exportPreset || "full");

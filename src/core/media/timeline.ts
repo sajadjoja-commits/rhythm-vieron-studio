@@ -64,7 +64,7 @@ export const clipSpeed = (c: Pick<Clip, "speed">): number =>
   c.speed && c.speed > 0 ? c.speed : 1;
 
 /** Length a clip occupies on the master timeline, in seconds. */
-export const clipTimelineLen = (c: Clip): number =>
+export const clipTimelineLen = (c: Pick<Clip, "in" | "out" | "speed">): number =>
   Math.max(0, c.out - c.in) / clipSpeed(c);
 
 /** Sum of every clip's timeline length. */

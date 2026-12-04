@@ -6,6 +6,13 @@ import MediaPicker from "@/components/MediaPicker";
 import { Plus, X, Volume2, VolumeX, Image as ImageIcon } from "lucide-react";
 import { getLang } from "@/lib/i18n";
 import { triggerHapticTick, triggerHapticSelection } from "@/lib/haptics";
+import { clipTimelineLen } from "@/core/media/timeline";
+import {
+  bucketPlayhead,
+  buildClipIndex,
+  selectVisibleFromIndex,
+  shouldVirtualize,
+} from "@/core/performance/timelineViewport";
 
 interface Props {
   currentTime: number;
@@ -242,7 +249,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     let acc = 0;
     let foundId: string | null = null;
     for (const clip of clips) {
-      const len = clip.out - clip.in;
+      const len = clipTimelineLen(clip);
       if (currentTime >= acc && currentTime <= acc + len) {
         foundId = clip.id;
         break;
@@ -470,7 +477,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     const points: number[] = [0];
     let acc = 0;
     for (const clip of clips) {
-      const len = clip.out - clip.in;
+      const len = clipTimelineLen(clip);
       points.push(acc);
       points.push(acc + len);
       acc += len;
@@ -654,7 +661,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     window.addEventListener("pointercancel", cancel);
   }, [applySnap, stopInertia]);
 
-  const startTrim = useCallback((e: React.PointerEvent, clipId: string, edge: "in" | "out", clip: { in: number; out: number; mediaId: string }) => {
+  const startTrim = useCallback((e: React.PointerEvent, clipId: string, edge: "in" | "out", clip: { in: number; out: number; mediaId: string; speed?: number }) => {
     e.stopPropagation();
     e.preventDefault();
     if (!e.isPrimary || isPinchingRef.current || activePointersRef.current.size > 1) return;
@@ -679,9 +686,9 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     const fromIdx = currentClips.findIndex((c) => c.id === clipId);
     let clipGlobalStart = 0;
     for (let i = 0; i < fromIdx && i < currentClips.length; i++) {
-      clipGlobalStart += currentClips[i].out - currentClips[i].in;
+      clipGlobalStart += clipTimelineLen(currentClips[i]);
     }
-    const initialClipDuration = clip.out - clip.in;
+    const initialClipDuration = clipTimelineLen(clip);
     const clipGlobalEnd = clipGlobalStart + initialClipDuration;
     const initialPlayhead = currentTimeRef.current;
     const playheadInsideClip = initialPlayhead >= clipGlobalStart - 0.05 && initialPlayhead <= clipGlobalEnd + 0.05;
@@ -707,7 +714,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
         trimClip(clipId, "out", proposedOut);
         // Visual Anchoring: Only update playhead preview if playhead was inside the affected clip
         if (playheadInsideClip) {
-          onSeekRef.current(clipGlobalStart + (proposedOut - startIn));
+          onSeekRef.current(clipGlobalStart + clipTimelineLen({ in: startIn, out: proposedOut, speed: clip.speed }));
         }
       }
     };
@@ -774,7 +781,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     let currentClipIdx = -1;
     let accTimeline = 0;
     for (let i = 0; i < currentClips.length; i++) {
-      const dur = currentClips[i].out - currentClips[i].in;
+      const dur = clipTimelineLen(currentClips[i]);
       if (currentTimeRef.current >= accTimeline - 0.05 && currentTimeRef.current < accTimeline + dur - 0.05) {
         currentClipIdx = i;
         break;
@@ -796,7 +803,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     let targetEnd = 0;
     for (let i = 0; i < currentClips.length; i++) {
       const c = currentClips[i];
-      const dur = c.out - c.in;
+      const dur = clipTimelineLen(c);
       if (c.id === clipId) {
         targetStart = accTime;
         targetEnd = accTime + dur;
@@ -967,7 +974,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     let acc = 0;
     let sig = "";
     for (const clip of clips) {
-      const len = clip.out - clip.in;
+      const len = clipTimelineLen(clip);
       const kfs = clip.keyframes;
       if (kfs && kfs.length > 0 && currentTime >= acc - 0.1 && currentTime <= acc + len + 0.1) {
         const buckets: number[] = [];
@@ -985,6 +992,29 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     return sig;
   }, [clips, currentTime]);
 
+  // Virtualize long timelines: build the cumulative index once per clip list,
+  // then mount only the clips that intersect the visible time window. Absolute
+  // positioning is preserved, so on-screen clips never move.
+  const clipIndex = useMemo(() => buildClipIndex(clips), [clips]);
+  const virtualizeClips = shouldVirtualize(clips.length, isReordering);
+  const visibleIndexKey = useMemo(() => {
+    if (!virtualizeClips) return "*";
+    const halfWindow = Math.max(4, containerW / Math.max(1, pxPerSec) / 2) + 2;
+    return selectVisibleFromIndex(
+      clipIndex,
+      bucketPlayhead(currentTime, 0.5),
+      halfWindow
+    ).join(",");
+  }, [virtualizeClips, clipIndex, containerW, pxPerSec, currentTime]);
+  const visibleIndexSet = useMemo(() => {
+    if (visibleIndexKey === "*") return null;
+    const set = new Set<number>();
+    if (visibleIndexKey) {
+      for (const part of visibleIndexKey.split(",")) set.add(Number(part));
+    }
+    return set;
+  }, [visibleIndexKey]);
+
   const clipElements = useMemo(() => {
     const activeByClip = new Map<string, string>();
     if (activeKeyframeSignature) {
@@ -1000,10 +1030,14 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     let acc = 0;
     return clips.map((clip, idx) => {
       const media = getMediaById(clip.mediaId);
-      const len = clip.out - clip.in;
+      const len = clipTimelineLen(clip);
       const w = len * pxPerSec;
       const left = acc * pxPerSec;
       acc += len;
+      // Keep the selected clip mounted so its trim handles never vanish.
+      if (visibleIndexSet && !visibleIndexSet.has(idx) && clip.id !== selectedClipId) {
+        return null;
+      }
       if (!media) return null;
 
       const dragging = dragId === clip.id;
@@ -1135,7 +1169,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
         </div>
       );
     });
-  }, [clips, getMediaById, pxPerSec, startTrim, startMove, removeClip, dragId, dragDx, selectedClipId, focused, isTrimming, isPinching, isReordering, fromIdx, hoverIdx, slotWidth, activeKeyframeSignature]);
+  }, [clips, getMediaById, pxPerSec, startTrim, startMove, removeClip, dragId, dragDx, selectedClipId, focused, isTrimming, isPinching, isReordering, fromIdx, hoverIdx, slotWidth, activeKeyframeSignature, visibleIndexSet]);
 
   // CapCut Transition Cut Buttons between adjacent clips
   // Must appear ONLY when the user has NOT selected a clip or track
@@ -1145,13 +1179,17 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     if (isReordering || isClipSelected || clips.length < 2) return null;
     let cutAcc = 0;
     return clips.map((clip, idx) => {
-      const len = clip.out - clip.in;
+      const len = clipTimelineLen(clip);
       if (idx === 0) {
         cutAcc += len;
         return null;
       }
       const cutPx = cutAcc * pxPerSec;
       cutAcc += len;
+      // Skip transition buttons that are fully outside the visible window.
+      if (visibleIndexSet && !visibleIndexSet.has(idx) && !visibleIndexSet.has(idx - 1)) {
+        return null;
+      }
 
       const hasTransition = clip.transitionIn && clip.transitionIn.type !== "none";
 
@@ -1186,7 +1224,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
         </button>
       );
     });
-  }, [isReordering, isClipSelected, clips, pxPerSec]);
+  }, [isReordering, isClipSelected, clips, pxPerSec, visibleIndexSet]);
 
   return (
     <div className="bg-card/60 border-t border-border" dir="ltr">

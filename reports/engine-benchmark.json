@@ -1,0 +1,47 @@
+{
+  "measuredAt": "2026-12-04T09:53:35.795Z",
+  "runtime": "node v24.22.1",
+  "note": "Pure-JS algorithm timings from vitest in this environment. They do not represent device GPU/encoder throughput.",
+  "benchmarks": [
+    {
+      "name": "timeline-visible-selection",
+      "baseline": "full scan per frame",
+      "optimized": "prebuilt index + binary search",
+      "speedup": 157.9,
+      "detail": {
+        "clips": 20000,
+        "frames": 300,
+        "naiveMedianMs": 47,
+        "optimizedMedianMs": 0.3,
+        "visibleClipsPerFrame": 26.3
+      }
+    },
+    {
+      "name": "frame-cache-lookup",
+      "baseline": "array linear scan + FIFO",
+      "optimized": "Map LRU with byte budget",
+      "speedup": 22.9,
+      "detail": {
+        "accesses": 20000,
+        "workingSet": 2000,
+        "maxEntries": 500,
+        "naiveMedianMs": 247.43,
+        "optimizedMedianMs": 10.8,
+        "naiveHitRate": 0.583,
+        "optimizedHitRate": 0.646
+      }
+    },
+    {
+      "name": "bounded-task-scheduler",
+      "baseline": "sequential await",
+      "optimized": "concurrency=4 scheduler",
+      "speedup": 3.9,
+      "detail": {
+        "tasks": 60,
+        "latencyMs": 1,
+        "sequentialMedianMs": 683,
+        "concurrentMedianMs": 173
+      }
+    }
+  ]
+}
