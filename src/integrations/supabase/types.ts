@@ -22,6 +22,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -56,6 +57,7 @@ export type Database = {
           user_id: string
           vfx_json: Json | null
         }
+        ComputedFields: never
         Insert: {
           audio_tracks_json?: Json | null
           caption_style_json?: Json | null

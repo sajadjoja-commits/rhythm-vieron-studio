@@ -1,13 +1,15 @@
 import { createContext, useContext, useState, useCallback, ReactNode, useMemo, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
-import { t } from "@/lib/i18n";
+import { t, getLang } from "@/lib/i18n";
 import { triggerHapticTick } from "@/lib/haptics";
 import { robustSeekVideo } from "@/lib/videoSeeking";
 import { mediaService } from "@/services/media";
 import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryService";
 import { buildSmartTemplateStyle } from "@/lib/smartTemplates";
 import { STORE_PROJECTS, STORE_FILES, idbPut, idbGet, idbAll, idbDel } from "@/lib/idbStore";
+import { supabase } from "@/integrations/supabase/client";
+import { projectOwner, saveCloudProject, listCloudProjects, deleteCloudProject, selectProjectOriginals } from "@/lib/projectCloud";
 import type { WordAnimationConfig, CharacterAnimationConfig } from "@/types/textTemplate";
 
 export type MediaType = "video" | "image";
@@ -704,6 +706,11 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       try {
         const proj = await idbGet<any>(STORE_PROJECTS, projectId);
         if (proj) {
+          const owner = await projectOwner();
+          if (proj.ownerId && proj.ownerId !== owner) {
+            setProjectId(uid());
+            return;
+          }
           console.log("[MediaContext] Project found in DB, restoring state...");
           setProjectName(proj.name || t("editor.projectName"));
           setExportPreset(proj.exportPreset || "full");
@@ -719,7 +726,11 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
             if (!blob) continue;
             if (m.fileKey) storedFileKeysRef.current.add(m.fileKey);
             const file = new File([blob], m.name, { type: m.mime });
-            restoredMedia.push({ id: m.id, url: URL.createObjectURL(blob), type: m.type, name: m.name, size: m.size, duration: m.duration, file });
+            if (m.nativePath) {
+              Object.defineProperty(file, "nativePath", { value: m.nativePath });
+              Object.defineProperty(file, "nativeUri", { value: m.nativeUri });
+            }
+            restoredMedia.push({ ...m, url: m.nativePath && Capacitor.isNativePlatform() ? Capacitor.convertFileSrc(m.nativePath) : URL.createObjectURL(blob), file });
           }
           setMedia(restoredMedia);
           setClips(proj.clips || []);
@@ -795,18 +806,49 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           id: projectId, name: projectName, updatedAt: Date.now(),
           exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage: effectiveCover, clips,
           filters, vfx,
-          overlays: overlays.map((o) => ({ id: o.id, start: o.start, end: o.end, x: o.x, y: o.y, scale: o.scale, opacity: o.opacity, rotation: o.rotation, blend: o.blend, brightness: o.brightness, name: o.name, type: o.type, fileKey: o.file ? `overlay:${o.id}` : null, url: o.file ? null : o.url })),
-          media: media.map((m) => ({ id: m.id, name: m.name, type: m.type, size: m.size, duration: m.duration, mime: m.file.type, fileKey: `media:${m.id}` })),
-          audioTracks: audioTracks.map((a) => ({ id: a.id, name: a.name, start: a.start, offset: a.offset, duration: a.duration, sourceDuration: a.sourceDuration, volume: a.volume, muted: a.muted, fx: a.fx, color: a.color, kind: a.kind, fileKey: a.file ? `audio:${a.id}` : null, url: a.file ? null : a.url })),
+          overlays: overlays.map(({ file, ...o }) => ({ ...o, fileKey: file ? `overlay:${o.id}` : null, url: file ? null : o.url })),
+          media: media.map((m) => ({ id: m.id, name: m.name, type: m.type, size: m.size, duration: m.duration, width: m.width, height: m.height, nativePath: m.nativePath, nativeUri: m.nativeUri, mime: m.file.type, fileKey: `media:${m.id}` })),
+          audioTracks: audioTracks.map(({ file, ...a }) => ({ ...a, fileKey: file ? `audio:${a.id}` : null, url: file ? null : a.url })),
         };
-        await idbPut(STORE_PROJECTS, undefined, payload);
+        const previous = await idbGet<any>(STORE_PROJECTS, projectId);
+        const ownerId = previous?.ownerId || await projectOwner();
+        const saved = { ...payload, ownerId, cloudPending: !!ownerId };
+        await idbPut(STORE_PROJECTS, undefined, saved);
         localStorage.setItem(ACTIVE_KEY, projectId);
         projectRecoveryService.saveSnapshot(projectId, projectName, payload);
-
+        if (ownerId) {
+          try {
+            if (await saveCloudProject(saved)) {
+              const latest = await idbGet<any>(STORE_PROJECTS, projectId);
+              if (latest?.updatedAt === saved.updatedAt) await idbPut(STORE_PROJECTS, undefined, { ...latest, cloudPending: false });
+            }
+          } catch { /* Offline edits stay pending locally and retry when connectivity returns. */ }
+        }
       } catch (e) { console.warn("autosave failed", e); }
     }, 600);
     return () => clearTimeout(t);
   }, [projectId, projectName, exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage, clips, media, audioTracks, filters, vfx, totalDuration, overlays]);
+
+  useEffect(() => {
+    const retry = async () => {
+      const owner = await projectOwner();
+      if (!owner) return;
+      for (const project of await idbAll<any>(STORE_PROJECTS)) {
+        if (project.ownerId !== owner || !project.cloudPending) continue;
+        try {
+          if (await saveCloudProject(project)) {
+            const latest = await idbGet<any>(STORE_PROJECTS, project.id);
+            if (latest?.updatedAt === project.updatedAt) await idbPut(STORE_PROJECTS, undefined, { ...latest, cloudPending: false });
+          }
+        } catch { /* Keep pending for the next reconnect. */ }
+      }
+    };
+    const run = () => { void retry().catch(() => {}); };
+    window.addEventListener("online", run);
+    const { data } = supabase.auth.onAuthStateChange(() => { setTimeout(run, 0); });
+    run();
+    return () => { window.removeEventListener("online", run); data.subscription.unsubscribe(); };
+  }, []);
 
   useEffect(() => {
     const snap: Snapshot = { clips, captions, filters, vfx, overlays, audioTracks, captionStyle };
@@ -1266,8 +1308,25 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   }, [newProject, addFiles]);
 
   const loadProject = useCallback(async (id: string) => {
-    const proj = await idbGet<any>(STORE_PROJECTS, id);
+    let proj = await idbGet<any>(STORE_PROJECTS, id);
+    const owner = await projectOwner();
+    if (proj?.ownerId && proj.ownerId !== owner) return false;
+    try {
+      const remote = (await listCloudProjects()).find(p => p.id === id);
+      if (remote && (!proj || remote.updatedAt > proj.updatedAt)) proj = { ...remote, coverImage: proj?.coverImage };
+    } catch { /* Local copy remains usable offline. */ }
     if (!proj) return false;
+    const missing: Array<{ name: string; size?: number; fileKey: string }> = [];
+    for (const source of [...(proj.media || []), ...(proj.audioTracks || []), ...(proj.overlays || [])]) {
+      if (source.fileKey && !await idbGet<Blob>(STORE_FILES, source.fileKey)) missing.push(source);
+    }
+    if (missing.length) {
+      toast.info(getLang() === "en" ? "Select this project's original files from your device" : "اختر ملفات المشروع الأصلية من جهازك؛ الفيديوهات غير مرفوعة إلى لوفبل");
+      const originals = await selectProjectOriginals(missing);
+      if (!originals) return false;
+      for (const [key, file] of originals) await idbPut(STORE_FILES, key, file);
+    }
+    await idbPut(STORE_PROJECTS, undefined, proj);
     mediaRef.current.forEach((m) => URL.revokeObjectURL(m.url));
     audioTracksRef.current.forEach((a) => URL.revokeObjectURL(a.url));
     overlaysRef.current.forEach((o) => { if (o.file) URL.revokeObjectURL(o.url); });
@@ -1275,6 +1334,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     setProjectName(proj.name || t("editor.projectName"));
     setExportPreset(proj.exportPreset || "full");
     setVideoMuted(!!proj.videoMuted); setVideoVolume(proj.videoVolume ?? 1);
+    setVideoAudioFx(proj.videoAudioFx || "none");
     setCaptions(proj.captions || []); setCaptionStyle(proj.captionStyle || captionStyleRef.current);
     setCoverImage(sanitizeCoverUrl(proj.coverImage));
     const restoredMedia: MediaItem[] = [];
@@ -1283,7 +1343,11 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       if (!blob) continue;
       if (m.fileKey) storedFileKeysRef.current.add(m.fileKey);
       const file = new File([blob], m.name, { type: m.mime });
-      restoredMedia.push({ id: m.id, url: URL.createObjectURL(blob), type: m.type, name: m.name, size: m.size, duration: m.duration, file });
+      if (m.nativePath) {
+        Object.defineProperty(file, "nativePath", { value: m.nativePath });
+        Object.defineProperty(file, "nativeUri", { value: m.nativeUri });
+      }
+      restoredMedia.push({ ...m, url: m.nativePath && Capacitor.isNativePlatform() ? Capacitor.convertFileSrc(m.nativePath) : URL.createObjectURL(blob), file });
     }
     setMedia(restoredMedia); setClips(proj.clips || []);
     setFilters(proj.filters || []);
@@ -1310,11 +1374,19 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const listProjects = useCallback(async (): Promise<ProjectMeta[]> => {
     const localAll = await idbAll<any>(STORE_PROJECTS);
-    const localProjects: ProjectMeta[] = localAll.map((p) => {
+    const owner = await projectOwner();
+    const merged = new Map(localAll.filter(p => !p.ownerId || p.ownerId === owner).map(p => [p.id, p]));
+    try {
+      for (const remote of await listCloudProjects()) {
+        const local = merged.get(remote.id);
+        if (!local || remote.updatedAt > local.updatedAt) merged.set(remote.id, { ...remote, coverImage: local?.coverImage });
+      }
+    } catch { /* List offline projects without discarding their edits. */ }
+    const localProjects: ProjectMeta[] = Array.from(merged.values()).map((p) => {
       const cover = sanitizeCoverUrl(p.coverImage || p.cover_image);
       return {
         id: p.id, name: p.name, updatedAt: p.updatedAt || 0,
-        duration: (p.clips || []).reduce((acc: number, c: any) => acc + (c.out - c.in), 0),
+        duration: (p.clips || []).reduce((acc: number, c: any) => acc + (c.out - c.in) / (c.speed > 0 ? c.speed : 1), 0),
         preset: p.exportPreset || "full",
         coverImage: cover,
       };
@@ -1324,6 +1396,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const deleteProject = useCallback(async (id: string) => {
     const proj = await idbGet<any>(STORE_PROJECTS, id);
+    const owner = await projectOwner();
+    if (proj?.ownerId && proj.ownerId !== owner) throw new Error("Project belongs to another account");
+    // Confirm remote deletion before removing local files; offline deletion must not resurrect a project.
+    await deleteCloudProject(id, proj?.ownerId || owner);
     if (proj) {
       const fileKeys = new Set<string>();
       for (const m of proj.media || []) {

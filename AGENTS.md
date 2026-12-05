@@ -14,3 +14,4 @@
 - Preflight SD-Turbo's shader-f16 requirement in both the caller and worker before any model download; WebGPU availability alone does not guarantee compatible inference.
 - Keep real-time fallback export in its dedicated module; first-frame preparation precedes recording, audio starts with the recorder, and every exit releases resources.
 - Keep bundled editing audio catalog entries on local asset paths; validate metadata with a bounded wait and stop previews when their panel closes.
+- Keep Cloud project persistence in projectCloud: serialize owner-scoped metadata-only writes, retain pending offline copies, and require local originals before restoring a media-dependent project to prevent silent edit loss.

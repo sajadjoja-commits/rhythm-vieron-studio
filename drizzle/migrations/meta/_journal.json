@@ -8,6 +8,13 @@
       "when": 1793981397640,
       "tag": "0000_deprecate_projects_table",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796451434073,
+      "tag": "0001_enable_project_metadata_cloud_saving",
+      "breakpoints": true
     }
   ]
 }
