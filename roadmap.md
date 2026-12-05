@@ -32,3 +32,8 @@
 - [ ] Isolate and harden fallback export lifecycle, cancellation, and audio startup
 - [ ] Remove unnecessary audio-library requests and bounded metadata loading
 - [ ] Check dependency security and run regression tests and real export verification
+
+## Final verification and requested Cloud saving
+- [ ] Verify music/effects insertion and real video export after the fallback refactor
+- [ ] Run complete regression tests and current security checks
+- [ ] Confirm whether Cloud saving includes project videos before changing local-only persistence
