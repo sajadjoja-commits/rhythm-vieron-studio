@@ -1,21 +1,22 @@
 # Building the Vireon APK with Appcircle
 
-The Android shell lives in `android/` and is a normal Gradle project. The web UI
-must be compiled first and copied into `android/app/src/main/assets/public/`
-before Gradle runs. `scripts/appcircle-build.sh` does all of it.
+Vireon ships one UI: the web bundle. Capacitor wraps that bundle for Android
+(and iOS) — see [ANDROID-NATIVE.md](./ANDROID-NATIVE.md). There is no separate
+native UI to build.
 
 ## Appcircle setup (UI)
 
 1. **Connect repository**
    `https://github.com/sajadjoja-commits/rhythm-vieron-studio.git`
-   Branch: `vieron/native-android-repair` (or the branch you merge it into).
+   Branch: the branch you merge to (`main`).
 
 2. **Build configuration**
    - Platform: **Android**
-   - Build method: **Custom Script** (or "Build from source" with the commands below)
+   - Build method: **Custom Script**
    - Working directory: repository root
    - Node version: **20**
    - JDK: **17** (Gradle 8.4 + AGP 8.2 support JDK 17 and 21)
+   - Android SDK: platform 34 + build-tools 34.0.0
 
 3. **Custom build command**
 
@@ -44,8 +45,9 @@ before Gradle runs. `scripts/appcircle-build.sh` does all of it.
    (or `.../apk/debug/*.apk`)
 
 6. **Post-build verification**
-   The script already runs `node scripts/verify-apk-assets.cjs <apk>` and fails
-   the build if the APK does not contain the exact `dist/` bundle.
+   The script stamps the bundle, runs `npx cap sync`, then
+   `node scripts/verify-web-assets.cjs`, and finally inspects the APK. The build
+   fails if the container does not carry the exact `dist/` bundle.
 
 ## What ends up inside the APK
 
@@ -56,16 +58,16 @@ assets/public/models/*.onnx       <- bundled Whisper / AI models (~93 MB)
 assets/public/wasm/*              <- ONNX Runtime + MediaPipe + FFmpeg wasm
 ```
 
-The WebView loads `https://appassets.androidplatform.net/index.html`, which is
-served from `assets/public` by `VireonAssetHandler`. Nothing is fetched from
-`lovable.app` at runtime.
+Capacitor serves `assets/public` from its local `https://localhost` origin, so
+Web Workers, WASM, IndexedDB and the bundled ffmpeg runtime work exactly as on
+the web. Nothing is fetched from `lovable.app` at runtime.
 
 ## Local build (Windows)
 
 ```powershell
 npm install
-npm run build
-npm run sync:android
-npm run build:android      # requires ANDROID_HOME / an Android SDK
-npm run verify:assets
+npm run mobile:build:android   # build + stamp + cap sync + gradle + verify
 ```
+
+Requires `ANDROID_HOME` (or `android/local.properties` with `sdk.dir`) and a
+JDK 17+ in `JAVA_HOME`.

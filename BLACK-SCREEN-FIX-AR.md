@@ -1,5 +1,7 @@
 # تقرير إصلاح الشاشة السوداء — VIERON
 
+> **مؤرشف:** يصف هذا التقرير الغلاف الأصلي القديم (`appassets.androidplatform.net`) الذي أُزيل. الحزمة الحالية تستخدم أصل Capacitor المحلي `https://localhost` — راجع [ANDROID-NATIVE.md](./ANDROID-NATIVE.md).
+
 الفرع: `vieron/fix-black-screen` (فرع `main` لم يُعدَّل)
 
 ---

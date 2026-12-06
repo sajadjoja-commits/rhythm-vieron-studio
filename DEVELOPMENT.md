@@ -1,6 +1,7 @@
-﻿# ملاحظة: تمت إزالة Capacitor
+﻿# ملاحظة: الحزمة تعمل الآن على Capacitor
 
-البنية الحالية موثّقة في [ANDROID-NATIVE.md](./ANDROID-NATIVE.md). الأوامر القديمة (`npx cap ...`) لم تعد صالحة.
+البنية الحالية موثّقة في [ANDROID-NATIVE.md](./ANDROID-NATIVE.md): الواجهة هي حزمة الويب نفسها، وCapacitor غلاف لأندرويد وiOS فقط.
+الأوامر: `npm run mobile:sync` ثم `npm run mobile:android` أو `npm run mobile:build:android`.
 
 # Vireon AI - دليل التطوير والنشر
 
@@ -82,29 +83,24 @@ npm run build
 من الموقع محليًا عبر PWA بعد تشغيلها مرة واحدة وهي متصلة.
 
 عند تعديل Java/Kotlin أو `AndroidManifest.xml` أو Gradle أو إضافة plugin أصلي،
-نفّذ `npm run vieron:sync` ثم ابنِ APK/AAB جديداً وانشره عبر المتجر.
+نفّذ `npm run mobile:sync` ثم ابنِ APK/AAB جديداً وانشره عبر المتجر.
 
 ### البناء للتطبيقات الأصلية (Android/iOS)
 
-#### الخطوة 1: تثبيت Capacitor
+#### الخطوة 1: بناء الواجهة ومزامنتها
 ```bash
-# Capacitor has been removed from this project.
-# Use: npm run build:android  (see ANDROID-NATIVE.md)
+npm run mobile:sync        # build + cap sync إلى android/ و ios/
 ```
 
-#### الخطوة 2: بناء التطبيق
+#### الخطوة 2: البناء والفحص
 ```bash
-npm run build
-npm run sync:android
+npm run mobile:build:android   # APK + فحص المحتوى
 ```
 
 #### الخطوة 3: فتح في Android Studio أو Xcode
 ```bash
-# للأندرويد
-# open the android/ folder in Android Studio
-
-# لـ iOS
-# iOS is not part of the native shell
+npm run mobile:android     # يفتح android/ في Android Studio
+npm run mobile:ios         # macOS فقط
 ```
 
 ## ملفات التكوين الجديدة

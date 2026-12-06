@@ -1,5 +1,8 @@
 # VIERON Hybrid Architecture
 
+> **Historical — superseded.** The native launcher/UI slice described here was removed. VIERON now ships the
+> web UI itself inside a Capacitor container; see [ANDROID-NATIVE.md](./ANDROID-NATIVE.md).
+
 **Status:** Hybrid foundation plus the native launcher/project-index/Android UI slice implemented on branch
 `vieron/hybrid-android` (additive; the proven Web path is untouched). New: `VIERON_ANDROID_UI_GUIDE.md`.
 **Scope:** One repository, one business core, two UI layers, native Android services behind a versioned bridge.

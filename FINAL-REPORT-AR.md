@@ -1,5 +1,7 @@
 # التقرير النهائي — إصلاح VIERON وتحويله إلى تطبيق أندرويد أصلي
 
+> **مؤرشف:** يصف هذا التقرير الواجهة الأصلية القديمة التي أُزيلت. الحزمة الحالية هي الواجهة الويب نفسها داخل غلاف Capacitor — راجع [ANDROID-NATIVE.md](./ANDROID-NATIVE.md).
+
 > الفرع: `vieron/native-android-repair` — آخر كوميت: `e091ccc`
 > الفرع مرفوع على GitHub، ورابط فتح Pull Request:
 > https://github.com/sajadjoja-commits/rhythm-vieron-studio/pull/new/vieron/native-android-repair

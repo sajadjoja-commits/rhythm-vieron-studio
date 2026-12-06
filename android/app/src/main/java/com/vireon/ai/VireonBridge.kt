@@ -56,7 +56,14 @@ import java.util.concurrent.atomic.AtomicLong
 class VireonBridge(
     private val context: Context,
     private val activity: Activity,
-    private val webViewProvider: () -> WebView?
+    private val webViewProvider: () -> WebView?,
+    /**
+     * Origin of Capacitor's local web server, for example `https://localhost`.
+     * Capacitor serves arbitrary app files through `/_capacitor_file_<abs>`,
+     * which is the only way a WebView on a secure origin can render a file the
+     * app just wrote. The old shell used a custom asset host here.
+     */
+    private val assetBase: String = "https://localhost"
 ) {
 
     private val executor = Executors.newCachedThreadPool()
@@ -148,36 +155,30 @@ class VireonBridge(
         return info.toString()
     }
 
-    /** Synchronous absolute path -> WebView-servable https URL. */
+    /**
+     * Synchronous absolute path -> WebView-servable URL.
+     *
+     * Mirrors Capacitor's own `convertFileSrc`: `content://` goes through the
+     * content proxy and every other file path through the file proxy. A plain
+     * `file://` URL would be blocked because the WebView runs on a secure
+     * `https://localhost` origin.
+     */
     @JavascriptInterface
     fun webPathFor(path: String): String {
         if (path.isBlank()) return ""
         if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:") || path.startsWith("blob:")) {
             return path
         }
-        val file = when {
-            path.startsWith("file://") -> File(Uri.parse(path).path ?: return "")
-            path.startsWith("content://") -> return path
-            else -> File(path)
+        if (path.startsWith("content://")) {
+            return assetBase + path.replace("content:/", "/_capacitor_content_")
         }
+        val file = if (path.startsWith("file://")) File(Uri.parse(path).path ?: return "") else File(path)
         val canonical = try {
             file.canonicalFile
         } catch (_: Exception) {
             file
         }
-        val mediaBase = mediaDir.canonicalFile
-        val cacheBase = try { context.cacheDir.canonicalFile } catch (_: Exception) { context.cacheDir }
-        return when {
-            canonical.path.startsWith(mediaBase.path + File.separator) -> {
-                val rel = canonical.path.removePrefix(mediaBase.path + File.separator)
-                "https://$ASSET_HOST/files/${rel.replace(File.separatorChar, '/')}"
-            }
-            canonical.path.startsWith(cacheBase.path + File.separator) -> {
-                val rel = canonical.path.removePrefix(cacheBase.path + File.separator)
-                "https://$ASSET_HOST/cache/${rel.replace(File.separatorChar, '/')}"
-            }
-            else -> "file://${canonical.absolutePath}"
-        }
+        return "$assetBase/_capacitor_file_${canonical.absolutePath}"
     }
 
     /** Called by MainActivity when the system picker returns. */
@@ -1375,7 +1376,4 @@ class VireonBridge(
         return count
     }
 
-    companion object {
-        const val ASSET_HOST = "appassets.androidplatform.net"
-    }
 }

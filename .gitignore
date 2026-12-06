@@ -29,6 +29,9 @@ dev-dist
 .env
 .FullName
 
+# Build deliverables (APK/AAB) are generated, never committed
+artifacts/
+
 # Large binaries & WASM models
 *.wasm
 *.task
@@ -44,3 +47,13 @@ android/.externalNativeBuild/
 keystore.properties
 *.jks
 *.keystore
+
+# iOS build outputs. The project itself is committed; generated bundle,
+# CocoaPods and Xcode user state are not.
+ios/App/App/public/
+ios/App/Pods/
+ios/App/build/
+ios/App/DerivedData/
+ios/App/App.xcworkspace/xcuserdata/
+ios/App/App.xcodeproj/xcuserdata/
+*.xcuserstate

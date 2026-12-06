@@ -1,5 +1,8 @@
 # VIERON Android UI Guide
 
+> **Historical — superseded.** The native Android UI described here was removed. VIERON now ships the
+> web UI itself inside a Capacitor container; see [ANDROID-NATIVE.md](./ANDROID-NATIVE.md).
+
 **Status:** Native Android UI layer implemented on branch `vieron/hybrid-android`.
 **Audience:** Mobile designers, Android engineers and QA working on the VIERON native shell.
 

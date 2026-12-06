@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Paths the Vireon FileProvider may hand to other apps (share sheet, MediaStore
+     imports). These mirror the directories VireonBridge actually writes to. -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="vireon_media" path="media/" />
+    <files-path name="vireon_projects" path="projects/" />
     <files-path name="vireon_documents" path="documents/" />
     <files-path name="vireon_data" path="data/" />
     <cache-path name="vireon_cache" path="." />
