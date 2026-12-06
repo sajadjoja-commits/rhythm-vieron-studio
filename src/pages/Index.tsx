@@ -21,12 +21,12 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   return lazy(async () => {
     try {
       const module = await componentImport();
-      window.sessionStorage.setItem("vireon:chunk_retry", "0");
+      safeStorage.setItem("vireon:chunk_retry", "0");
       return module;
     } catch (error) {
-      const retryCount = parseInt(window.sessionStorage.getItem("vireon:chunk_retry") || "0", 10);
+      const retryCount = parseInt(safeStorage.getItem("vireon:chunk_retry") || "0", 10);
       if (retryCount < 2) {
-        window.sessionStorage.setItem("vireon:chunk_retry", String(retryCount + 1));
+        safeStorage.setItem("vireon:chunk_retry", String(retryCount + 1));
         window.location.reload();
       }
       return componentImport();
@@ -62,10 +62,10 @@ const Index = () => {
     const params = new URLSearchParams(window.location.search);
     const tplId = params.get("templateId") || params.get("template");
     if (tplId) {
-      window.sessionStorage.setItem("vireon:pending_template_id", tplId);
+      safeStorage.setItem("vireon:pending_template_id", tplId);
       return tplId;
     }
-    return window.sessionStorage.getItem("vireon:pending_template_id") || null;
+    return safeStorage.getItem("vireon:pending_template_id") || null;
   });
   const [activeSmartTemplate, setActiveSmartTemplate] = useState<any | null>(null);
   const { media, clips, newProject, addFiles } = useMedia();
@@ -74,7 +74,7 @@ const Index = () => {
     const params = new URLSearchParams(window.location.search);
     const tplId = params.get("templateId") || params.get("template");
     if (tplId) {
-      window.sessionStorage.setItem("vireon:pending_template_id", tplId);
+      safeStorage.setItem("vireon:pending_template_id", tplId);
       setActiveTemplateId(tplId);
     }
   }, []);
@@ -312,7 +312,7 @@ const Index = () => {
         setSession(nextSession);
         setAuthChecked(true);
         window.clearTimeout(timeoutId);
-      });
+      }).catch(() => { if (active) setAuthChecked(true); });
     });
 
     return () => {
@@ -443,7 +443,7 @@ const Index = () => {
             onBack={() => {
               setActiveTemplateObj(null);
               setActiveTemplateId(null);
-              window.sessionStorage.removeItem("vireon:pending_template_id");
+              safeStorage.removeItem("vireon:pending_template_id");
               const url = new URL(window.location.href);
               url.searchParams.delete("templateId");
               url.searchParams.delete("template");

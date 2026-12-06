@@ -1,4 +1,9 @@
 # Roadmap
+## Current startup and local AI request
+- [ ] Reproduce and fix startup/editor black screens
+- [ ] Improve smart-template analysis with real local model inference
+- [ ] Expose motion graphics separately from templates
+- [ ] Validate local AI tools and template/editor flows
 - [x] Bundle MediaPipe + model locally
 - [x] Audio/video sync via timestamped software encoder
 - [x] Downscaled processing for speed

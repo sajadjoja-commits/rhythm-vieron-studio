@@ -8,10 +8,13 @@
 - Render motion layers through the shared canvas drawing utility in preview and export; timeline time, not wall-clock time, drives animation.
 - The local motion director extracts bounded frames and delegates visual scoring to the existing video-analysis worker; failed analysis never replaces layers with fabricated scores.
 - Smart montage results carry motion overlays, and every template application path consumes them alongside filters and VFX.
-- Resolve legacy and generated browser-client imports to the environment-configured Cloud client through identical build/test aliases; managed integration files remain untouched and all auth consumers share one session.
+- Resolve legacy and generated browser-client imports through identical build/test aliases to one Cloud client; prefer a complete environment credential pair, with the app's public managed-Cloud pair as the publishing fallback so startup never depends on missing variables.
 - Generate images only in a dedicated on-device WebGPU worker using the diffusion library; downloads require explicit consent, unsupported devices fail without cloud fallback, and native output dimensions remain truthful.
 - Bundle Transformers' own resolved ONNX runtime in a separate asset directory from diffusion; differing runtime versions cannot share WASM binaries.
 - Preflight SD-Turbo's shader-f16 requirement in both the caller and worker before any model download; WebGPU availability alone does not guarantee compatible inference.
 - Keep real-time fallback export in its dedicated module; first-frame preparation precedes recording, audio starts with the recorder, and every exit releases resources.
 - Keep bundled editing audio catalog entries on local asset paths; validate metadata with a bounded wait and stop previews when their panel closes.
 - Keep Cloud project persistence in projectCloud: serialize owner-scoped metadata-only writes, retain pending offline copies, and require local originals before restoring a media-dependent project to prevent silent edit loss.
+- Share local vision asset paths across analysis and cutout, ship the actual model binaries, and report neutral detections on model failure; skin-tone heuristics must not claim neural face/hand results.
+- Expose motion creation through a dedicated editor panel reusing the shared overlay renderer; it must not require applying a smart template.
+- Make diagnostic serialization tolerate circular objects so error reporting cannot crash application startup.
