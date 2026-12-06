@@ -1,4 +1,9 @@
 # Roadmap
+## Current startup and local AI request
+- [ ] Reproduce and fix startup/editor black screens
+- [ ] Improve smart-template analysis with real local model inference
+- [ ] Expose motion graphics separately from templates
+- [ ] Validate local AI tools and template/editor flows
 - [x] Bundle MediaPipe + model locally
 - [x] Audio/video sync via timestamped software encoder
 - [x] Downscaled processing for speed
@@ -7,13 +12,34 @@
 - UI layout: skipped (user handles UI)
 
 ## Motion graphics completion
-- [ ] Shared animated rendering in preview and exported video
-- [ ] Script/video director and editable local motion library
-- [ ] Smart template integration
-- [ ] Tests and real-video preview/export verification
+- [x] Shared animated rendering in preview and exported video
+- [x] Script/video director and editable local motion library
+- [x] Smart template integration
+- [x] Tests and real-video preview/export verification
 
 ## Application completion
-- [ ] Verify Lovable Cloud connection while retaining device-only project saving
-- [ ] Replace cloud image generation with genuine on-device inference
-- [ ] Resolve legacy cloud asset references
-- [ ] Run focused tests and real-video motion preview/export verification
+- [x] Verify Lovable Cloud connection while retaining device-only project saving
+- [x] Replace cloud image generation with on-device WebGPU inference and explicit download consent
+- [x] Resolve legacy cloud asset references
+- [x] Run focused tests and real-video motion preview/export verification
+- [x] Fix real-time fallback export audio/video duration drift
+- [x] Patch Capacitor Android and the CLI cross-spawn advisory
+- [x] Update vulnerable routing, validation, and local inference dependencies and verify compatibility — production dependency scan is clean; all 254 tests pass.
+- [x] Retry real local image generation with the available software WebGPU adapter — model loaded, inference exposed missing shader-f16 support; added caller/worker preflight checks and verified zero downloads or cloud calls on unsupported devices.
+- [ ] Verify a complete generated image on a compatible hardware WebGPU device — the verification adapter lacks shader-f16, required by SD-Turbo's half-precision weights.
+
+## Audio library
+- [ ] Add original bundled music loops and editing sound effects with source/license metadata
+- [ ] Add search, categories, preview controls, and timeline insertion to the existing music/effects tabs
+- [ ] Verify audio decoding, timeline insertion, and mobile layout
+
+## Performance and export hardening
+- [ ] Isolate and harden fallback export lifecycle, cancellation, and audio startup
+- [ ] Remove unnecessary audio-library requests and bounded metadata loading
+- [ ] Check dependency security and run regression tests and real export verification
+
+## Final verification and requested Cloud saving
+- [ ] Verify music/effects insertion and real video export after the fallback refactor
+- [ ] Run complete regression tests and current security checks
+- [x] Confirm Cloud saving scope: project metadata/edits in Lovable Cloud, original media remains on device
+- [ ] Implement and verify owner-scoped metadata saving, offline retries, and original-file restoration

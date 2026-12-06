@@ -476,7 +476,7 @@ async function analyzeVideoAdvanced(
               if (seg.in < 0.35) boundaryPenalty *= 0.75;
               if (seg.out > duration - 0.35) boundaryPenalty *= 0.75;
 
-              const combinedQuality = (wr.overallQuality || 0.6) * boundaryPenalty;
+              const combinedQuality = (wr.overallQuality ?? 0) * boundaryPenalty;
 
               return {
                 mediaId: "",
@@ -492,10 +492,10 @@ async function analyzeVideoAdvanced(
                 audioEnergy: audioEnergies[i] ?? 0.5,
                 faceScore: isMediaPipeAvailableInVideo
                   ? (hasMediaPipeForSegment ? visionScore.faceScore : 0)
-                  : wr.faceScore * 0.5,
+                  : 0,
                 handScore: isMediaPipeAvailableInVideo
                   ? (hasMediaPipeForSegment ? visionScore.handScore : 0)
-                  : wr.handScore * 0.5,
+                  : 0,
                 handVelocityScore: hasMediaPipeForSegment ? visionScore.handVelocityScore : 0,
                 brightness: wr.brightness,
                 colorfulness: wr.colorfulness,

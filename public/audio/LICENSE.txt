@@ -1,0 +1,18 @@
+Original synthesized audio library
+
+The following files were created procedurally for this project without samples,
+existing recordings, external voices, or third-party musical compositions:
+music/midnight-lofi.mp3, neon-drive.mp3, warm-piano.mp3, desert-pulse.mp3,
+documentary-bed.mp3, bright-vlog.mp3, cinematic.mp3, chill.mp3, upbeat.mp3;
+sfx/whoosh.mp3, riser.mp3, reverse-sweep.mp3, glitch.mp3, impact.mp3,
+bass-drop.mp3, shutter.mp3, sparkle.mp3, heartbeat.mp3, notification.mp3,
+typing.mp3, countdown.mp3, transition-hit.mp3, sci-fi.mp3,
+click.mp3, pop.mp3, swipe.mp3, success.mp3, error.mp3, applause.mp3.
+
+These original synthesized files are dedicated under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+They may be used, modified, and included in exported videos without attribution.
+Reproduction source: scripts/generate-audio-library.py.
+
+The formerly invalid legacy music/UI sound files have been replaced by these
+newly synthesized originals at the same paths for backward compatibility.

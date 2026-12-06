@@ -14,18 +14,18 @@ export interface BuiltinTrack {
   color: string;
 }
 
-export const DEFAULT_MUSIC_COVER = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=300&q=80";
+export const DEFAULT_MUSIC_COVER = "/music_album_cover.jpg";
 
 export const GENRE_COVERS: Record<string, string> = {
-  arabic: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=300&q=80",
-  pop: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=300&q=80",
-  electronic: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=300&q=80",
-  acoustic: "https://images.unsplash.com/photo-1465847899084-d164df4dedc6?auto=format&fit=crop&w=300&q=80",
-  cinematic: "https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=300&q=80",
-  hiphop: "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?auto=format&fit=crop&w=300&q=80",
-  lofi: "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?auto=format&fit=crop&w=300&q=80",
-  rock: "https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?auto=format&fit=crop&w=300&q=80",
-  other: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=300&q=80",
+  arabic: "/music_album_cover.jpg",
+  pop: "/music_album_cover.jpg",
+  electronic: "/music_album_cover.jpg",
+  acoustic: "/music_album_cover.jpg",
+  cinematic: "/music_album_cover.jpg",
+  hiphop: "/music_album_cover.jpg",
+  lofi: "/music_album_cover.jpg",
+  rock: "/music_album_cover.jpg",
+  other: "/music_album_cover.jpg",
 };
 
 export function generateSvgCoverFallback(title: string = "Music Track", genre: string = "cinematic"): string {
@@ -82,7 +82,16 @@ export const SUPABASE_DEFAULT_TRACKS: BuiltinTrack[] = [
   { id: "local-upbeat", title: "حماسي", titleEn: "Upbeat", artist: "Vireon Music", url: "/audio/music/upbeat.mp3", coverUrl: GENRE_COVERS.pop, bpm: 124, genre: "pop", color: "#ec4899" },
 ];
 
-export const BUILTIN_TRACKS: BuiltinTrack[] = [...SUPABASE_DEFAULT_TRACKS];
+export const ORIGINAL_TRACKS: BuiltinTrack[] = [
+  { id: "original-midnight-lofi", title: "لوفي منتصف الليل", titleEn: "Midnight Lofi", artist: "Vireon Originals · CC0", url: "/audio/music/midnight-lofi.mp3", coverUrl: DEFAULT_MUSIC_COVER, bpm: 80, duration: 24, genre: "lofi", color: "#3b82f6" },
+  { id: "original-neon-drive", title: "قيادة نيون", titleEn: "Neon Drive", artist: "Vireon Originals · CC0", url: "/audio/music/neon-drive.mp3", coverUrl: DEFAULT_MUSIC_COVER, bpm: 128, duration: 15, genre: "electronic", color: "#3b82f6" },
+  { id: "original-warm-piano", title: "مفاتيح دافئة", titleEn: "Warm Keys", artist: "Vireon Originals · CC0", url: "/audio/music/warm-piano.mp3", coverUrl: DEFAULT_MUSIC_COVER, bpm: 72, duration: 26.666667, genre: "acoustic", color: "#3b82f6" },
+  { id: "original-desert-pulse", title: "نبض الصحراء", titleEn: "Desert Pulse", artist: "Vireon Originals · CC0", url: "/audio/music/desert-pulse.mp3", coverUrl: DEFAULT_MUSIC_COVER, bpm: 100, duration: 19.2, genre: "arabic", color: "#3b82f6" },
+  { id: "original-documentary-bed", title: "وثائقي هادئ", titleEn: "Documentary Bed", artist: "Vireon Originals · CC0", url: "/audio/music/documentary-bed.mp3", coverUrl: DEFAULT_MUSIC_COVER, bpm: 90, duration: 21.333333, genre: "cinematic", color: "#3b82f6" },
+  { id: "original-bright-vlog", title: "فلوج مشرق", titleEn: "Bright Vlog", artist: "Vireon Originals · CC0", url: "/audio/music/bright-vlog.mp3", coverUrl: DEFAULT_MUSIC_COVER, bpm: 120, duration: 16, genre: "pop", color: "#3b82f6" },
+];
+
+export const BUILTIN_TRACKS: BuiltinTrack[] = [...SUPABASE_DEFAULT_TRACKS, ...ORIGINAL_TRACKS];
 
 // Dynamically fetch files from Supabase Storage bucket: audio / folder: music
 export async function fetchSupabaseMusicTracks(): Promise<BuiltinTrack[]> {
@@ -132,13 +141,13 @@ export async function fetchSupabaseMusicTracks(): Promise<BuiltinTrack[]> {
 
     // Merge SUPABASE_DEFAULT_TRACKS to guarantee all default tracks are present with rich metadata
     const trackMap = new Map<string, BuiltinTrack>();
-    SUPABASE_DEFAULT_TRACKS.forEach((t) => trackMap.set(t.id, t));
+    BUILTIN_TRACKS.forEach((t) => trackMap.set(t.id, t));
     fetchedTracks.forEach((t) => trackMap.set(t.id, t));
 
     return Array.from(trackMap.values());
   } catch (err) {
     console.error("Error loading music from Supabase Storage:", err);
-    return SUPABASE_DEFAULT_TRACKS;
+    return BUILTIN_TRACKS;
   }
 }
 

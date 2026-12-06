@@ -52,6 +52,7 @@ export class VideoAnalysisWorkerManager {
 
       this.worker.onerror = (err) => {
         console.warn("[VideoAnalysisWorkerManager] Worker encountered error:", err);
+        this.dispose();
       };
 
       this.isSupported = true;
@@ -92,7 +93,9 @@ export class VideoAnalysisWorkerManager {
         });
 
         try {
-          this.worker!.postMessage(
+          const worker = this.worker;
+          if (!worker) throw new Error("Video analysis worker unavailable");
+          worker.postMessage(
             {
               type: "ANALYZE_FRAMES",
               id,
@@ -135,6 +138,7 @@ export class VideoAnalysisWorkerManager {
       this.worker = null;
       this.isSupported = false;
     }
+    for (const pending of this.pendingRequests.values()) pending.reject(new Error("Video analysis worker stopped"));
     this.pendingRequests.clear();
     VideoAnalysisWorkerManager.instance = null;
   }

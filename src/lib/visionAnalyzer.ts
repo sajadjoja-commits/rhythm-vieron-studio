@@ -1,5 +1,6 @@
 // Vision & Detection Engine for Vireon AI Studio (Face & Hand Analysis)
 import type { FaceDetector, HandLandmarker } from "@mediapipe/tasks-vision";
+import { LOCAL_VISION_ASSETS, localVisionAssetAvailable } from "./localVisionAssets";
 
 export interface VisionFrameAnalysis {
   faceCount: number;
@@ -33,36 +34,15 @@ let sessionStats = {
 // Significantly increased timeout (10 seconds) to ensure reliable model initialization on mobile networks
 const MEDIAPIPE_INIT_TIMEOUT_MS = 10000;
 
-// Local bundled assets vs CDN fallback urls
-const WASM_SOURCES = [
-  typeof window !== "undefined" ? `${window.location.origin}/wasm/mediapipe` : "/wasm/mediapipe",
-  "/wasm/mediapipe",
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm",
-];
-
-const FACE_MODEL_SOURCES = [
-  "/models/mediapipe/blaze_face_short_range.tflite",
-  "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
-];
-
-const HAND_MODEL_SOURCES = [
-  "/models/mediapipe/hand_landmarker.task",
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-];
+const WASM_SOURCES = [LOCAL_VISION_ASSETS.wasm];
+const FACE_MODEL_SOURCES = [LOCAL_VISION_ASSETS.face];
+const HAND_MODEL_SOURCES = [LOCAL_VISION_ASSETS.hands];
 
 /**
  * Verifies that a WASM or model URL actually exists and does not return SPA HTML fallback
  */
 async function isAssetReachable(url: string): Promise<boolean> {
-  if (typeof fetch !== "function") return true;
-  try {
-    const res = await fetch(url, { method: "HEAD" });
-    if (!res.ok) return false;
-    const ct = res.headers?.get?.("content-type") || "";
-    return !ct.includes("text/html");
-  } catch {
-    return false;
-  }
+  return localVisionAssetAvailable(url);
 }
 
 /**
@@ -87,9 +67,7 @@ async function loadVisionFileset(): Promise<any> {
       console.warn(`[VisionAnalyzer] WASM load attempt failed for ${wasmPath}, trying next...`, e);
     }
   }
-  // Fallback if HEAD probes were blocked by environment/test runner
-  const fallbackPath = WASM_SOURCES[0];
-  return FilesetResolver.forVisionTasks(fallbackPath);
+  throw lastErr || new Error("Bundled local vision runtime unavailable");
 }
 
 /**
@@ -204,9 +182,10 @@ async function initVisionTasks(): Promise<void> {
     try {
       console.log(`[VisionAnalyzer] Initializing MediaPipe AI Vision (timeout: ${MEDIAPIPE_INIT_TIMEOUT_MS}ms, local-first)...`);
 
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`MediaPipe init timeout after ${MEDIAPIPE_INIT_TIMEOUT_MS}ms`)), MEDIAPIPE_INIT_TIMEOUT_MS)
-      );
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(`MediaPipe init timeout after ${MEDIAPIPE_INIT_TIMEOUT_MS}ms`)), MEDIAPIPE_INIT_TIMEOUT_MS);
+      });
 
       const loadPromise = (async () => {
         const vision = await loadVisionFileset();
@@ -232,7 +211,8 @@ async function initVisionTasks(): Promise<void> {
         console.log("[VisionAnalyzer] 🚀 MediaPipe AI Vision Engine fully initialized and active!");
       })();
 
-      await Promise.race([loadPromise, timeoutPromise]);
+      try { await Promise.race([loadPromise, timeoutPromise]); }
+      finally { clearTimeout(timeout); }
     } catch (err) {
       console.warn("[VisionAnalyzer] ⚠️ MediaPipe Vision unavailable or timed out, will allow retry on next session:", err);
       isDetectorAvailable = false;
@@ -257,7 +237,7 @@ export async function analyzeFrameVision(canvas: HTMLCanvasElement): Promise<Vis
     } else {
       lastSessionEngineUsed = "fallback";
       sessionStats.fallbackFrames++;
-      return fallbackCanvasVisionAnalysis(canvas);
+      return unavailableVisionAnalysis();
     }
   }
 
@@ -315,51 +295,14 @@ export async function analyzeFrameVision(canvas: HTMLCanvasElement): Promise<Vis
 
   lastSessionEngineUsed = "fallback";
   sessionStats.fallbackFrames++;
-  console.warn("[VisionAnalyzer] 🟡 Fallback canvas heuristic used (skin-tone pixel counter)");
-  return fallbackCanvasVisionAnalysis(canvas);
+  return unavailableVisionAnalysis();
 }
 
 /**
- * Fast pixel-based skin tone & feature blob heuristic fallback
+ * Unavailable model must not invent faces or hands from skin-colored pixels.
  */
-function fallbackCanvasVisionAnalysis(canvas: HTMLCanvasElement): VisionFrameAnalysis {
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) {
-    return { faceCount: 0, faceConfidence: 0, hasHands: false, handCount: 0, handPositions: [] };
-  }
-
-  const { width, height } = canvas;
-  const imageData = ctx.getImageData(0, 0, width, height);
-  const data = imageData.data;
-
-  let skinPixels = 0;
-  const totalPixels = width * height;
-  let skinXSum = 0;
-  let skinYSum = 0;
-
-  for (let i = 0; i < data.length; i += 16) {
-    const r = data[i], g = data[i + 1], b = data[i + 2];
-    if (r > 60 && g > 35 && b > 20 && r > g && r > b && Math.abs(r - g) > 15) {
-      skinPixels++;
-      const pixelIdx = i / 4;
-      skinXSum += (pixelIdx % width) / width;
-      skinYSum += Math.floor(pixelIdx / width) / height;
-    }
-  }
-
-  const skinRatio = skinPixels / (totalPixels / 4);
-
-  const handPositions = skinRatio > 0.04
-    ? [{ x: skinXSum / (skinPixels || 1), y: skinYSum / (skinPixels || 1) }]
-    : [];
-
-  return {
-    faceCount: skinRatio > 0.18 ? 1 : 0,
-    faceConfidence: Math.min(1, skinRatio * 3),
-    hasHands: skinRatio > 0.05 && skinRatio <= 0.25,
-    handCount: skinRatio > 0.05 ? 1 : 0,
-    handPositions
-  };
+export function unavailableVisionAnalysis(): VisionFrameAnalysis {
+  return { faceCount: 0, faceConfidence: 0, hasHands: false, handCount: 0, handPositions: [] };
 }
 
 export function computeVisionSegmentScore(

@@ -298,7 +298,7 @@ describe("Project State Performance & Storage Integrity Suite", () => {
   // --------------------------------------------------------------------------
   // (ج) deleteProject deletes all fileKeys (media, audioTracks, overlays) BEFORE project record
   // --------------------------------------------------------------------------
-  it("(ج) should read project first, delete all media/audioTracks/overlays fileKeys, then delete project record and cloud row", async () => {
+  it("(ج) should read project first, delete all media/audioTracks/overlays fileKeys, then delete the local project record", async () => {
     const projId = "proj-to-delete";
     await idbPut(STORE_PROJECTS, undefined, {
       id: projId,
@@ -417,16 +417,14 @@ describe("Project State Performance & Storage Integrity Suite", () => {
   });
 
   // --------------------------------------------------------------------------
-  // (هـ) Projects stay local: editing never writes project rows to Supabase
+  // (هـ) Project edits and lifecycle events remain local-only
   // --------------------------------------------------------------------------
-  it("(هـ) should keep project edits in IndexedDB and never write project rows to Supabase", async () => {
+  it("(هـ) should persist repeated edits locally without any project cloud writes", async () => {
     vi.useFakeTimers();
 
     const upsertMock = vi.fn().mockResolvedValue({ error: null });
-    vi.spyOn(supabase, "from").mockImplementation((table: string) => {
-      if (table === "projects") {
-        return { upsert: upsertMock } as any;
-      }
+    const fromMock = vi.spyOn(supabase, "from").mockImplementation((table: string) => {
+      if (table === "projects") return { upsert: upsertMock } as any;
       return {} as any;
     });
 
@@ -447,11 +445,8 @@ describe("Project State Performance & Storage Integrity Suite", () => {
       await Promise.resolve();
     });
 
-    // Perform 10 consecutive edits spaced by 1s each (10s total, each triggering the 600ms local autosave)
     for (let i = 1; i <= 10; i++) {
-      act(() => {
-        ctxRef!.setProjectName(`Edit #${i}`);
-      });
+      act(() => ctxRef!.setProjectName(`Edit #${i}`));
       await act(async () => {
         vi.advanceTimersByTime(1000);
         await Promise.resolve();
@@ -459,30 +454,26 @@ describe("Project State Performance & Storage Integrity Suite", () => {
       });
     }
 
-    // The project is saved locally in IndexedDB with the latest edit.
-    expect(upsertMock).toHaveBeenCalledTimes(0);
-    const savedProj = idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId);
-    expect(savedProj).toBeDefined();
-    expect(savedProj.name).toBe("Edit #10");
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId)?.name).toBe("Edit #10");
+    expect(upsertMock).not.toHaveBeenCalled();
 
-    // Advancing past the old 20s cloud window must not upload anything.
     await act(async () => {
-      vi.advanceTimersByTime(11_000);
+      vi.advanceTimersByTime(21_000);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(upsertMock).toHaveBeenCalledTimes(0);
+    expect(upsertMock).not.toHaveBeenCalled();
 
-    // Pagehide must not trigger a cloud upload either.
-    act(() => {
-      ctxRef!.setProjectName("Before Exit");
-    });
+    act(() => ctxRef!.setProjectName("Before Exit"));
     await act(async () => {
       window.dispatchEvent(new Event("pagehide"));
+      vi.advanceTimersByTime(650);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(upsertMock).toHaveBeenCalledTimes(0);
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId)?.name).toBe("Before Exit");
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(fromMock).not.toHaveBeenCalled();
   });
 
   // --------------------------------------------------------------------------

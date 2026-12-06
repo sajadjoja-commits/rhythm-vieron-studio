@@ -57,3 +57,9 @@ ios/App/DerivedData/
 ios/App/App.xcworkspace/xcuserdata/
 ios/App/App.xcodeproj/xcuserdata/
 *.xcuserstate
+
+# MediaPipe on-device vision models are shipped with the app (runtime-matched)
+!public/models/mediapipe/
+!public/models/mediapipe/*.tflite
+!public/models/mediapipe/*.task
+

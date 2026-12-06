@@ -19,8 +19,10 @@ const queryClient = new QueryClient();
 
 function OtaLifecycleManager() {
   useEffect(() => {
-    // For deterministic APK packaging, OTA is strictly disabled in APK_BUNDLED mode
-    if ((buildInfo as any).packaging === "APK_BUNDLED" && (buildInfo as any).ota === false) {
+    // For deterministic APK packaging, OTA is strictly disabled while the app
+    // ships a self-contained web bundle (no native VireonOTA engine is wired).
+    const packaging = String((buildInfo as any).packaging || "");
+    if (packaging.endsWith("_BUNDLED") && (buildInfo as any).ota === false) {
       return;
     }
 
@@ -52,6 +54,7 @@ const App = () => (
               <InstallPrompt />
               <Routes>
                 <Route path="/" element={<Index />} />
+                <Route path="/index" element={<Index />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
                 {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
                 <Route path="*" element={<NotFound />} />

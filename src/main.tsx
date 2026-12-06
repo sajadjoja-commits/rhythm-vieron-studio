@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { diagnosticText } from "./lib/diagnosticText";
 import "./index.css";
 import { applyLangToDOM } from "./lib/i18n";
 import { preloadSfx } from "./lib/soundFx";
@@ -14,7 +15,7 @@ if (typeof console !== "undefined") {
   const origError = console.error;
 
   const isBenignTFLiteLog = (...args: unknown[]) => {
-    const text = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a) || "")).join(" ");
+    const text = args.map(diagnosticText).join(" ");
     return (
       text.includes("Created TensorFlow Lite XNNPACK delegate") ||
       text.includes("TensorFlow Lite XNNPACK delegate") ||

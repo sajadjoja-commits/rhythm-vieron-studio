@@ -29,6 +29,7 @@ import FilterPanel from "@/components/editor/FilterPanel";
 import VfxPanel from "@/components/editor/VfxPanel";
 import OverlayTimeline from "@/components/editor/OverlayTimeline";
 import OverlayPanel from "@/components/editor/OverlayPanel";
+import MotionPanel from "@/components/editor/MotionPanel";
 import InteractiveOverlay from "@/components/editor/InteractiveOverlay";
 import ExportDialog from "@/components/editor/ExportDialog";
 import PublishTemplateDialog from "@/components/editor/PublishTemplateDialog";
@@ -52,7 +53,7 @@ interface EditorScreenProps {
   onBack: () => void;
 }
 
-type Tool = "transition" | "caption" | "music" | "filter" | "vfx" | "ratio" | "overlay" | "speed" | "cover" | "ai" | "keyframe" | "mask" | null;
+type Tool = "transition" | "caption" | "music" | "filter" | "vfx" | "ratio" | "overlay" | "motion" | "speed" | "cover" | "ai" | "keyframe" | "mask" | null;
 
 // Snapshot of the validated native launch query (creation defaults + deep links).
 const NATIVE_LAUNCH = readLaunchRequest();
@@ -1852,6 +1853,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     { id: "filter", icon: Palette, label: t("tool.filter") },
     { id: "vfx", icon: Sparkles, label: t("tool.vfx") },
     { id: "overlay", icon: Layers, label: t("tool.overlay") },
+    { id: "motion", icon: Activity, label: getLang() === "ar" ? "موشن جرافيك" : "Motion Graphics" },
     { id: "mask", icon: CircleDot, label: getLang() === "ar" ? "أداة قناع" : "Mask" },
     { id: "cover", icon: Clapperboard, label: t("tool.cover") },
     { id: "ratio", icon: Ratio, label: t("tool.ratio") },
@@ -1930,6 +1932,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     else if (id === "filter") { setTool(tool === "filter" ? null : "filter"); setFocusedTrack("filter"); }
     else if (id === "vfx") { setTool(tool === "vfx" ? null : "vfx"); setFocusedTrack("vfx"); }
     else if (id === "overlay") { setTool(tool === "overlay" ? null : "overlay"); setFocusedTrack("overlay"); }
+    else if (id === "motion") { setTool(tool === "motion" ? null : "motion"); setFocusedTrack("overlay"); }
     else if (id === "mask") {
       setTool(tool === "mask" ? null : "mask");
       if (!focusedTrack || focusedTrack === "audio" || focusedTrack === "filter" || focusedTrack === "vfx") {
@@ -2964,6 +2967,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         {tool === "filter" && <FilterPanel open={tool === "filter"} onClose={() => setTool(null)} currentTime={currentTime} />}
         {tool === "vfx" && <VfxPanel open={tool === "vfx"} onClose={() => setTool(null)} currentTime={currentTime} />}
         {tool === "overlay" && <OverlayPanel open={tool === "overlay"} onClose={() => setTool(null)} currentTime={currentTime} />}
+        {tool === "motion" && <MotionPanel currentTime={currentTime} onClose={() => setTool(null)} />}
         {tool === "mask" && (
           <MaskPanel
             open={tool === "mask"}

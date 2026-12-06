@@ -580,7 +580,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         </button>
       </div>
 
-      {/* Featured AI Image Creator (FLUX.1) Hero Banner */}
+      {/* Featured on-device AI Image Creator Hero Banner */}
       <div className="mb-6 rounded-3xl bg-gradient-to-r from-purple-950/80 via-indigo-900/60 to-slate-900/80 border border-purple-500/40 p-5 shadow-xl relative overflow-hidden group">
         <div className="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-purple-500/15 blur-3xl pointer-events-none" />
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 relative z-10">
@@ -594,16 +594,16 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                   {en ? "Featured Feature" : "الميزة الأساسية الجديدة"}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-extrabold text-[10px] tracking-wider uppercase border border-purple-500/30">
-                  FLUX.1 Engine
+                  SD-Turbo · LOCAL
                 </span>
               </div>
               <h2 className="font-heading text-base sm:text-lg font-bold text-white mt-1">
-                {en ? "AI Image Creator (FLUX.1)" : "صانع الصور الذكي (FLUX.1 AI Creator)"}
+                {en ? "Local AI Image Creator (SD-Turbo)" : "صانع الصور المحلي (SD-Turbo)"}
               </h2>
               <p className="text-xs text-purple-200/80 max-w-lg mt-0.5">
                 {en
-                  ? "Generate hyperrealistic artwork, designs & portraits via official Black Forest Labs FLUX.1 API"
-                  : "توليد صور وديكورات وبورتريهات فائقة الجودة بدقة متناهية باستخدام محرك FLUX.1 الرسمي"}
+                  ? "Generate artwork, designs and portraits on your device with WebGPU; no cloud image request"
+                  : "أنشئ الصور والتصاميم والبورتريهات على جهازك عبر WebGPU دون إرسال طلب توليد سحابي"}
               </p>
             </div>
           </div>
@@ -616,7 +616,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
             className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-gradient-to-r from-purple-500 via-pink-500 to-amber-500 hover:from-purple-600 hover:to-amber-600 text-white font-extrabold text-xs shadow-lg shadow-purple-500/25 flex items-center justify-center gap-2 transition-transform active:scale-95 whitespace-nowrap"
           >
             <Wand2 className="w-4 h-4 text-amber-100" />
-            <span>{en ? "Launch FLUX Creator" : "افتح صانع الصور FLUX.1"}</span>
+            <span>{en ? "Launch Local Image Creator" : "افتح صانع الصور المحلي"}</span>
           </button>
         </div>
       </div>
@@ -627,8 +627,8 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           { id: "all", labelAr: "الكل", labelEn: "All Tools", count: AI_STUDIO_TOOLS.length },
           {
             id: "creator",
-            labelAr: "صانع FLUX.1",
-            labelEn: "FLUX.1 Creator",
+            labelAr: "صانع الصور المحلي",
+            labelEn: "Local Image Creator",
             icon: Sparkles,
             count: 1,
           },
@@ -683,7 +683,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         })}
       </div>
 
-      {/* Show FLUX.1 Creator inline if tab selected or modal overlay if button clicked */}
+      {/* Show the local image creator inline if its tab is selected. */}
       {(showFluxCreator || activeTab === "creator") && (
         <div className="mb-8 animate-fade-in">
           <FluxImageCreator

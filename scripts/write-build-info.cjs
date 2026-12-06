@@ -26,6 +26,17 @@ function gitShortHash() {
   }
 }
 
+function gitFullHash() {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+
 const info = calculateFingerprint(DIST);
 if (!info) {
   console.error("[VIERON] dist/ is missing or empty. Run `npm run build` first.");
@@ -45,6 +56,7 @@ if (fs.existsSync(sourcePath)) {
 const webHash = gitShortHash();
 const stamped = {
   ...buildInfo,
+  git: gitFullHash(),
   web: buildInfo.web && buildInfo.web.startsWith("web-") && webHash === "unknown"
     ? buildInfo.web
     : `web-${webHash}`,

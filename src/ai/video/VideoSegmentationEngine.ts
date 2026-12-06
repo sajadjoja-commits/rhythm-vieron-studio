@@ -6,12 +6,7 @@
 
 import type { ImageSegmenter } from "@mediapipe/tasks-vision";
 import { VideoAIOptions } from "./types";
-
-const MEDIAPIPE_WASM_PATH = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
-
-// Pinned versioned MediaPipe Selfie Segmenter Models (No 'latest' or broken float32 URLs)
-const PRIMARY_SEGMENTER_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite";
-const FALLBACK_SEGMENTER_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite";
+import { LOCAL_VISION_ASSETS, localVisionAssetAvailable } from "@/lib/localVisionAssets";
 
 export interface MaskVerificationStats {
   min: number;
@@ -388,61 +383,22 @@ export class VideoSegmentationEngine {
   /**
    * Validates model availability via HTTP HEAD/GET request
    */
-  private async verifyModelUrl(url: string): Promise<boolean> {
-    try {
-      const response = await fetch(url, { method: "HEAD", mode: "cors" });
-      return response.ok && response.status >= 200 && response.status < 300;
-    } catch {
-      // If HEAD request fails due to CORS or network restrictions, try a ranged GET
-      try {
-        const getRes = await fetch(url, { method: "GET", headers: { Range: "bytes=0-10" }, mode: "cors" });
-        return getRes.ok || getRes.status === 206 || getRes.status === 200;
-      } catch {
-        return false;
-      }
-    }
-  }
-
   /**
    * Resolves the best available MediaPipe model path, prioritizing local assets
    */
   private async resolveModelPath(): Promise<string> {
-    const localPath = "/models/mediapipe/selfie_segmenter.tflite";
-    try {
-      const localRes = await fetch(localPath, { method: "HEAD" });
-      if (localRes.ok && !localRes.headers.get("content-type")?.includes("text/html")) {
-        console.log("[VideoSegmentationEngine] Using local MediaPipe selfie_segmenter model.");
-        return localPath;
-      }
-    } catch {}
-
-    // Fallback if local asset is unavailable
-    const isPrimaryOk = await this.verifyModelUrl(PRIMARY_SEGMENTER_MODEL);
-    if (isPrimaryOk) {
-      return PRIMARY_SEGMENTER_MODEL;
+    for (const path of [LOCAL_VISION_ASSETS.selfie, LOCAL_VISION_ASSETS.selfieLandscape]) {
+      if (await localVisionAssetAvailable(path)) return path;
     }
-
-    const isFallbackOk = await this.verifyModelUrl(FALLBACK_SEGMENTER_MODEL);
-    if (isFallbackOk) {
-      return FALLBACK_SEGMENTER_MODEL;
-    }
-
-    throw new Error("تعذر تحميل نموذج إزالة الخلفية. اتصل بالإنترنت مرة واحدة وأعد المحاولة.");
+    throw new Error("نموذج إزالة الخلفية المحلي غير متوفر؛ حدّث التطبيق وأعد المحاولة.");
   }
 
   /**
    * Resolves the best available WASM directory path, prioritizing local assets
    */
   private async resolveWasmPath(): Promise<string> {
-    const localWasmDir = "/wasm/mediapipe";
-    try {
-      const localWasm = await fetch(`${localWasmDir}/vision_wasm_internal.wasm`, { method: "HEAD" });
-      if (localWasm.ok && !localWasm.headers.get("content-type")?.includes("text/html")) {
-        console.log("[VideoSegmentationEngine] Using local MediaPipe WASM binaries.");
-        return localWasmDir;
-      }
-    } catch {}
-    return MEDIAPIPE_WASM_PATH;
+    if (await localVisionAssetAvailable(`${LOCAL_VISION_ASSETS.wasm}/vision_wasm_internal.wasm`)) return LOCAL_VISION_ASSETS.wasm;
+    throw new Error("ملفات تشغيل إزالة الخلفية المحلية غير متوفرة؛ حدّث التطبيق.");
   }
 
   /**

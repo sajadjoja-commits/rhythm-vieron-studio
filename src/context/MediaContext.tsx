@@ -1,14 +1,15 @@
 import { createContext, useContext, useState, useCallback, ReactNode, useMemo, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Capacitor } from "@/lib/native";
-import { supabase } from "@/integrations/supabase/client";
-import { t } from "@/lib/i18n";
+import { t, getLang } from "@/lib/i18n";
 import { triggerHapticTick } from "@/lib/haptics";
 import { robustSeekVideo } from "@/lib/videoSeeking";
 import { mediaService } from "@/services/media";
 import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryService";
 import { buildSmartTemplateStyle } from "@/lib/smartTemplates";
 import { STORE_PROJECTS, STORE_FILES, idbPut, idbGet, idbAll, idbDel } from "@/lib/idbStore";
+import { supabase } from "@/integrations/supabase/client";
+import { projectOwner, saveCloudProject, listCloudProjects, deleteCloudProject, selectProjectOriginals } from "@/lib/projectCloud";
 import type { WordAnimationConfig, CharacterAnimationConfig } from "@/types/textTemplate";
 import { clearLaunchParams, readLaunchRequest } from "@/lib/native/launchProject";
 import {
@@ -348,15 +349,6 @@ const sanitizeCoverUrl = (url?: string | null): string | null => {
   return url;
 };
 
-const computeCloudSignature = (serialized: string): string => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < serialized.length; i++) {
-    hash ^= serialized.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `${serialized.length}:${hash >>> 0}`;
-};
-
 const getVideoMetadata = async (file: File, nativePath?: string): Promise<{ duration: number; width: number; height: number }> => {
   if (nativePath && Capacitor.isNativePlatform()) {
     try {
@@ -454,7 +446,6 @@ const LAUNCH_REQUEST = readLaunchRequest();
 const LAUNCH_NEW_PROJECT_ID = LAUNCH_REQUEST.newProject ? uid() : null;
 
 const ACTIVE_KEY = "vireon:activeProjectId";
-const CLOUD_SYNC_INTERVAL_MS = 20_000;
 const trackColors = ["#a855f7", "#ec4899", "#f59e0b", "#10b981", "#06b6d4", "#3b82f6"];
 
 export const MediaProvider = ({ children }: { children: ReactNode }) => {
@@ -582,6 +573,11 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       try {
         const proj = await idbGet<any>(STORE_PROJECTS, projectId);
         if (proj) {
+          const owner = await projectOwner();
+          if (proj.ownerId && proj.ownerId !== owner) {
+            setProjectId(uid());
+            return;
+          }
           console.log("[MediaContext] Project found in DB, restoring state...");
           setProjectName(proj.name || t("editor.projectName"));
           setExportPreset(proj.exportPreset || "full");
@@ -597,7 +593,11 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
             if (!blob) continue;
             if (m.fileKey) storedFileKeysRef.current.add(m.fileKey);
             const file = new File([blob], m.name, { type: m.mime });
-            restoredMedia.push({ id: m.id, url: URL.createObjectURL(blob), type: m.type, name: m.name, size: m.size, duration: m.duration, file });
+            if (m.nativePath) {
+              Object.defineProperty(file, "nativePath", { value: m.nativePath });
+              Object.defineProperty(file, "nativeUri", { value: m.nativeUri });
+            }
+            restoredMedia.push({ ...m, url: m.nativePath && Capacitor.isNativePlatform() ? Capacitor.convertFileSrc(m.nativePath) : URL.createObjectURL(blob), file });
           }
           setMedia(restoredMedia);
           setClips(proj.clips || []);
@@ -639,74 +639,6 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     [clips, audioTracks]
   );
 
-  const lastCloudSyncSigRef = useRef<string | null>(null);
-  const pendingCloudPayloadRef = useRef<{ record: Record<string, any>; sig: string } | null>(null);
-  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const buildCloudPayloadRef = useRef<() => { record: Record<string, any>; sig: string }>(() => ({ record: {}, sig: "" }));
-  buildCloudPayloadRef.current = () => {
-    const effectiveCover = sanitizeCoverUrl(coverImage) || sanitizeCoverUrl(media[0]?.thumbnail) || null;
-    const record = {
-      id: projectId,
-      name: projectName,
-      export_preset: exportPreset,
-      clips_json: clips as any,
-      captions_json: captions as any,
-      caption_style_json: captionStyle as any,
-      audio_tracks_json: audioTracks.map((a) => ({
-        id: a.id, name: a.name, start: a.start, offset: a.offset, duration: a.duration,
-        sourceDuration: a.sourceDuration, volume: a.volume, muted: a.muted, fx: a.fx,
-        color: a.color, kind: a.kind, url: a.file ? null : a.url,
-      })),
-      filters_json: filters as any,
-      vfx_json: vfx as any,
-      cover_image: effectiveCover,
-      duration: totalDuration,
-    };
-    const serialized = JSON.stringify(record);
-    const sig = computeCloudSignature(serialized);
-    return { record, sig };
-  };
-
-  const flushCloudSync = useCallback(async (fromLifecycle = false) => {
-    if (cloudSyncTimerRef.current) {
-      clearTimeout(cloudSyncTimerRef.current);
-      cloudSyncTimerRef.current = null;
-    }
-    const candidate = fromLifecycle
-      ? buildCloudPayloadRef.current()
-      : pendingCloudPayloadRef.current;
-    if (!candidate) return;
-    pendingCloudPayloadRef.current = null;
-    if (candidate.sig === lastCloudSyncSigRef.current) return;
-
-    // Projects are stored locally only (IndexedDB); no online sync.
-    lastCloudSyncSigRef.current = candidate.sig;
-  }, []);
-
-  useEffect(() => {
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden" && hydratedRef.current) {
-        void flushCloudSync(true);
-      }
-    };
-    const onPageHide = () => {
-      if (hydratedRef.current) {
-        void flushCloudSync(true);
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", onPageHide);
-      if (cloudSyncTimerRef.current) {
-        clearTimeout(cloudSyncTimerRef.current);
-        cloudSyncTimerRef.current = null;
-      }
-    };
-  }, [flushCloudSync]);
-
   useEffect(() => {
     if (!hydratedRef.current) return;
     const t = setTimeout(async () => {
@@ -740,14 +672,16 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           id: projectId, name: projectName, updatedAt: Date.now(),
           exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage: effectiveCover, clips,
           filters, vfx,
-          overlays: overlays.map((o) => ({ id: o.id, start: o.start, end: o.end, x: o.x, y: o.y, scale: o.scale, opacity: o.opacity, rotation: o.rotation, blend: o.blend, brightness: o.brightness, name: o.name, type: o.type, fileKey: o.file ? `overlay:${o.id}` : null, url: o.file ? null : o.url })),
-          media: media.map((m) => ({ id: m.id, name: m.name, type: m.type, size: m.size, duration: m.duration, mime: m.file.type, fileKey: `media:${m.id}` })),
-          audioTracks: audioTracks.map((a) => ({ id: a.id, name: a.name, start: a.start, offset: a.offset, duration: a.duration, sourceDuration: a.sourceDuration, volume: a.volume, muted: a.muted, fx: a.fx, color: a.color, kind: a.kind, fileKey: a.file ? `audio:${a.id}` : null, url: a.file ? null : a.url })),
+          overlays: overlays.map(({ file, ...o }) => ({ ...o, fileKey: file ? `overlay:${o.id}` : null, url: file ? null : o.url })),
+          media: media.map((m) => ({ id: m.id, name: m.name, type: m.type, size: m.size, duration: m.duration, width: m.width, height: m.height, nativePath: m.nativePath, nativeUri: m.nativeUri, mime: m.file.type, fileKey: `media:${m.id}` })),
+          audioTracks: audioTracks.map(({ file, ...a }) => ({ ...a, fileKey: file ? `audio:${a.id}` : null, url: file ? null : a.url })),
         };
-        await idbPut(STORE_PROJECTS, undefined, payload);
+        const previous = await idbGet<any>(STORE_PROJECTS, projectId);
+        const ownerId = previous?.ownerId || await projectOwner();
+        const saved = { ...payload, ownerId, cloudPending: !!ownerId };
+        await idbPut(STORE_PROJECTS, undefined, saved);
         localStorage.setItem(ACTIVE_KEY, projectId);
         projectRecoveryService.saveSnapshot(projectId, projectName, payload);
-
         // Mirror metadata to the native launcher. This is best-effort and
         // never blocks the real IndexedDB save above.
         if (Capacitor.isNativePlatform()) {
@@ -755,20 +689,39 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           if (nativeMeta) void upsertNativeProject(nativeMeta);
         }
 
-        const nextCloud = buildCloudPayloadRef.current();
-        if (nextCloud.sig !== lastCloudSyncSigRef.current) {
-          pendingCloudPayloadRef.current = nextCloud;
-          if (!cloudSyncTimerRef.current) {
-            cloudSyncTimerRef.current = setTimeout(() => {
-              cloudSyncTimerRef.current = null;
-              void flushCloudSync(false);
-            }, CLOUD_SYNC_INTERVAL_MS);
-          }
+        if (ownerId) {
+          try {
+            if (await saveCloudProject(saved)) {
+              const latest = await idbGet<any>(STORE_PROJECTS, projectId);
+              if (latest?.updatedAt === saved.updatedAt) await idbPut(STORE_PROJECTS, undefined, { ...latest, cloudPending: false });
+            }
+          } catch { /* Offline edits stay pending locally and retry when connectivity returns. */ }
         }
       } catch (e) { console.warn("autosave failed", e); }
     }, 600);
     return () => clearTimeout(t);
-  }, [projectId, projectName, exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage, clips, media, audioTracks, filters, vfx, totalDuration, overlays, flushCloudSync]);
+  }, [projectId, projectName, exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage, clips, media, audioTracks, filters, vfx, totalDuration, overlays]);
+
+  useEffect(() => {
+    const retry = async () => {
+      const owner = await projectOwner();
+      if (!owner) return;
+      for (const project of await idbAll<any>(STORE_PROJECTS)) {
+        if (project.ownerId !== owner || !project.cloudPending) continue;
+        try {
+          if (await saveCloudProject(project)) {
+            const latest = await idbGet<any>(STORE_PROJECTS, project.id);
+            if (latest?.updatedAt === project.updatedAt) await idbPut(STORE_PROJECTS, undefined, { ...latest, cloudPending: false });
+          }
+        } catch { /* Keep pending for the next reconnect. */ }
+      }
+    };
+    const run = () => { void retry().catch(() => {}); };
+    window.addEventListener("online", run);
+    const { data } = supabase.auth.onAuthStateChange(() => { setTimeout(run, 0); });
+    run();
+    return () => { window.removeEventListener("online", run); data.subscription.unsubscribe(); };
+  }, []);
 
   useEffect(() => {
     const snap: Snapshot = { clips, captions, filters, vfx, overlays, audioTracks, captionStyle };
@@ -1217,8 +1170,25 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   }, [newProject, addFiles]);
 
   const loadProject = useCallback(async (id: string) => {
-    const proj = await idbGet<any>(STORE_PROJECTS, id);
+    let proj = await idbGet<any>(STORE_PROJECTS, id);
+    const owner = await projectOwner();
+    if (proj?.ownerId && proj.ownerId !== owner) return false;
+    try {
+      const remote = (await listCloudProjects()).find(p => p.id === id);
+      if (remote && (!proj || remote.updatedAt > proj.updatedAt)) proj = { ...remote, coverImage: proj?.coverImage };
+    } catch { /* Local copy remains usable offline. */ }
     if (!proj) return false;
+    const missing: Array<{ name: string; size?: number; fileKey: string }> = [];
+    for (const source of [...(proj.media || []), ...(proj.audioTracks || []), ...(proj.overlays || [])]) {
+      if (source.fileKey && !await idbGet<Blob>(STORE_FILES, source.fileKey)) missing.push(source);
+    }
+    if (missing.length) {
+      toast.info(getLang() === "en" ? "Select this project's original files from your device" : "اختر ملفات المشروع الأصلية من جهازك؛ الفيديوهات غير مرفوعة إلى لوفبل");
+      const originals = await selectProjectOriginals(missing);
+      if (!originals) return false;
+      for (const [key, file] of originals) await idbPut(STORE_FILES, key, file);
+    }
+    await idbPut(STORE_PROJECTS, undefined, proj);
     mediaRef.current.forEach((m) => URL.revokeObjectURL(m.url));
     audioTracksRef.current.forEach((a) => URL.revokeObjectURL(a.url));
     overlaysRef.current.forEach((o) => { if (o.file) URL.revokeObjectURL(o.url); });
@@ -1227,6 +1197,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     setProjectName(proj.name || t("editor.projectName"));
     setExportPreset(proj.exportPreset || "full");
     setVideoMuted(!!proj.videoMuted); setVideoVolume(proj.videoVolume ?? 1);
+    setVideoAudioFx(proj.videoAudioFx || "none");
     setCaptions(proj.captions || []); setCaptionStyle(proj.captionStyle || captionStyleRef.current);
     setCoverImage(sanitizeCoverUrl(proj.coverImage));
     const restoredMedia: MediaItem[] = [];
@@ -1235,7 +1206,11 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       if (!blob) continue;
       if (m.fileKey) storedFileKeysRef.current.add(m.fileKey);
       const file = new File([blob], m.name, { type: m.mime });
-      restoredMedia.push({ id: m.id, url: URL.createObjectURL(blob), type: m.type, name: m.name, size: m.size, duration: m.duration, file });
+      if (m.nativePath) {
+        Object.defineProperty(file, "nativePath", { value: m.nativePath });
+        Object.defineProperty(file, "nativeUri", { value: m.nativeUri });
+      }
+      restoredMedia.push({ ...m, url: m.nativePath && Capacitor.isNativePlatform() ? Capacitor.convertFileSrc(m.nativePath) : URL.createObjectURL(blob), file });
     }
     setMedia(restoredMedia); setClips(proj.clips || []);
     setFilters(proj.filters || []);
@@ -1262,11 +1237,19 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const listProjects = useCallback(async (): Promise<ProjectMeta[]> => {
     const localAll = await idbAll<any>(STORE_PROJECTS);
-    const localProjects: ProjectMeta[] = localAll.map((p) => {
+    const owner = await projectOwner();
+    const merged = new Map(localAll.filter(p => !p.ownerId || p.ownerId === owner).map(p => [p.id, p]));
+    try {
+      for (const remote of await listCloudProjects()) {
+        const local = merged.get(remote.id);
+        if (!local || remote.updatedAt > local.updatedAt) merged.set(remote.id, { ...remote, coverImage: local?.coverImage });
+      }
+    } catch { /* List offline projects without discarding their edits. */ }
+    const localProjects: ProjectMeta[] = Array.from(merged.values()).map((p) => {
       const cover = sanitizeCoverUrl(p.coverImage || p.cover_image);
       return {
         id: p.id, name: p.name, updatedAt: p.updatedAt || 0,
-        duration: (p.clips || []).reduce((acc: number, c: any) => acc + (c.out - c.in), 0),
+        duration: (p.clips || []).reduce((acc: number, c: any) => acc + (c.out - c.in) / (c.speed > 0 ? c.speed : 1), 0),
         preset: p.exportPreset || "full",
         coverImage: cover,
       };
@@ -1296,6 +1279,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const deleteProject = useCallback(async (id: string) => {
     const proj = await idbGet<any>(STORE_PROJECTS, id);
+    const owner = await projectOwner();
+    if (proj?.ownerId && proj.ownerId !== owner) throw new Error("Project belongs to another account");
+    // Confirm remote deletion before removing local files; offline deletion must not resurrect a project.
+    await deleteCloudProject(id, proj?.ownerId || owner);
     if (proj) {
       const fileKeys = new Set<string>();
       for (const m of proj.media || []) {

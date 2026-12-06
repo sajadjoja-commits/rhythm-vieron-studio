@@ -2,6 +2,7 @@ import { defineConfig, Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import fs from "fs";
+import { createRequire } from "module";
 import { VitePWA } from "vite-plugin-pwa";
 
 /**
@@ -55,19 +56,21 @@ function ensureOrtWasmAssetsPlugin(): Plugin {
     name: "ensure-ort-wasm-assets",
     buildStart() {
       try {
-        // 1. @xenova/transformers WASM files -> public/wasm/ort
-        const targetDir = path.resolve(__dirname, "public/wasm/ort");
-        const srcDir = path.resolve(__dirname, "node_modules/@xenova/transformers/dist");
+        // Resolve the inference package's own runtime, not the diffusion runtime.
+        const require = createRequire(import.meta.url);
+        const targetDir = path.resolve(__dirname, "public/wasm/transformers");
+        const transformersDir = path.dirname(require.resolve("@huggingface/transformers"));
+        const srcDir = path.dirname(require.resolve("onnxruntime-web", { paths: [transformersDir] }));
         if (fs.existsSync(srcDir)) {
           if (!fs.existsSync(targetDir)) {
             fs.mkdirSync(targetDir, { recursive: true });
           }
-          const wasmFiles = fs.readdirSync(srcDir).filter((f) => f.endsWith(".wasm"));
+          const wasmFiles = fs.readdirSync(srcDir).filter((f) =>
+            f.startsWith("ort-wasm-simd-threaded") && (f.endsWith(".wasm") || f.endsWith(".mjs"))
+          );
           for (const file of wasmFiles) {
             const dest = path.join(targetDir, file);
-            if (!fs.existsSync(dest)) {
-              fs.copyFileSync(path.join(srcDir, file), dest);
-            }
+            fs.copyFileSync(path.join(srcDir, file), dest);
           }
         }
 
