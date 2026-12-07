@@ -82,6 +82,7 @@ class VireonBridge(
     private val exportCacheDir: File = File(context.cacheDir, "vireon-exports").apply { mkdirs() }
     private val projectsDir: File = File(context.filesDir, "projects").apply { mkdirs() }
     private val projectIndex = ProjectIndexStore(File(projectsDir, "index.json"))
+    private val updates = ApkUpdateManager(context, operations)
 
     /** Set by MainActivity so the picker UI lives in the Activity, not the bridge. */
     var onOpenMediaPicker: ((type: String, multiple: Boolean, requestId: Long) -> Unit)? = null
@@ -258,6 +259,7 @@ class VireonBridge(
             "VireonSystem" -> handleSystem(method, args)
             "VireonProjects" -> handleProjects(method, args)
             "VireonEditor" -> handleEditor(method, args, operationId)
+            "VireonUpdate" -> handleUpdate(method, args, operationId)
             else -> throw BridgeException("PLUGIN_NOT_FOUND", "Unknown native plugin: $plugin")
         }
     }
@@ -357,6 +359,29 @@ class VireonBridge(
                 JSONObject().put("url", data ?: "")
             }
             else -> throw BridgeException("METHOD_NOT_FOUND", "VireonApp.$method is not implemented")
+        }
+    }
+
+    /**
+     * Self-hosted APK updater. Downloads are long-running, cancellable
+     * operations; installation always goes through the system installer.
+     */
+    private fun handleUpdate(method: String, args: JSONObject, operationId: String): JSONObject {
+        return when (method) {
+            "getState" -> updates.describe()
+            "check" -> updates.check(args.optString("manifestUrl"))
+            "download" -> {
+                operations.begin(operationId)
+                try {
+                    updates.download(args, operationId)
+                } finally {
+                    operations.finish(operationId)
+                }
+            }
+            "install" -> updates.install(args.optString("path"))
+            "openInstallSettings" -> updates.openInstallSettings()
+            "clear" -> updates.clear()
+            else -> throw BridgeException("METHOD_NOT_FOUND", "VireonUpdate.$method is not implemented")
         }
     }
 

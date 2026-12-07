@@ -20,6 +20,10 @@
 
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Self-hosted APK updater: lets the app hand a verified download to the
+         system package installer. The signature check still happens on-device. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application

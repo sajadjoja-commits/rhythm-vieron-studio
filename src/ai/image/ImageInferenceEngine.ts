@@ -8,7 +8,7 @@
  * - Zero Fake Results: Real neural execution or honest failure reporting.
  */
 
-import type { ImageSegmenter, FaceDetector } from "@mediapipe/tasks-vision";
+import type { ImageSegmenter, ImageSegmenterResult, FaceDetector } from "@mediapipe/tasks-vision";
 import {
   ImageAITaskType,
   ImageAIOptions,
@@ -22,10 +22,18 @@ import { ImagePreprocessor } from "./ImagePreprocessor";
 import { ImagePostprocessor } from "./ImagePostprocessor";
 import { ImageMemoryManager } from "./ImageMemoryManager";
 import { ImageOutputVerifier } from "./ImageOutputVerifier";
+import { LOCAL_VISION_ASSETS, localVisionAssetAvailable } from "@/lib/localVisionAssets";
 
-// The repository cannot hold the large WASM binaries; use the same pinned
-// runtime as video segmentation instead of an incomplete local directory.
-const MEDIAPIPE_WASM_PATH = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
+// Prefer the MediaPipe runtime bundled in the APK so image AI works fully
+// offline. The pinned CDN is only a fallback for web previews where the local
+// runtime directory was not deployed.
+const MEDIAPIPE_CDN_WASM_PATH = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
+
+async function resolveMediaPipeWasmPath(): Promise<string> {
+  const local = `${LOCAL_VISION_ASSETS.wasm}/vision_wasm_internal.wasm`;
+  if (await localVisionAssetAvailable(local)) return LOCAL_VISION_ASSETS.wasm;
+  return MEDIAPIPE_CDN_WASM_PATH;
+}
 
 export class ImageInferenceEngine {
   private static instance: ImageInferenceEngine;
@@ -36,7 +44,7 @@ export class ImageInferenceEngine {
   private memoryManager = ImageMemoryManager.getInstance();
   private verifier = ImageOutputVerifier.getInstance();
 
-  private segmenterInstance: ImageSegmenter | null = null;
+  private segmenterInstances = new Map<string, ImageSegmenter>();
   private faceDetectorInstance: FaceDetector | null = null;
 
   private constructor() {
@@ -137,7 +145,12 @@ export class ImageInferenceEngine {
         message: "Loading Google MediaPipe Neural Segmenter...",
       });
 
-      const segmenter = await this.getMediaPipeSegmenter(options);
+      // The selfie/portrait model is the fast default. If it finds (almost) no
+      // subject, retry with the bundled DeepLabV3 general-object model so the
+      // same tool also works for animals, products and non-portrait photos.
+      let activeModelId: "mediapipe-selfie-segmenter" | "mediapipe-deeplab-segmenter" =
+        "mediapipe-selfie-segmenter";
+      const segmenter = await this.getMediaPipeSegmenter(activeModelId, options);
       const modelLoadMs = Date.now() - modelStart;
 
       // 3. Run Inference
@@ -151,19 +164,26 @@ export class ImageInferenceEngine {
 
       const inferStart = Date.now();
       const segmentResult = segmenter.segment(prepared.canvas as any);
-      const inferenceMs = Date.now() - inferStart;
+      let maskInfo = this.extractForegroundMask(segmentResult, activeModelId);
+      let maskCoverage = this.measureCoverage(maskInfo.data);
 
-      if (!segmentResult || !segmentResult.confidenceMasks || segmentResult.confidenceMasks.length === 0) {
-        throw new Error("[ImageInferenceEngine] Neural segmentation model failed to produce confidence mask");
+      if (maskCoverage < 0.005) {
+        try {
+          const generalSegmenter = await this.getMediaPipeSegmenter("mediapipe-deeplab-segmenter", options);
+          const generalResult = generalSegmenter.segment(prepared.canvas as any);
+          const generalMask = this.extractForegroundMask(generalResult, "mediapipe-deeplab-segmenter");
+          const generalCoverage = this.measureCoverage(generalMask.data);
+          if (generalCoverage > maskCoverage) {
+            maskInfo = generalMask;
+            maskCoverage = generalCoverage;
+            activeModelId = "mediapipe-deeplab-segmenter";
+          }
+        } catch (generalErr) {
+          console.warn("[ImageInferenceEngine] DeepLab general-object fallback unavailable:", generalErr);
+        }
       }
-
-      // In MediaPipe Selfie Segmenter, index 1 is the foreground Person mask, while index 0 is Background.
-      const mask = segmentResult.confidenceMasks.length > 1
-        ? segmentResult.confidenceMasks[1]
-        : segmentResult.confidenceMasks[0];
-      const maskData = mask.getAsFloat32Array();
-      const maskWidth = mask.width;
-      const maskHeight = mask.height;
+      const inferenceMs = Date.now() - inferStart;
+      const { data: maskData, width: maskWidth, height: maskHeight } = maskInfo;
 
       // 4. Postprocessing (Mask refinement, soft alpha, edge feathering, hair matting, de-fringing)
       options?.onProgress?.({
@@ -217,7 +237,9 @@ export class ImageInferenceEngine {
         originalWidth: prepared.originalWidth,
         originalHeight: prepared.originalHeight,
         taskType: "remove-background",
-        engineName: "Google MediaPipe Vision Neural Segmenter",
+        engineName: activeModelId === "mediapipe-deeplab-segmenter"
+          ? "Google MediaPipe DeepLabV3 Neural Segmenter"
+          : "Google MediaPipe Selfie Neural Segmenter",
         executionProvider: capability.preferredProvider,
         executionTimeMs: totalMs,
         timings: {
@@ -611,17 +633,21 @@ export class ImageInferenceEngine {
   // --------------------------------------------------------------------------
   // Model Session Helpers
   // --------------------------------------------------------------------------
-  private async getMediaPipeSegmenter(options?: ImageAIOptions): Promise<ImageSegmenter> {
-    if (this.segmenterInstance) {
-      return this.segmenterInstance;
-    }
+  private async getMediaPipeSegmenter(
+    modelId: "mediapipe-selfie-segmenter" | "mediapipe-deeplab-segmenter" = "mediapipe-selfie-segmenter",
+    options?: ImageAIOptions
+  ): Promise<ImageSegmenter> {
+    const cached = this.segmenterInstances.get(modelId);
+    if (cached) return cached;
 
     const { FilesetResolver, ImageSegmenter: MediaPipeImageSegmenter } = await import("@mediapipe/tasks-vision");
-    const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH);
+    const wasmPath = await resolveMediaPipeWasmPath();
+    const vision = await FilesetResolver.forVisionTasks(wasmPath);
+    const manifest = OFFICIAL_MODEL_MANIFESTS[modelId];
     const modelBuffer = await this.modelManager.getModelBinary(
-      OFFICIAL_MODEL_MANIFESTS["mediapipe-selfie-segmenter"],
+      manifest,
       (event) => options?.onProgress?.({
-        taskId: "mediapipe-selfie-segmenter",
+        taskId: modelId,
         taskType: "remove-background",
         stage: "downloading_model",
         progress: 0,
@@ -641,8 +667,48 @@ export class ImageInferenceEngine {
       outputConfidenceMasks: true,
     });
 
-    this.segmenterInstance = segmenter;
+    this.segmenterInstances.set(modelId, segmenter);
     return segmenter;
+  }
+
+  /**
+   * Build a single foreground alpha mask.
+   * - Selfie segmenter: class 1 is the person, class 0 is background.
+   * - DeepLabV3: class 0 is background; union every other class.
+   */
+  private extractForegroundMask(
+    result: ImageSegmenterResult,
+    modelId: "mediapipe-selfie-segmenter" | "mediapipe-deeplab-segmenter"
+  ): { data: Float32Array; width: number; height: number } {
+    const masks = result?.confidenceMasks;
+    if (!masks || masks.length === 0) {
+      throw new Error("[ImageInferenceEngine] Neural segmentation model failed to produce confidence mask");
+    }
+
+    if (modelId === "mediapipe-selfie-segmenter") {
+      const mask = masks.length > 1 ? masks[1] : masks[0];
+      return { data: mask.getAsFloat32Array(), width: mask.width, height: mask.height };
+    }
+
+    const width = masks[0].width;
+    const height = masks[0].height;
+    const data = new Float32Array(width * height);
+    for (let classIndex = 1; classIndex < masks.length; classIndex++) {
+      const classMask = masks[classIndex].getAsFloat32Array();
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.min(1, data[i] + classMask[i]);
+      }
+    }
+    return { data, width, height };
+  }
+
+  private measureCoverage(mask: Float32Array): number {
+    if (mask.length === 0) return 0;
+    let foreground = 0;
+    for (let i = 0; i < mask.length; i++) {
+      if (mask[i] > 0.5) foreground++;
+    }
+    return foreground / mask.length;
   }
 
   private async getMediaPipeFaceDetector(): Promise<FaceDetector> {
@@ -651,7 +717,8 @@ export class ImageInferenceEngine {
     }
 
     const { FilesetResolver, FaceDetector: MediaPipeFaceDetector } = await import("@mediapipe/tasks-vision");
-    const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH);
+    const wasmPath = await resolveMediaPipeWasmPath();
+    const vision = await FilesetResolver.forVisionTasks(wasmPath);
     let detector: FaceDetector;
 
     try {

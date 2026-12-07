@@ -56,7 +56,8 @@ object CapabilityReporter {
         "VireonApp",
         "VireonSystem",
         "VireonProjects",
-        "VireonEditor"
+        "VireonEditor",
+        "VireonUpdate"
     )
 
     fun describe(context: Context, freeStorageBytes: Long = freeBytes(context)): JSONObject {
@@ -114,6 +115,10 @@ object CapabilityReporter {
             .put("systemBars", true)
             .put("deepLinks", true)
             .put("backgroundJobs", false)
+            // Signed APK update through the system installer. This is not a
+            // silent web-bundle swap: the user still confirms the install.
+            .put("apkUpdater", PLUGINS.contains("VireonUpdate"))
+            .put("bundleOta", false)
 
         return JSONObject()
             .put("native", true)

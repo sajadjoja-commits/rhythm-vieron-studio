@@ -63,3 +63,8 @@ ios/App/App.xcodeproj/xcuserdata/
 !public/models/mediapipe/*.tflite
 !public/models/mediapipe/*.task
 
+# WASM runtimes for on-device AI (MediaPipe vision, ONNX Runtime, FFmpeg) are
+# shipped in the APK so local inference never depends on a CDN.
+!public/wasm/**/*.wasm
+!public/ffmpeg/*.wasm
+

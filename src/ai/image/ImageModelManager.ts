@@ -33,9 +33,8 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     version: "0.10.35",
     sizeBytes: 1572864,
     urls: [
-      "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm/selfie_segmenter.tflite",
       "/models/mediapipe/selfie_segmenter.tflite",
+      "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",
     ],
     framework: "mediapipe",
     minTier: "LOW",
@@ -48,8 +47,8 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     version: "0.10.35",
     sizeBytes: 2621440,
     urls: [
-      "https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/1/deeplab_v3.tflite",
       "/models/mediapipe/deeplab_v3.tflite",
+      "https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/1/deeplab_v3.tflite",
     ],
     framework: "mediapipe",
     minTier: "MEDIUM",
@@ -62,8 +61,8 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     version: "0.10.35",
     sizeBytes: 819200,
     urls: [
-      "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/latest/blaze_face_short_range.tflite",
       "/models/mediapipe/blaze_face_short_range.tflite",
+      "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/latest/blaze_face_short_range.tflite",
     ],
     framework: "mediapipe",
     minTier: "LOW",
@@ -76,8 +75,8 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     version: "0.10.35",
     sizeBytes: 2621440,
     urls: [
-      "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
       "/models/mediapipe/face_landmarker.task",
+      "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
     ],
     framework: "mediapipe",
     minTier: "LOW",

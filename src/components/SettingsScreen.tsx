@@ -14,6 +14,12 @@ interface SettingsScreenProps {
 import { applyThemeToDOM } from "@/lib/theme";
 import { Capacitor } from "@/lib/native";
 import buildInfo from "@/build_info.json";
+import {
+  AppUpdateService,
+  describeUpdateError,
+  formatBytes,
+  type AppUpdateManifest,
+} from "@/services/ota/ApkUpdateService";
 
 const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => {
   const { installed, install, isNative } = useInstallPrompt();
@@ -24,6 +30,11 @@ const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => 
   const [storageUsed, setStorageUsed] = useState("...");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [updatePhase, setUpdatePhase] = useState<"idle" | "checking" | "uptodate" | "available" | "downloading" | "ready" | "installing" | "error" | "web-ready">("idle");
+  const [updateManifest, setUpdateManifest] = useState<AppUpdateManifest | null>(null);
+  const [downloadRatio, setDownloadRatio] = useState(0);
+  const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [showDebug, setShowDebug] = useState(false);
 
   useEffect(() => {
@@ -40,22 +51,117 @@ const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => 
   }, []);
 
   const handleCheckUpdate = async () => {
-    setCheckingUpdate(true);
+    const ar = lang !== "en";
+    setUpdateError(null);
     setUpdateStatus(null);
+    setUpdatePhase("checking");
+    setCheckingUpdate(true);
     try {
-      if ("serviceWorker" in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) {
-          await reg.update();
+      if (AppUpdateService.isNative()) {
+        const manifest = await AppUpdateService.check();
+        if (!manifest.available) {
+          setUpdateManifest(null);
+          setUpdatePhase("uptodate");
+          setUpdateStatus(
+            manifest.supportedSdk
+              ? (ar ? `أنت على أحدث إصدار (${manifest.currentVersionName})` : `You are on the latest build (${manifest.currentVersionName})`)
+              : (ar ? "أحدث إصدار يتطلب نسخة أندرويد أحدث" : "The latest build needs a newer Android version")
+          );
+          return;
         }
+        setUpdateManifest(manifest);
+        setUpdatePhase("available");
+        setUpdateStatus(
+          ar
+            ? `الإصدار ${manifest.versionName} متاح (${formatBytes(manifest.sizeBytes)})`
+            : `Version ${manifest.versionName} is available (${formatBytes(manifest.sizeBytes)})`
+        );
+        return;
       }
-      await new Promise((r) => setTimeout(r, 600));
-      setUpdateStatus(lang === "en" ? "App is up to date!" : "التطبيق بنسخته الأحدث!");
-    } catch {
-      setUpdateStatus(lang === "en" ? "Check completed" : "تم الفحص بنجاح");
+
+      // Web / PWA: report what the Service Worker actually knows.
+      if (!("serviceWorker" in navigator)) {
+        setUpdatePhase("uptodate");
+        setUpdateStatus(ar ? "لا يوجد تحديث ويب مفعّل في هذا المتصفح" : "No web update layer in this browser");
+        return;
+      }
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) {
+        setUpdatePhase("uptodate");
+        setUpdateStatus(ar ? "لا يوجد Service Worker مسجّل" : "No service worker registered");
+        return;
+      }
+      await reg.update();
+      if (reg.waiting || reg.installing) {
+        setUpdatePhase("web-ready");
+        setUpdateStatus(ar ? "نسخة جديدة جاهزة — أعد تحميل الصفحة لتطبيقها" : "A new build is ready — reload to apply it");
+      } else {
+        setUpdatePhase("uptodate");
+        setUpdateStatus(ar ? "أنت على أحدث نسخة ويب" : "You are on the latest web build");
+      }
+    } catch (err: any) {
+      setUpdatePhase("error");
+      const message = describeUpdateError(err?.code, lang);
+      setUpdateError(message);
+      setUpdateStatus(message);
     } finally {
       setCheckingUpdate(false);
     }
+  };
+
+  const handleDownloadUpdate = async () => {
+    if (!updateManifest) return;
+    const ar = lang !== "en";
+    setUpdatePhase("downloading");
+    setDownloadRatio(0);
+    setUpdateError(null);
+    setUpdateStatus(ar ? "جاري تنزيل التحديث والتحقق من البصمة…" : "Downloading and verifying the update…");
+    try {
+      const result = await AppUpdateService.download(updateManifest, (p) => {
+        if (typeof p.ratio === "number") setDownloadRatio(p.ratio);
+      });
+      setDownloadedPath(result.path);
+      setUpdatePhase("ready");
+      setUpdateStatus(ar ? "تم التنزيل والتحقق. اضغط تثبيت." : "Downloaded and verified. Tap install.");
+    } catch (err: any) {
+      setUpdatePhase("error");
+      const message = describeUpdateError(err?.code, lang);
+      setUpdateError(message);
+      setUpdateStatus(message);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!downloadedPath) return;
+    const ar = lang !== "en";
+    setUpdateError(null);
+    try {
+      const result = await AppUpdateService.install(downloadedPath);
+      if (result.needsPermission) {
+        await AppUpdateService.openInstallSettings();
+        setUpdatePhase("ready");
+        setUpdateStatus(
+          ar
+            ? "اسمح بـ«تثبيت تطبيقات غير معروفة» لهذا التطبيق ثم اضغط تثبيت مرة أخرى"
+            : 'Allow "install unknown apps" for VIERON, then tap install again'
+        );
+        return;
+      }
+      setUpdatePhase("installing");
+      setUpdateStatus(ar ? "أكمل التثبيت من نافذة النظام" : "Finish the install in the system dialog");
+    } catch (err: any) {
+      setUpdatePhase("error");
+      const message = describeUpdateError(err?.code, lang);
+      setUpdateError(message);
+      setUpdateStatus(message);
+    }
+  };
+
+  const handleUpdateAction = () => {
+    if (updatePhase === "available") return handleDownloadUpdate();
+    if (updatePhase === "ready" || updatePhase === "installing") return handleInstallUpdate();
+    if (updatePhase === "downloading" || updatePhase === "checking") return;
+    return handleCheckUpdate();
   };
 
   const handleTheme = (th: "dark" | "light" | "auto") => { setTheme(th); localStorage.setItem("vireon:theme", th); applyThemeToDOM(th); };
@@ -159,33 +265,67 @@ const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => 
         </button>
       </div>
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <RefreshCw className={`w-4 h-4 text-primary ${checkingUpdate ? "animate-spin" : ""}`} />
-            <div className="text-start">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <RefreshCw className={`w-4 h-4 shrink-0 text-primary ${checkingUpdate || updatePhase === "downloading" ? "animate-spin" : ""}`} />
+            <div className="text-start min-w-0">
               <p className="text-sm font-bold text-foreground">
-                {lang === "en" ? "Check for Updates" : "التحقق من التحديثات"}
+                {lang === "en" ? "App Update" : "تحديث التطبيق"}
               </p>
-              <p className="text-[10px] text-muted-foreground">
-                {updateStatus || (lang === "en" ? "Ensure you have the latest software features" : "تأكد من حصولك على أحدث الميزات والإصلاحات")}
+              <p className={`text-[10px] break-words ${updateError ? "text-destructive" : "text-muted-foreground"}`}>
+                {updateStatus ||
+                  (AppUpdateService.isNative()
+                    ? (lang === "en"
+                        ? "Signed build, verified on-device before the system installer runs"
+                        : "نسخة موقّعة تُتحقّق بصمتها على الجهاز قبل مثبّت النظام")
+                    : (lang === "en"
+                        ? "Web updates are delivered by the service worker"
+                        : "تحديثات الويب تُسلَّم عبر Service Worker"))}
               </p>
             </div>
           </div>
           <button
-            onClick={handleCheckUpdate}
-            disabled={checkingUpdate}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-xs font-bold transition-all disabled:opacity-50"
+            onClick={updatePhase === "web-ready" ? () => window.location.reload() : handleUpdateAction}
+            disabled={checkingUpdate || updatePhase === "downloading"}
+            className="flex shrink-0 items-center gap-1 px-2.5 py-1.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-xs font-bold transition-all disabled:opacity-50"
           >
-            {checkingUpdate ? (
+            {checkingUpdate || updatePhase === "downloading" ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />
-            ) : updateStatus ? (
+            ) : updatePhase === "uptodate" ? (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
             ) : (
               <RefreshCw className="w-3.5 h-3.5 text-primary" />
             )}
-            <span>{checkingUpdate ? (lang === "en" ? "Checking..." : "جاري...") : (lang === "en" ? "Check" : "فحص")}</span>
+            <span>
+              {updatePhase === "checking"
+                ? (lang === "en" ? "Checking…" : "جاري…")
+                : updatePhase === "downloading"
+                ? `${Math.round(downloadRatio * 100)}%`
+                : updatePhase === "available"
+                ? (lang === "en"
+                    ? `Download${updateManifest?.sizeBytes ? ` (${formatBytes(updateManifest.sizeBytes)})` : ""}`
+                    : `تنزيل${updateManifest?.sizeBytes ? ` (${formatBytes(updateManifest.sizeBytes)})` : ""}`)
+                : updatePhase === "ready" || updatePhase === "installing"
+                ? (lang === "en" ? "Install" : "تثبيت")
+                : updatePhase === "web-ready"
+                ? (lang === "en" ? "Reload" : "إعادة تحميل")
+                : (lang === "en" ? "Check" : "فحص")}
+            </span>
           </button>
         </div>
+        {updatePhase === "downloading" && (
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-200"
+              style={{ width: `${Math.max(2, Math.min(100, Math.round(downloadRatio * 100)))}%` }}
+            />
+          </div>
+        )}
+        {updatePhase === "available" && updateManifest && (updateManifest.notesAr || updateManifest.notesEn) && (
+          <p className="mt-3 border-t border-border pt-3 text-[10px] leading-relaxed text-muted-foreground">
+            {lang === "en" ? updateManifest.notesEn || updateManifest.notesAr : updateManifest.notesAr || updateManifest.notesEn}
+          </p>
+        )}
       </div>
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">
         <button
@@ -232,7 +372,9 @@ const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => 
             <div className="flex justify-between items-center text-[10px]">
               <span className="text-muted-foreground">OTA</span>
               <span className="font-mono text-muted-foreground">
-                {Capacitor.isNativePlatform() ? ((buildInfo as any).ota ? "ENABLED" : "DISABLED") : "DISABLED"}
+                {Capacitor.isNativePlatform()
+                  ? `BUNDLE:${(buildInfo as any).ota ? "ON" : "OFF"} · APK:ON`
+                  : "WEB_SW"}
               </span>
             </div>
             <div className="flex justify-between items-center text-[10px]">

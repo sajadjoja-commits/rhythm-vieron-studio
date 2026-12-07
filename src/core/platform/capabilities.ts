@@ -59,6 +59,10 @@ export interface SystemCapabilities {
   systemBars: boolean;
   deepLinks: boolean;
   backgroundJobs: boolean;
+  /** Signed APK update check/download through the system installer. */
+  apkUpdater: boolean;
+  /** Silent web-bundle swap. Stays false until a native loader is device-tested. */
+  bundleOta: boolean;
 }
 
 export interface NativeCapabilities {
@@ -83,6 +87,7 @@ export const KNOWN_NATIVE_PLUGINS = [
   "VireonHaptics",
   "VireonApp",
   "VireonSystem",
+  "VireonUpdate",
 ] as const;
 
 /** Safe defaults used on the web, during SSG, and before the bridge answers. */
@@ -127,6 +132,8 @@ export function createDefaultCapabilities(
       systemBars: false,
       deepLinks: platform !== "web",
       backgroundJobs: false,
+      apkUpdater: false,
+      bundleOta: false,
     },
   };
 }
@@ -223,6 +230,8 @@ export function normalizeCapabilities(
       systemBars: bool(system.systemBars, hasPlugin("VireonSystem")),
       deepLinks: bool(system.deepLinks, hasPlugin("VireonApp")),
       backgroundJobs: bool(system.backgroundJobs, false),
+      apkUpdater: bool(system.apkUpdater, hasPlugin("VireonUpdate")),
+      bundleOta: bool(system.bundleOta, false),
     },
   };
 }

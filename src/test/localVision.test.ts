@@ -14,6 +14,22 @@ describe("Local neural vision", () => {
       if (path.endsWith(".tflite")) expect(bytes.subarray(4, 8).toString()).toBe("TFL3");
     }
   });
+  it("ships every runtime needed by the on-device AI tools", () => {
+    const assets: Array<{ path: string; minBytes: number }> = [
+      { path: "wasm/mediapipe/vision_wasm_internal.wasm", minBytes: 1000000 },
+      { path: "wasm/ort-1.27/ort-wasm-simd-threaded.wasm", minBytes: 1000000 },
+      { path: "wasm/transformers/ort-wasm-simd-threaded.wasm", minBytes: 1000000 },
+      { path: "ffmpeg/ffmpeg-core.wasm", minBytes: 1000000 },
+      { path: "models/mediapipe/deeplab_v3.tflite", minBytes: 100000 },
+      { path: "models/mediapipe/face_landmarker.task", minBytes: 100000 },
+      { path: "models/whisper-tiny/onnx/encoder_model_quantized.onnx", minBytes: 1000000 },
+      { path: "models/whisper-tiny/onnx/decoder_model_merged_quantized.onnx", minBytes: 1000000 },
+    ];
+    for (const asset of assets) {
+      const bytes = readFileSync(resolve(process.cwd(), "public", asset.path));
+      expect(bytes.byteLength, asset.path).toBeGreaterThan(asset.minBytes);
+    }
+  });
   it("rejects SPA HTML instead of treating a missing model as available", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>", { headers: { "content-type": "text/html" } })));
     expect(await localVisionAssetAvailable(LOCAL_VISION_ASSETS.face)).toBe(false);
