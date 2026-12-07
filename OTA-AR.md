@@ -40,7 +40,8 @@
 npm run build:android
 
 # 2) توليد المانيفست من الـAPK نفسه (بصمة + حجم + روابط)
-npm run update:manifest -- --notes-ar "إصلاحات وتحسينات" --notes-en "Fixes and improvements"
+#    للنصوص العربية استخدم ملفًا بترميز UTF-8 بدل الوسيط المباشر:
+npm run update:manifest -- --notes-ar-file notes-ar.txt --notes-en-file notes-en.txt
 
 # 3) إنشاء الإصدار العام على GitHub (مرة لكل إصدار)
 gh release create v1.1.1 "android/app/build/outputs/apk/debug/app-debug.apk" "D:\VIERON-APK\vieron-update.json" --title "VIERON 1.1.1"

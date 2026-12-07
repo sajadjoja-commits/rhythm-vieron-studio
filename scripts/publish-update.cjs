@@ -33,6 +33,22 @@ function arg(name, fallback) {
   return value;
 }
 
+/**
+ * Reads a note from a UTF-8 file so Arabic text survives the trip through
+ * PowerShell's native-argument encoding (`--notes-ar "..."` mangles it).
+ */
+function argFile(name) {
+  const value = arg(name, null);
+  if (!value || value === true) return null;
+  try {
+    const text = fs.readFileSync(path.resolve(String(value)), "utf8").trim();
+    return text || null;
+  } catch {
+    console.warn(`[publish-update] Could not read --${name}: ${value}`);
+    return null;
+  }
+}
+
 function sha256(filePath) {
   const hash = crypto.createHash("sha256");
   hash.update(fs.readFileSync(filePath));
@@ -79,8 +95,8 @@ const manifest = {
   minSdk: 24,
   critical: arg("critical", false) === true,
   publishedAt: new Date().toISOString(),
-  notesAr: String(arg("notes-ar", `إصلاحات وتحسينات في الإصدار ${versionName}.`)),
-  notesEn: String(arg("notes-en", `Fixes and improvements in build ${versionName}.`)),
+  notesAr: argFile("notes-ar-file") || String(arg("notes-ar", `إصلاحات وتحسينات في الإصدار ${versionName}.`)),
+  notesEn: argFile("notes-en-file") || String(arg("notes-en", `Fixes and improvements in build ${versionName}.`)),
 };
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
