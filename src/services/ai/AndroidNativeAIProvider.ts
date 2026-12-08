@@ -3,6 +3,7 @@ import { Filesystem, Directory } from "@/lib/native";
 import { IAIProvider } from "./AIProvider";
 import {
   AICapabilities,
+  AIPerformanceTier,
   ImageSegmentationOptions,
   ImageSegmentationResult,
   FaceDetectionResult,
@@ -98,10 +99,11 @@ export function getVireonAIPlugin(): NativeVireonAIPlugin | null {
 
 export class AndroidNativeAIProvider implements IAIProvider {
   public readonly id = "android-native-ai";
-  public readonly name = "Android Native AI Provider (Google ML Kit & whisper.cpp)";
+  public readonly name = "Android Native MediaPipe Provider";
   public readonly platform = "android" as const;
 
   private plugin: NativeVireonAIPlugin | null = null;
+  private visionReady: Promise<boolean> | null = null;
 
   constructor() {
     this.plugin = getVireonAIPlugin();
@@ -124,114 +126,87 @@ export class AndroidNativeAIProvider implements IAIProvider {
     );
   }
 
+  /**
+   * True only when the native segmentation runtime really loaded. The plugin
+   * exists on every ARM build, but a device without the JNI libraries (for
+   * example an x86 emulator) must fall back to the WebView pipeline.
+   */
+  public async isVisionAvailable(): Promise<boolean> {
+    if (!(await this.isAvailable())) return false;
+    if (!this.visionReady) {
+      this.visionReady = (async () => {
+        try {
+          const caps = await this.getCapabilities();
+          return caps.runtimes.mediapipe === true;
+        } catch {
+          return false;
+        }
+      })();
+    }
+    return this.visionReady;
+  }
+
+  /** Native Whisper has no Kotlin implementation, so transcription stays web. */
+  public async isSttAvailable(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") {
+      return false;
+    }
+    return Capacitor.isPluginAvailable("VireonSTT");
+  }
+
   public async getCapabilities(): Promise<AICapabilities> {
     const plug = this.getPlugin();
     if (!plug) {
-      return {
-        nativeAI: true,
-        platform: "android",
-        arm64: true,
-        memory: { availableMB: 2048, totalMB: 4096 },
-        runtimes: {
-          whisperCpp: true,
-          mlkitSubjectSegmentation: true,
-          mlkitFaceDetection: true,
-          mediapipe: false,
-          onnx: false,
-        },
-        accelerators: {
-          nnapiApiAvailable: true,
-          gpuUsable: false,
-          xnnpackUsable: false,
-        },
-        availableMemoryMB: 2048,
-        totalMemoryMB: 4096,
-        nnapi: true,
-        gpuAcceleration: false,
-        xnnpack: false,
-        performanceTier: "high",
-        backends: ["mlkit_subject_segmentation", "mlkit_face_detection", "whisper_cpp"],
-        activeProvider: "android-native",
-      };
+      throw new AIError("AI_RUNTIME_UNAVAILABLE", "Native AI plugin is not registered");
     }
 
-    try {
-      const caps = await plug.getAICapabilities();
-      const availMB = caps.memory?.availableMB ?? caps.availableMemoryMB ?? 2048;
-      const totalMB = caps.memory?.totalMB ?? caps.totalMemoryMB ?? 4096;
-      const hasNnapi = caps.accelerators?.nnapiApiAvailable ?? caps.nnapi ?? false;
+    // No fabricated defaults: if the native side cannot answer, the caller
+    // falls back to the real web capability report.
+    const caps = await plug.getAICapabilities();
+    const availMB = caps.memory?.availableMB ?? caps.availableMemoryMB ?? 0;
+    const totalMB = caps.memory?.totalMB ?? caps.totalMemoryMB ?? 0;
+    const hasNnapi = caps.accelerators?.nnapiApiAvailable ?? caps.nnapi ?? false;
 
-      return {
-        nativeAI: true,
-        platform: "android",
-        arm64: caps.arm64 ?? true,
-        memory: {
-          availableMB: availMB,
-          totalMB: totalMB,
-        },
-        runtimes: caps.runtimes || {
-          whisperCpp: true,
-          mlkitSubjectSegmentation: true,
-          mlkitFaceDetection: true,
-          mediapipe: false,
-          onnx: false,
-        },
-        accelerators: caps.accelerators || {
-          nnapiApiAvailable: hasNnapi,
-          gpuUsable: false,
-          xnnpackUsable: false,
-        },
-        performanceTier: caps.performanceTier || "medium",
-        backends: caps.backends || ["mlkit_subject_segmentation", "mlkit_face_detection", "whisper_cpp"],
-        activeProvider: "android-native",
-        availableMemoryMB: availMB,
-        totalMemoryMB: totalMB,
-        nnapi: hasNnapi,
-        gpuAcceleration: false,
-        xnnpack: false,
-      };
-    } catch {
-      return {
-        nativeAI: true,
-        platform: "android",
-        arm64: true,
-        memory: { availableMB: 2048, totalMB: 4096 },
-        runtimes: {
-          whisperCpp: true,
-          mlkitSubjectSegmentation: true,
-          mlkitFaceDetection: true,
-          mediapipe: false,
-          onnx: false,
-        },
-        accelerators: {
-          nnapiApiAvailable: true,
-          gpuUsable: false,
-          xnnpackUsable: false,
-        },
-        availableMemoryMB: 2048,
-        totalMemoryMB: 4096,
-        nnapi: true,
-        gpuAcceleration: false,
-        xnnpack: false,
-        performanceTier: "high",
-        backends: ["mlkit_subject_segmentation", "mlkit_face_detection", "whisper_cpp"],
-        activeProvider: "android-native",
-      };
-    }
+    return {
+      nativeAI: caps.nativeAI === true,
+      platform: "android",
+      arm64: caps.arm64 ?? false,
+      memory: {
+        availableMB: availMB,
+        totalMB: totalMB,
+      },
+      runtimes: caps.runtimes || {
+        whisperCpp: false,
+        mlkitSubjectSegmentation: false,
+        mlkitFaceDetection: false,
+        mediapipe: false,
+        onnx: false,
+      },
+      accelerators: caps.accelerators || {
+        nnapiApiAvailable: hasNnapi,
+        gpuUsable: false,
+        xnnpackUsable: false,
+      },
+      performanceTier: (caps.performanceTier as AIPerformanceTier) || "unknown",
+      backends: caps.backends || [],
+      activeProvider: "android-native",
+      availableMemoryMB: availMB,
+      totalMemoryMB: totalMB,
+      nnapi: hasNnapi,
+      gpuAcceleration: false,
+      xnnpack: caps.accelerators?.xnnpackUsable ?? false,
+    };
   }
 
   public async getModelStatus(modelId: string): Promise<AIModelStatus> {
     const plug = this.getPlugin();
-    if (plug) {
-      try {
-        const res = await plug.getAIModelStatus({ modelId });
-        return (res.status as AIModelStatus) || (res.available ? "AVAILABLE" : "NOT_DOWNLOADED");
-      } catch {
-        if (modelId.includes("mlkit") || modelId.includes("segment")) return "AVAILABLE";
-        return "NOT_DOWNLOADED";
-      }
+    if (!plug) return "NOT_SUPPORTED";
+    try {
+      const res = await plug.getAIModelStatus({ modelId });
+      return (res.status as AIModelStatus) || (res.available ? "AVAILABLE" : "NOT_DOWNLOADED");
+    } catch {
+      return "NOT_SUPPORTED";
     }
-    return modelId.includes("mlkit") ? "AVAILABLE" : "NOT_DOWNLOADED";
   }
 
   private async resolveNativeInputPath(
@@ -313,7 +288,7 @@ export class AndroidNativeAIProvider implements IAIProvider {
       throw new AIError("AI_CANCELLED", "Operation cancelled after preparation");
     }
 
-    options?.onProgress?.(0.4, "Executing on-device Google ML Kit segmentation...");
+    options?.onProgress?.(0.4, "Running native MediaPipe segmentation...");
 
     const plug = this.getPlugin();
     const targetPlugin: any = plug || registerPlugin<any>("AIImageProcessor");
@@ -362,18 +337,26 @@ export class AndroidNativeAIProvider implements IAIProvider {
         width: resp.width,
         height: resp.height,
         processingTimeMs: resp.processingTime || Date.now() - startTime,
-        engine: resp.engine || "Google ML Kit Subject Segmentation (Android Native)",
-        accelerator: "NNAPI / Native CPU",
+        engine: resp.engine || "MediaPipe ImageSegmenter (native)",
+        accelerator: "XNNPACK (CPU)",
       };
     } catch (err: any) {
       if (err instanceof AIError) throw err;
       const message = err?.message || String(err);
-      if (message.includes("AI_CANCELLED") || options?.signal?.aborted) {
+      const code = String(err?.code || "");
+      if (code === "CANCELLED" || message.includes("AI_CANCELLED") || options?.signal?.aborted) {
         onAbort();
         throw new AIError("AI_CANCELLED", "Operation cancelled by user", err);
       }
-      if (message.includes("AI_OUT_OF_MEMORY")) {
+      if (code === "AI_OUT_OF_MEMORY" || message.includes("AI_OUT_OF_MEMORY")) {
         throw new AIError("AI_OUT_OF_MEMORY", "Device ran out of memory during segmentation", err);
+      }
+      if (code === "AI_NO_SUBJECT") {
+        throw new AIError(
+          "AI_NO_SUBJECT",
+          "No foreground subject was detected in this image",
+          err
+        );
       }
       throw new AIError("AI_INFERENCE_FAILED", `Native background removal failed: ${message}`, err);
     } finally {
@@ -420,7 +403,7 @@ export class AndroidNativeAIProvider implements IAIProvider {
           facesCount: resp.facesCount || (resp.faces ? resp.faces.length : 0),
           faces: resp.faces || [],
           processingTimeMs: resp.processingTime || Date.now() - startTime,
-          engine: resp.engine || "Google ML Kit Face Detection (Android Native)",
+          engine: resp.engine || "MediaPipe BlazeFace FaceDetector (native)",
         };
       } catch (err: any) {
         const msg = err?.message || String(err);
@@ -428,7 +411,7 @@ export class AndroidNativeAIProvider implements IAIProvider {
           throw new AIError("AI_CANCELLED", "Face detection cancelled", err);
         }
         if (msg.includes("AI_RUNTIME_UNAVAILABLE")) {
-          throw new AIError("AI_RUNTIME_UNAVAILABLE", "ML Kit Face Detection is unavailable", err);
+          throw new AIError("AI_RUNTIME_UNAVAILABLE", "Native face detection runtime is unavailable", err);
         }
         throw new AIError("AI_INFERENCE_FAILED", `Native face detection error: ${msg}`, err);
       } finally {

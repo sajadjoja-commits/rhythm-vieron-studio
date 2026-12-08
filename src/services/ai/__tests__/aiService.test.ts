@@ -14,28 +14,30 @@ const { mockVireonAI, mockVireonSTT } = vi.hoisted(() => {
         arm64: true,
         memory: { availableMB: 3800, totalMB: 6000 },
         runtimes: {
-          whisperCpp: true,
-          mlkitSubjectSegmentation: true,
-          mlkitFaceDetection: true,
-          mediapipe: false,
+          // The real APK runs MediaPipe natively. ML Kit and whisper.cpp are
+          // separate runtimes that this build does not register.
+          whisperCpp: false,
+          mlkitSubjectSegmentation: false,
+          mlkitFaceDetection: false,
+          mediapipe: true,
           onnx: false,
         },
         accelerators: {
           nnapiApiAvailable: true,
           gpuUsable: false,
-          xnnpackUsable: false,
+          xnnpackUsable: true,
         },
         availableMemoryMB: 3800,
         totalMemoryMB: 6000,
         nnapi: true,
         gpuAcceleration: false,
-        xnnpack: false,
+        xnnpack: true,
         performanceTier: "high",
-        backends: ["mlkit_subject_segmentation", "mlkit_face_detection", "whisper_cpp"],
+        backends: ["mediapipe_image_segmenter", "mediapipe_face_detector"],
       }),
       getAIModelStatus: vi.fn().mockImplementation(({ modelId }) => {
-        if (modelId === "mlkit-subject-segmenter" || modelId.includes("mlkit")) {
-          return Promise.resolve({ status: "AVAILABLE", available: true, framework: "mlkit" });
+        if (modelId.includes("mediapipe") || modelId.includes("segment")) {
+          return Promise.resolve({ status: "AVAILABLE", available: true, framework: "mediapipe" });
         }
         if (modelId === "whisper-tiny-ggml") {
           return Promise.resolve({ status: "AVAILABLE", available: true, framework: "whisper.cpp" });
@@ -56,12 +58,12 @@ const { mockVireonAI, mockVireonSTT } = vi.hoisted(() => {
           width: 1080,
           height: 1920,
           processingTime: 120,
-          engine: "Google ML Kit Subject Segmentation (Android Native)",
+          engine: "MediaPipe Selfie ImageSegmenter (native)",
         });
       }),
       detectFaces: vi.fn().mockImplementation(({ filePath }) => {
         if (filePath === "unsupported_face_file") {
-          throw new Error("AI_RUNTIME_UNAVAILABLE: ML Kit Face Detection unavailable on this device");
+          throw new Error("AI_RUNTIME_UNAVAILABLE: MediaPipe FaceDetector unavailable on this device");
         }
         return Promise.resolve({
           success: true,
@@ -69,17 +71,12 @@ const { mockVireonAI, mockVireonSTT } = vi.hoisted(() => {
           faces: [
             {
               box: { x: 120, y: 150, width: 220, height: 260 },
-              trackingId: 1,
-              headEulerAngleX: 2.5,
-              headEulerAngleY: -1.2,
-              headEulerAngleZ: 0.1,
-              smilingProbability: 0.94,
-              leftEyeOpenProbability: 0.98,
-              rightEyeOpenProbability: 0.97,
+              confidence: 0.94,
+              landmarks: [{ x: 0.4, y: 0.45 }],
             },
           ],
           processingTime: 45,
-          engine: "Google ML Kit Face Detection (Android Native)",
+          engine: "MediaPipe BlazeFace FaceDetector (native)",
         });
       }),
       cancelAI: vi.fn().mockResolvedValue({ cancelled: true }),
@@ -145,10 +142,11 @@ describe("Phase 7.1: Vireon Native AI Engine Hardening & Implementation Audit", 
       // Truthful: NNAPI API availability reported without falsely claiming active GPU delegate
       expect(caps.accelerators.nnapiApiAvailable).toBe(true);
       expect(caps.accelerators.gpuUsable).toBe(false);
-      expect(caps.accelerators.xnnpackUsable).toBe(false);
-      expect(caps.runtimes.mlkitSubjectSegmentation).toBe(true);
-      expect(caps.runtimes.mlkitFaceDetection).toBe(true);
-      expect(caps.runtimes.whisperCpp).toBe(true);
+      expect(caps.accelerators.xnnpackUsable).toBe(true);
+      expect(caps.runtimes.mediapipe).toBe(true);
+      expect(caps.runtimes.mlkitSubjectSegmentation).toBe(false);
+      expect(caps.runtimes.mlkitFaceDetection).toBe(false);
+      expect(caps.runtimes.whisperCpp).toBe(false);
     });
   });
 
@@ -159,8 +157,8 @@ describe("Phase 7.1: Vireon Native AI Engine Hardening & Implementation Audit", 
 
       const service = AIService.getInstance();
 
-      // Available ML Kit model
-      const mlkitStatus = await service.getModelStatus("mlkit-subject-segmenter");
+      // Available native MediaPipe model
+      const mlkitStatus = await service.getModelStatus("mediapipe-selfie-segmenter");
       expect(mlkitStatus).toBe("AVAILABLE");
 
       // Uninstalled model
@@ -174,7 +172,7 @@ describe("Phase 7.1: Vireon Native AI Engine Hardening & Implementation Audit", 
   });
 
   describe("3. Real Android Native Face Detection & Web Fallback", () => {
-    it("executes real Google ML Kit Face Detection with detailed bounding box and angle metrics", async () => {
+    it("executes the real native face detector and returns pixel-space boxes", async () => {
       vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
       vi.mocked(Capacitor.getPlatform).mockReturnValue("android");
 
@@ -184,9 +182,8 @@ describe("Phase 7.1: Vireon Native AI Engine Hardening & Implementation Audit", 
       expect(result.success).toBe(true);
       expect(result.facesCount).toBe(1);
       expect(result.faces[0].box).toEqual({ x: 120, y: 150, width: 220, height: 260 });
-      expect(result.faces[0].smilingProbability).toBe(0.94);
-      expect(result.faces[0].leftEyeOpenProbability).toBe(0.98);
-      expect(result.engine).toContain("Google ML Kit Face Detection");
+      expect(result.faces[0].confidence).toBe(0.94);
+      expect(result.engine).toContain("MediaPipe BlazeFace");
     });
 
     it("transparently falls back to Web MediaPipe face detection when Native encounters AI_RUNTIME_UNAVAILABLE", async () => {
@@ -225,7 +222,7 @@ describe("Phase 7.1: Vireon Native AI Engine Hardening & Implementation Audit", 
       expect(result.success).toBe(true);
       expect(result.filePath).toBe("/data/user/0/com.vireon.ai/cache/cutout_123.png");
       expect(result.outputUri).toBe("content://com.vireon.ai.provider/cache/cutout_123.png");
-      expect(result.engine).toContain("Google ML Kit Subject Segmentation");
+      expect(result.engine).toContain("MediaPipe Selfie ImageSegmenter");
     });
 
     it("extracts nativePath from zero-RAM MediaPicker File handles", async () => {
@@ -274,8 +271,8 @@ describe("Phase 7.1: Vireon Native AI Engine Hardening & Implementation Audit", 
     });
   });
 
-  describe("6. Native Whisper Integration Preservation", () => {
-    it("routes speech-to-text directly to native whisper.cpp without Base64 overhead", async () => {
+  describe("6. Speech-to-text routing", () => {
+    it("routes speech-to-text to a native STT plugin only when one is registered", async () => {
       vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
       vi.mocked(Capacitor.getPlatform).mockReturnValue("android");
 
@@ -287,6 +284,37 @@ describe("Phase 7.1: Vireon Native AI Engine Hardening & Implementation Audit", 
       expect(result.engine).toContain("whisper.cpp");
       expect(mockVireonSTT.transcribe).toHaveBeenCalledWith(
         expect.objectContaining({ audioPath: "/data/user/0/com.vireon.ai/audio/speech.wav" })
+      );
+    });
+
+    it("keeps transcription on the bundled web pipeline when no native STT exists", async () => {
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+      vi.mocked(Capacitor.getPlatform).mockReturnValue("android");
+      // This is the shipped APK: VireonAI exists, VireonSTT does not.
+      vi.mocked(Capacitor.isPluginAvailable).mockImplementation((name: string) =>
+        name === "VireonAI"
+      );
+
+      const service = AIService.getInstance();
+      const webSpy = vi
+        .spyOn((service as any).webProvider, "transcribe")
+        .mockResolvedValueOnce({
+          success: true,
+          text: "web whisper",
+          segments: [{ start: 0, end: 1, text: "web whisper" }],
+          duration: 1,
+          processingTimeMs: 90,
+          engine: "Whisper ONNX (WASM)",
+        });
+
+      const result = await service.transcribe("/data/audio.wav");
+
+      expect(webSpy).toHaveBeenCalled();
+      expect(result.engine).toBe("Whisper ONNX (WASM)");
+      expect(mockVireonSTT.transcribe).not.toHaveBeenCalled();
+
+      vi.mocked(Capacitor.isPluginAvailable).mockImplementation((name: string) =>
+        ["VireonAI", "AIImageProcessor", "VireonSTT"].includes(name)
       );
     });
   });

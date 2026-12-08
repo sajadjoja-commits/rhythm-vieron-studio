@@ -84,6 +84,9 @@ class VireonBridge(
     private val projectIndex = ProjectIndexStore(File(projectsDir, "index.json"))
     private val updates = ApkUpdateManager(context, operations)
 
+    /** Native MediaPipe vision runtime; see NativeVision.kt. */
+    private val vision = NativeVisionEngine(context, operations)
+
     /** Set by MainActivity so the picker UI lives in the Activity, not the bridge. */
     var onOpenMediaPicker: ((type: String, multiple: Boolean, requestId: Long) -> Unit)? = null
 
@@ -260,8 +263,32 @@ class VireonBridge(
             "VireonProjects" -> handleProjects(method, args)
             "VireonEditor" -> handleEditor(method, args, operationId)
             "VireonUpdate" -> handleUpdate(method, args, operationId)
+            "VireonAI" -> handleAI(method, args, operationId)
             else -> throw BridgeException("PLUGIN_NOT_FOUND", "Unknown native plugin: $plugin")
         }
+    }
+
+    /**
+     * Native on-device vision. Inference runs on a bridge worker thread, never
+     * on the WebView thread, and every model comes from the APK assets.
+     */
+    private fun handleAI(method: String, args: JSONObject, operationId: String): JSONObject {
+        return when (method) {
+            "getAICapabilities", "getCapabilities" -> vision.capabilities()
+            "getAIModelStatus" -> vision.modelStatus(args.optString("modelId"))
+            "removeBackground", "segmentImage" -> vision.removeBackground(args, operationId)
+            "detectFaces" -> vision.detectFaces(args, operationId)
+            "cancelAI", "cancel" -> JSONObject().put(
+                "cancelled",
+                vision.cancel(args.optString("operationId", operationId))
+            )
+            else -> throw BridgeException("METHOD_NOT_FOUND", "VireonAI.$method is not implemented")
+        }
+    }
+
+    /** Releases native model instances when the Activity goes away. */
+    fun releaseNativeAI() {
+        vision.close()
     }
 
     private fun handleNative(method: String, args: JSONObject, operationId: String): JSONObject {
@@ -781,11 +808,6 @@ class VireonBridge(
         val startUs = (startSeconds * 1_000_000L).toLong()
         val endUs = if (endSeconds > 0) (endSeconds * 1_000_000L).toLong() else Long.MAX_VALUE
         val sourceDurationUs = mediaDurationUs(input)
-        val totalUs = when {
-            endUs != Long.MAX_VALUE && endUs > startUs -> endUs - startUs
-            sourceDurationUs > startUs -> sourceDurationUs - startUs
-            else -> 0L
-        }
 
         operations.begin(operationId)
 
@@ -809,43 +831,59 @@ class VireonBridge(
             val muxerRef = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = muxerRef
             val indexMap = HashMap<Int, Int>()
+            var maxInputSize = 1 shl 20
             for ((trackIndex, _) in trackMap) {
                 val format = extractor.getTrackFormat(trackIndex)
                 indexMap[trackIndex] = muxerRef.addTrack(format)
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxInputSize = maxOf(maxInputSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
             }
             muxerRef.start()
 
+            // A remux cannot start on a P-frame. Seek to the previous sync
+            // point and start the output there, otherwise the first seconds
+            // decode as garbage. `baseUs` is the real start of the file.
+            var baseUs = startUs
             if (startUs > 0) {
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                val firstUs = extractor.sampleTime
+                if (firstUs in 0 until startUs) baseUs = firstUs
+            }
+            val outputDurationUs = if (endUs != Long.MAX_VALUE) {
+                (endUs - baseUs).coerceAtLeast(0L)
+            } else {
+                (sourceDurationUs - baseUs).coerceAtLeast(0L)
             }
 
-            val maxBuffer = 1 shl 20 // 1 MB
-            val buffer = ByteBuffer.allocate(maxBuffer)
+            // 4K keyframes can exceed 1 MB; readSampleData throws if the
+            // buffer is too small, which used to abort the whole export.
+            val buffer = ByteBuffer.allocate(maxInputSize.coerceIn(1 shl 20, 16 shl 20))
             val info = MediaCodec.BufferInfo()
-            operations.progress(operationId, 0L, totalUs, "exporting", minIntervalMs = 0)
+            operations.progress(operationId, 0L, outputDurationUs, "exporting", minIntervalMs = 0)
             while (true) {
                 operations.throwIfCancelled(operationId)
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
                 val timeUs = extractor.sampleTime
                 if (timeUs > endUs) break
-                if (timeUs >= startUs) {
+                if (timeUs >= baseUs) {
                     info.offset = 0
                     info.size = size
-                    info.presentationTimeUs = timeUs - startUs
+                    info.presentationTimeUs = timeUs - baseUs
                     info.flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                     val outTrack = indexMap[extractor.sampleTrackIndex] ?: -1
                     if (outTrack >= 0) muxerRef.writeSampleData(outTrack, buffer, info)
                     operations.progress(
                         operationId,
-                        (timeUs - startUs).coerceAtLeast(0L),
-                        totalUs,
+                        (timeUs - baseUs).coerceAtLeast(0L),
+                        outputDurationUs,
                         "exporting"
                     )
                 }
                 if (!extractor.advance()) break
             }
-            operations.progress(operationId, totalUs, totalUs, "finalizing", minIntervalMs = 0)
+            operations.progress(operationId, outputDurationUs, outputDurationUs, "finalizing", minIntervalMs = 0)
 
             muxerRef.stop()
             muxerRef.release()
@@ -867,6 +905,8 @@ class VireonBridge(
                     .put("uri", uri)
                     .put("size", size)
                     .put("savedToGallery", true)
+                    .put("actualStartTime", baseUs / 1_000_000.0)
+                    .put("duration", outputDurationUs / 1_000_000.0)
             } else {
                 JSONObject()
                     .put("success", true)
@@ -874,6 +914,8 @@ class VireonBridge(
                     .put("uri", "file://${outFile.absolutePath}")
                     .put("size", outFile.length())
                     .put("savedToGallery", false)
+                    .put("actualStartTime", baseUs / 1_000_000.0)
+                    .put("duration", outputDurationUs / 1_000_000.0)
             }
         } catch (e: Exception) {
             try { muxer?.release() } catch (_: Exception) {}

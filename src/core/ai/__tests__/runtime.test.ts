@@ -11,6 +11,7 @@ const nativeAI = mergeCapabilities(android, {
   ai: {
     ...android.ai,
     nativeRuntime: true,
+    mediapipe: true,
     mlkit: true,
     whisperCpp: true,
     onnx: true,
@@ -24,9 +25,15 @@ describe("shared core AI runtime selection", () => {
     expect(selection.engine).toBe("web");
   });
 
-  it("routes vision to MLKit only when a native runtime exists", () => {
+  it("routes vision to the native MediaPipe runtime when it is registered", () => {
     expect(selectAIRuntime("segmentation", android).runtime).toBe("web-onnx");
-    expect(selectAIRuntime("segmentation", nativeAI).runtime).toBe("native-mlkit");
+    expect(selectAIRuntime("segmentation", nativeAI).runtime).toBe("native-mediapipe");
+    // ML Kit remains a separate, future runtime: it must never be inferred
+    // from the MediaPipe registration.
+    const mlkitOnly = mergeCapabilities(android, {
+      ai: { ...android.ai, nativeRuntime: true, mediapipe: false, mlkit: true },
+    });
+    expect(selectAIRuntime("segmentation", mlkitOnly).runtime).toBe("native-mlkit");
   });
 
   it("routes transcription to native Whisper when available", () => {
@@ -35,7 +42,7 @@ describe("shared core AI runtime selection", () => {
 
   it("reports unavailable instead of pretending when nothing can run", () => {
     const caps = mergeCapabilities(android, {
-      ai: { nativeRuntime: false, onnx: false, mlkit: false, whisperCpp: false, webFallback: false },
+      ai: { nativeRuntime: false, onnx: false, mlkit: false, mediapipe: false, whisperCpp: false, webFallback: false },
     });
     const selection = selectAIRuntime("image-generation", caps);
     expect(selection.runtime).toBe("unavailable");
@@ -61,7 +68,7 @@ describe("shared core AI runtime selection", () => {
           device: { abis: ["arm64-v8a"], cpuCores: 8, totalMemoryMB: 12000, performanceTier: "flagship" },
           storage: { freeBytes: 1024, totalBytes: 2048, mediaStore: true },
           media: { nativeFastPathExport: true, nativeEncode: false, webRender: true },
-          ai: { nativeRuntime: false, onnx: true, mlkit: false, whisperCpp: false, webFallback: true },
+          ai: { nativeRuntime: false, onnx: true, mlkit: false, mediapipe: false, whisperCpp: false, webFallback: true },
           system: { edgeToEdge: true, systemBars: true, deepLinks: true },
         },
       },

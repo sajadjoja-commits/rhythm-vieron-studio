@@ -49,6 +49,8 @@ export interface AICapabilities {
   nativeRuntime: boolean;
   onnx: boolean;
   mlkit: boolean;
+  /** Native MediaPipe Tasks (segmentation, face detection) is registered. */
+  mediapipe: boolean;
   whisperCpp: boolean;
   /** The ONNX/WASM providers in the web bundle can run. */
   webFallback: boolean;
@@ -124,6 +126,7 @@ export function createDefaultCapabilities(
       nativeRuntime: false,
       onnx: true,
       mlkit: false,
+      mediapipe: false,
       whisperCpp: false,
       webFallback: true,
     },
@@ -221,8 +224,11 @@ export function normalizeCapabilities(
     ai: {
       nativeRuntime: bool(ai.nativeRuntime, hasPlugin("VireonAI")),
       onnx: bool(ai.onnx, fallback.ai.onnx),
-      mlkit: bool(ai.mlkit, hasPlugin("VireonAI")),
-      whisperCpp: bool(ai.whisperCpp, hasPlugin("VireonAI")),
+      // Never infer ML Kit or whisper.cpp from the plugin presence: they are
+      // separate runtimes and must be reported explicitly by the bridge.
+      mlkit: bool(ai.mlkit, false),
+      mediapipe: bool(ai.mediapipe, hasPlugin("VireonAI")),
+      whisperCpp: bool(ai.whisperCpp, false),
       webFallback: bool(ai.webFallback, true),
     },
     system: {

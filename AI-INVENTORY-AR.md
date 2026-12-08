@@ -1,6 +1,6 @@
 # جرد أدوات الذكاء الاصطناعي في VIERON
 
-آخر تحديث: 2026-12-06 — الفرع `vieron/hybrid-android`.
+آخر تحديث: 2026-12-08 — الفرع `vieron/hybrid-android`، الإصدار 1.1.2 (build 12).
 
 هذا الجرد مبني على قراءة الكود والأصول الفعلية، لا على أسماء الأزرار فقط.
 كل بند يقول بوضوح: أين يعمل، وأي محرك يستخدم، وهل النموذج/الوقت مضمّن داخل
@@ -12,6 +12,11 @@
 
 - **كل أدوات الذكاء الاصطناعي الأساسية تعمل محليًا داخل الـ APK** دون سحابة:
   إزالة الخلفية، الوجه، الفيديو، الصوت، والتفريغ النصي (Whisper).
+- **إزالة خلفية الصور وكشف الوجوه أصبحتا محركًا أصليًا (Native)**: امتداد Kotlin
+  `VireonAI` → `NativeVisionEngine` يشغّل **Google MediaPipe Tasks for Android
+  0.10.26.1** بـJNI داخل عملية التطبيق، بنفس نماذج `.tflite` المضمّنة، بلا WASM
+  وبلا CDN وبلا تنزيل. المحرك الأصلي متاح على ARM فقط؛ أجهزة x86/x86_64 تُبلِّغ
+  `mediapipe:false` وترتد تلقائيًا إلى مسار الويب الحقيقي (WASM) بدل الادّعاء.
 - **النماذج والـ WASM المطلوبة أصبحت كلها مضمّنة** في `public/` ومتتبَّعة في Git
   (كانت `*.wasm` مستثناة سابقًا، وكانت إزالة الخلفية للصور تعتمد على CDN).
 - **إزالة خلفية الصور** كانت تستخدم نموذج الأشخاص فقط؛ أضفت ارتدادًا تلقائيًا
@@ -52,8 +57,8 @@
 
 | الأداة | المحرك | النموذج/الأصل | داخل APK؟ | الحالة |
 | --- | --- | --- | --- | --- |
-| إزالة الخلفية | MediaPipe Selfie Segmenter + DeepLabV3 fallback + alpha matting | `selfie_segmenter.tflite` + `deeplab_v3.tflite` + wasm | نعم | يعمل محليًا |
-| تحسين الوجه/البورتريه | MediaPipe BlazeFace + استعادة تفاصيل كلاسيكية | `blaze_face_short_range.tflite` + wasm | نعم | يعمل محليًا |
+| إزالة الخلفية | **أصلي**: MediaPipe Tasks ImageSegmenter (JNI) → selfie ثم DeepLabV3 تلقائيًا + تحسين حواف | `selfie_segmenter.tflite` + `deeplab_v3.tflite` (مضمّنة) | نعم | يعمل محليًا على ARM؛ x86 يرتد إلى WASM |
+| تحسين الوجه/البورتريه | **أصلي**: MediaPipe BlazeFace (JNI) للكشف + استعادة تفاصيل كلاسيكية في الويب | `blaze_face_short_range.tflite` + wasm | نعم | يعمل محليًا |
 | حذف عنصر/علامة مائية | Inpainting توافقي محلي (DSP) | لا نموذج | نعم | يعمل محليًا |
 | تنقية التحبيب | Bilateral denoise محلي | لا نموذج | نعم | يعمل محليًا |
 | تكبير 2x/4x | Sub-pixel + Laplacian (كلاسيكي) | لا نموذج | نعم | يعمل محليًا |
@@ -79,7 +84,7 @@
 | إزالة ضوضاء الصوت | STFT Wiener spectral subtraction (DSP) | لا نموذج | نعم | يعمل محليًا |
 | عزل الصوت/الموسيقى | Center-channel + formant DSP | لا نموذج | نعم | يعمل محليًا |
 | تفريغ نصي/ترجمة تلقائية | Transformers.js Whisper ONNX | `whisper-tiny` + `whisper-base` + wasm | **نعم** | يعمل محليًا دون إنترنت |
-| كشف الوجوه/الأيدي للتحليل | MediaPipe | `blaze_face` + `hand_landmarker` + selfie | نعم | يعمل محليًا |
+| كشف الوجوه/الأيدي للتحليل | **أصلي** للوجه (MediaPipe FaceDetector JNI) + ويب للأيدي | `blaze_face_short_range.tflite` + `hand_landmarker.task` + selfie | نعم | الوجه أصلي على ARM، اليد WASM |
 | RMBG-2.0 (اختياري) | ONNX 365MB | يُنزَّل من HuggingFace | لا | محرك موجود لكنه غير موصول بأزرار المحرر |
 
 قيود صريحة:
@@ -95,6 +100,7 @@
 | الأصل | الحجم التقريبي |
 | --- | --- |
 | `public/models/mediapipe/*` (وجه، يد، selfie، deeplab) | 14.4 MB |
+| MediaPipe Tasks for Android 0.10.26.1 — `libmediapipe_tasks_vision_jni.so` (arm64-v8a + armeabi-v7a) | ~22 MB |
 | `public/models/whisper-tiny` + `whisper-base` (ONNX) | 85.5 MB |
 | `public/wasm/*` (MediaPipe + ONNX Runtime 1.27 + Transformers) | 190.7 MB |
 | `public/ffmpeg/ffmpeg-core.{js,wasm}` | 30.8 MB |
@@ -104,19 +110,43 @@
 
 ---
 
-## 6) ما أُصلح في هذه الجولة
+## 6) المحرك الأصلي الجديد (Native MediaPipe)
 
-1. **MediaPipe للصور أصبح محليًا أولًا** بدل CDN إجباري
+| البند | التفصيل |
+| --- | --- |
+| الملف | `android/app/src/main/java/com/vireon/ai/NativeVision.kt` |
+| المكتبة | `com.google.mediapipe:tasks-vision:0.10.26.1` (JNI حقيقي، لا Play Services) |
+| الأوضاع | `ImageSegmenter` (selfie + DeepLabV3) و`FaceDetector` (BlazeFace) بوضع `IMAGE` |
+| المسار | `MessagePort` → `VireonAI` → `NativeVisionEngine` على خيط خلفي، مع `OperationRegistry` للإلغاء |
+| الإدخال | `file://` / `content://` / مسار مباشر، فك ترميز مُصغَّر بحد أقصى 2048px مع تصحيح EXIF |
+| المخرجات | PNG شفاف حقيقي بـ`DST_IN` (قناة alpha فعلية) داخل `cache/vireon-ai` |
+| الأصول | نفس ملفات `.tflite` داخل `assets/public/models/mediapipe` — لا تنزيل |
+| ABIs | `arm64-v8a` + `armeabi-v7a` فقط (هذه هي التي يشحنها AAR) |
+| x86/x86_64 | `getAICapabilities()` ترجع `mediapipe:false`؛ `AIService` يرتد إلى الويب بصراحة |
+| STT / ONNX | غير أصليين، ويُبلَّغ عنهما `false`؛ Whisper يبقى WASM/ONNX في الـWebView |
+
+### ما أُصلح في هذه الجولة
+
+1. **تحويل إزالة خلفية الصور وكشف الوجوه إلى Native MediaPipe Tasks** بدل WASM،
+   بنفس النماذج المضمّنة (`NativeVision.kt`, `VireonBridge.kt`, `build.gradle`).
+2. **إزالة كل ادّعاء كاذب في مزوّد Native**: لا `mlkit` ولا `whisper.cpp` ولا
+   قدرات مُلفَّقة؛ كل حقل يُقرأ من المحرك أو يُبلَّغ `false`
+   (`AndroidNativeAIProvider.ts`).
+3. **توجيه لكل قدرة على حدة** في `AIService.ts`: الرؤية الأصلية للموبايل،
+   والتفريغ النصي يبقى ويب لأن `VireonSTT` غير موجود.
+4. **MediaPipe للصور أصبح محليًا أولًا** بدل CDN إجباري
    (`src/ai/image/ImageInferenceEngine.ts`).
-2. **DeepLabV3 مضاف ومستخدم كارتداد** لإزالة خلفية غير الأشخاص
+5. **DeepLabV3 مضاف ومستخدم كارتداد** لإزالة خلفية غير الأشخاص
    (`ImageInferenceEngine.ts` + `public/models/mediapipe/deeplab_v3.tflite`).
-3. **Face Landmarker مضاف** إلى الأصول المضمّنة.
-4. **`ffmpeg-core.wasm` مضاف** (كان مفقودًا، ومسار FFmpeg سيفشل بدونه).
-5. **`*.wasm` لم يعد مستثنى من Git** بالنسبة لمسارات الذكاء الاصطناعي
+6. **Face Landmarker مضاف** إلى الأصول المضمّنة.
+7. **`ffmpeg-core.wasm` مضاف** (كان مفقودًا، ومسار FFmpeg سيفشل بدونه).
+8. **`*.wasm` لم يعد مستثنى من Git** بالنسبة لمسارات الذكاء الاصطناعي
    (`public/wasm/**/*.wasm` و`public/ffmpeg/*.wasm`)، حتى لا يبني مستنسخ جديد
    APK ناقص المحركات.
-6. **اختبار حرس جديد** يتأكد من وجود كل محركات/نماذج الذكاء الاصطناعي
-   (`src/test/localVision.test.ts`).
+9. **اختبارات حرس**: `src/test/nativeVision.test.ts` (وجود الأصول، الاعتماد،
+   توزيع الإضافة، صدق الأعلام، alpha الحقيقي) و`src/test/localVision.test.ts`.
+10. **حذف `src/services/AIImageProcessorNative.ts`** لأنه ملف ميت بلا أي مرجع
+    ويوهم بوجود معالج ML Kit أصلي غير مسجّل في الجسر.
 
 ---
 
@@ -124,11 +154,13 @@
 
 | النقص | الأثر | ما يحتاجه |
 | --- | --- | --- |
-| `VireonAI` / `VireonSTT` / `AIImageProcessor` غير موجودة في Kotlin | الأدوات تعمل بمحرك الويب (WASM/ONNX) لا بـ ML Kit الأصلي | كتابة إضافات Kotlin + اختبار جهاز |
+| `VireonSTT` غير موجود في Kotlin | التفريغ النصي يعمل بمحرك الويب (ONNX/Whisper) لا أصليًا | كتابة إضافة STT أصلية + اختبار جهاز |
+| عزل خلفية **الفيديو** يبقى WASM | ليس أصليًا رغم أن الصور أصبحت أصلية | نقل `VideoSegmentationEngine` إلى MediaPipe Tasks stream mode |
 | RMBG-2.0 غير موصول بالمحرر | زر إزالة الخلفية يستخدم MediaPipe دائمًا | ربط `RMBG2ModelEngine` بأزرار المحرر + توحيد مخزن النماذج |
 | SD-Turbo يحتاج تنزيلًا | لا توليد صور بلا إنترنت أول مرة | شحن النموذج (غير عملي) أو قبول التنزيل الواعي |
 | iOS بلا جسر Swift | الحفظ/المشاركة/المنتقي بدائل متصفح | كتابة `VireonNative` بـ Swift على macOS |
 | Bundle OTA (تبديل حزمة الويب صامتًا) مطفأ | لا يمكن تحديث JS دون إصدار APK جديد | محمّل WebView مخصّص + اختبار جهاز — انظر `OTA-AR.md` |
+| لا اختبار جهاز فعلي | المحرك الأصلي مُتحقَّق منه بالترجمة والاختبارات البنيوية فقط | تشغيل APK على ARM وتجربة القص/الوجه |
 
 أما **تحديث التطبيق** فقد نُفِّذ فعليًا (APK موقّع، مجاني، بلا خدمة خارجية)
 عبر `VireonUpdate` → `ApkUpdateManager.kt`، والتفاصيل في `OTA-AR.md`.
@@ -158,7 +190,8 @@
 
 ```
 npm run typecheck              → نجح
-npm test                       → 397/397 نجح (55 ملف)
+npm test                       → 403/403 نجح (56 ملف)
+Kotlin :app:compileDebugKotlin → نجح بعد إصلاح تعليق غير مغلق في NativeVision.kt
 MediaPipe/Whisper/FFmpeg assets → موجودة ومُختبرة
 APK                            → يُبنى ويُوقّع ويجتاز بوابة تطابق dist
 ```

@@ -3,10 +3,8 @@
  * ========================================
  *
  * Picks the AI execution backend from capabilities instead of hard-coding
- * provider classes. The native AI plugins are currently *not registered*, so
- * on Android this still resolves to the proven ONNX / WASM web providers —
- * which is exactly what the app ships today. When a native runtime is
- * registered, this module starts routing to it without touching feature code.
+ * provider classes. Vision tasks prefer a registered native MediaPipe runtime;
+ * everything else falls back to the ONNX / WASM providers in the WebView.
  */
 
 import {
@@ -25,6 +23,7 @@ export type AITask =
 
 export type AIRuntimeId =
   | "native-mlkit"
+  | "native-mediapipe"
   | "native-onnx"
   | "native-whisper"
   | "web-onnx"
@@ -75,8 +74,17 @@ export function selectAIRuntime(
     return unavailable("No caption/transcription runtime is available");
   }
 
-  // 2. Vision tasks: prefer MLKit when a native runtime is registered.
+  // 2. Vision tasks: prefer a registered native runtime.
   if (MLKIT_TASKS.includes(task)) {
+    if (capabilities.platform === "android" && capabilities.ai.nativeRuntime && capabilities.ai.mediapipe) {
+      return {
+        runtime: "native-mediapipe",
+        engine: "native",
+        reason: "Native MediaPipe Tasks runtime is registered",
+        accelerator: "cpu",
+        requiresDownload: false,
+      };
+    }
     if (capabilities.platform === "android" && capabilities.ai.nativeRuntime && capabilities.ai.mlkit) {
       return {
         runtime: "native-mlkit",

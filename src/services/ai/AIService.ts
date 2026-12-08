@@ -151,23 +151,28 @@ export class AIService {
   }
 
   public async getModelStatus(modelId: string): Promise<AIModelStatus> {
-    const isNative = await this.nativeProvider.isAvailable();
-    if (isNative) {
+    const usesNativeVision = isNativeVisionModel(modelId);
+    if (usesNativeVision && (await this.nativeProvider.isVisionAvailable())) {
       return this.nativeProvider.getModelStatus(modelId);
     }
     return this.webProvider.getModelStatus(modelId);
   }
 
-  public async getCapabilities(forceRefresh = false): Promise<AICapabilities> {    if (this.cachedCapabilities && !forceRefresh) {
+  public async getCapabilities(forceRefresh = false): Promise<AICapabilities> {
+    if (this.cachedCapabilities && !forceRefresh) {
       return this.cachedCapabilities;
     }
 
-    const isNative = await this.nativeProvider.isAvailable();
-    if (isNative) {
-      this.cachedCapabilities = await this.nativeProvider.getCapabilities();
-    } else {
-      this.cachedCapabilities = await this.webProvider.getCapabilities();
+    if (await this.nativeProvider.isAvailable()) {
+      try {
+        this.cachedCapabilities = await this.nativeProvider.getCapabilities();
+        return this.cachedCapabilities;
+      } catch (err) {
+        console.warn("[AIService] Native capability probe failed, reporting web runtime:", err);
+      }
     }
+
+    this.cachedCapabilities = await this.webProvider.getCapabilities();
     return this.cachedCapabilities;
   }
 
@@ -188,13 +193,18 @@ export class AIService {
       throw new AIError("AI_CANCELLED", "Operation was cancelled before execution");
     }
 
-    const isNative = await this.nativeProvider.isAvailable();
+    const isNative = await this.nativeProvider.isVisionAvailable();
 
     if (isNative) {
       try {
         return await this.nativeProvider.removeBackground(imageInput, options);
       } catch (nativeErr: any) {
         if (options?.signal?.aborted || nativeErr?.code === "AI_CANCELLED") {
+          throw nativeErr;
+        }
+        // The native engine already tried both segmentation models. Do not
+        // silently replace a real "no subject" answer with a web guess.
+        if (nativeErr?.code === "AI_NO_SUBJECT") {
           throw nativeErr;
         }
         console.warn("[AIService] Native segmentation failed, transparently falling back to Web:", nativeErr);
@@ -219,7 +229,7 @@ export class AIService {
       throw new AIError("AI_CANCELLED", "Face detection cancelled before execution");
     }
 
-    const isNative = await this.nativeProvider.isAvailable();
+    const isNative = await this.nativeProvider.isVisionAvailable();
 
     if (isNative) {
       try {
@@ -243,7 +253,7 @@ export class AIService {
       throw new AIError("AI_CANCELLED", "Transcription was cancelled before execution");
     }
 
-    const isNative = await this.nativeProvider.isAvailable();
+    const isNative = await this.nativeProvider.isSttAvailable();
 
     if (isNative) {
       try {
@@ -272,3 +282,17 @@ export class AIService {
 }
 
 export const aiService = AIService.getInstance();
+
+/** Model ids that the native MediaPipe runtime can actually serve. */
+function isNativeVisionModel(modelId: string): boolean {
+  const id = modelId.toLowerCase();
+  if (id.includes("whisper") || id.includes("rmbg") || id.includes("upscale")) return false;
+  return (
+    id.includes("mediapipe") ||
+    id.includes("segment") ||
+    id.includes("deeplab") ||
+    id.includes("selfie") ||
+    id.includes("blaze") ||
+    id.includes("face-detector")
+  );
+}

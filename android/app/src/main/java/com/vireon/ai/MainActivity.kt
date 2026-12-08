@@ -54,6 +54,13 @@ class MainActivity : BridgeActivity() {
         handleIntent(intent)
     }
 
+    override fun onDestroy() {
+        // Release native MediaPipe task instances so the next launch starts clean.
+        vireonBridge?.releaseNativeAI()
+        vireonBridge = null
+        super.onDestroy()
+    }
+
     /** Called by [VireonBridgePlugin] during bridge construction. */
     fun attachVireonBridge(bridge: VireonBridge) {
         vireonBridge = bridge

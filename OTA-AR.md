@@ -1,6 +1,6 @@
 # تحديث التطبيق (OTA) — المسار المجاني المُنفَّذ
 
-آخر تحديث: 2026-12-07 — الفرع `vieron/hybrid-android`.
+آخر تحديث: 2026-12-08 — الفرع `vieron/hybrid-android`.
 
 ## الخلاصة
 
@@ -44,7 +44,7 @@ npm run build:android
 npm run update:manifest -- --notes-ar-file notes-ar.txt --notes-en-file notes-en.txt
 
 # 3) إنشاء الإصدار العام على GitHub (مرة لكل إصدار)
-gh release create v1.1.1 "android/app/build/outputs/apk/debug/app-debug.apk" "D:\VIERON-APK\vieron-update.json" --title "VIERON 1.1.1"
+gh release create v1.1.2 "android/app/build/outputs/apk/debug/app-debug.apk" "D:\VIERON-APK\vieron-update.json" --title "VIERON 1.1.2"
 ```
 
 بعد الرفع يصبح المانيفست متاحًا تلقائيًا على:
@@ -61,9 +61,9 @@ https://github.com/sajadjoja-commits/rhythm-vieron-studio/releases/latest/downlo
 
 ```json
 {
-  "versionCode": 11,
-  "versionName": "1.1.1",
-  "apkUrl": "https://github.com/<repo>/releases/download/v1.1.1/VIERON-1.1.1.apk",
+  "versionCode": 12,
+  "versionName": "1.1.2",
+  "apkUrl": "https://github.com/<repo>/releases/download/v1.1.2/VIERON-1.1.2.apk",
   "sha256": "…64 hex…",
   "sizeBytes": 153000000,
   "minSdk": 24,

@@ -57,7 +57,8 @@ object CapabilityReporter {
         "VireonSystem",
         "VireonProjects",
         "VireonEditor",
-        "VireonUpdate"
+        "VireonUpdate",
+        "VireonAI"
     )
 
     fun describe(context: Context, freeStorageBytes: Long = freeBytes(context)): JSONObject {
@@ -101,12 +102,21 @@ object CapabilityReporter {
             .put("nativeEncode", false)
             .put("webRender", true)
 
+        // MediaPipe Tasks ships JNI libraries for ARM only. On an x86/x86_64
+        // emulator the runtime cannot load, so the flag stays false and the
+        // app falls back to the WebView pipeline instead of pretending.
+        val armRuntime = Build.SUPPORTED_ABIS.any {
+            it == "arm64-v8a" || it == "armeabi-v7a"
+        }
+
         val ai = JSONObject()
-            // Native AI plugins stay unregistered until device-tested; the
-            // bundled ONNX/WASM providers remain the active runtime.
-            .put("nativeRuntime", PLUGINS.contains("VireonAI"))
+            // VireonAI runs MediaPipe Tasks for Android (native, in-process).
+            // Whisper and ONNX stay in the WebView workers and are not claimed
+            // as native runtimes.
+            .put("nativeRuntime", armRuntime && PLUGINS.contains("VireonAI"))
             .put("onnx", true)
             .put("mlkit", false)
+            .put("mediapipe", armRuntime && PLUGINS.contains("VireonAI"))
             .put("whisperCpp", false)
             .put("webFallback", true)
 

@@ -1871,14 +1871,17 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
               "-f", "image2",
               "-i", "frame_%04d.jpg",
               "-c:v", "libx264",
+              "-preset", "veryfast",
+              "-threads", "1",
               "-profile:v", "high",
               "-level", "4.0",
               "-pix_fmt", "yuv420p",
               "-b:v", `${Math.round(chosenQuality.bitrate)}`,
               "-pass", "1",
+              "-passlogfile", "ffmpeg2pass",
               "-an",
               "-f", "null",
-              "/dev/null"
+              "-"
             ];
             await ffmpeg.exec(pass1Args);
             writtenFilesRef.current.add("ffmpeg2pass-0.log");
@@ -1895,11 +1898,15 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             }
             pass2Args.push(
               "-c:v", "libx264",
+              "-preset", "veryfast",
+              "-threads", "1",
               "-profile:v", "high",
               "-level", "4.0",
               "-pix_fmt", "yuv420p",
               "-b:v", `${Math.round(chosenQuality.bitrate)}`,
-              "-pass", "2"
+              "-pass", "2",
+              "-passlogfile", "ffmpeg2pass",
+              "-movflags", "+faststart"
             );
             if (hasAudioFile) {
               pass2Args.push("-c:a", "aac", "-b:a", "192k", "-shortest");
@@ -1925,10 +1932,13 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
             ffmpegArgs.push(
               "-c:v", "libx264",
+              "-preset", "veryfast",
+              "-threads", "1",
               "-profile:v", "high",
               "-level", "4.0",
               "-pix_fmt", "yuv420p",
-              "-crf", crf
+              "-crf", crf,
+              "-movflags", "+faststart"
             );
 
             if (hasAudioFile) {

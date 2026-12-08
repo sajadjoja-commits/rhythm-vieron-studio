@@ -39,6 +39,12 @@ android {
         versionCode appVersionCode
         versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // MediaPipe Tasks ships only ARM JNI libraries. Packing the two ARM
+        // ABIs keeps the APK lean; on any other ABI the bridge reports the
+        // native runtime unavailable and the app stays on the WASM pipeline.
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -89,6 +95,9 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.22"
+    // Native on-device vision (background removal + face detection). Same
+    // models as the WASM pipeline, executed in-process instead of in the WebView.
+    implementation "com.google.mediapipe:tasks-vision:0.10.26.1"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
