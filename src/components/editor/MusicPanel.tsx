@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { extractVideoAudioFile } from "@/lib/extractVideoAudio";
 import { analyzeBeats, analyzeBeatsFromUrl } from "@/lib/audioAnalysis";
 import { reverseAudioUrl } from "@/lib/audioFx";
-import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, removeLibraryTrack, getGenreCoverImage, fetchSupabaseMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, removeLibraryTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { AIToolsPanel } from "@/components/editor/AIToolsPanel";
@@ -332,11 +332,11 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    fetchSupabaseMusicTracks().then((supabaseTracks) => {
+    loadBundledMusicTracks().then((bundledTracks) => {
       if (active) {
         const saved = getSavedLibraryTracks();
         const map = new Map<string, BuiltinTrack>();
-        [...supabaseTracks, ...saved].forEach((t) => map.set(t.id, t));
+        [...bundledTracks, ...saved].forEach((t) => map.set(t.id, t));
         setLibraryTracks(Array.from(map.values()));
       }
     });

@@ -9,7 +9,7 @@
 npm install
 npm run dev        # http://localhost:3000
 npm run build      # حزمة الإنتاج في dist/
-npm run test       # 371 اختبار
+npm run test       # 374 اختبار
 npm run typecheck  # TypeScript
 ```
 
@@ -40,6 +40,13 @@ android/            مشروع Capacitor لأندرويد (لا واجهة أص�
 ios/                مشروع Capacitor لـ iOS
 scripts/            build-mobile.cjs، verify-web-assets.cjs، write-build-info.cjs
 ```
+
+## التخزين والخصوصية
+
+- المشاريع والوسائط والقوالب وكل الإعدادات محفوظة محليًا في IndexedDB على الجهاز؛
+  لا يوجد حساب ولا خادم بيانات ولا مزامنة سحابية.
+- القوالب تُصدَّر وتُستورد كملفات JSON قابلة للنقل، والهوية المحلية اختيارية.
+- تحليل الصوت والإيقاع وقص الصمت وتصدير الفيديو تتم كلها على الجهاز.
 
 ## الفحص قبل الشحن
 

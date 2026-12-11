@@ -1,5 +1,3 @@
-import { supabase } from "@/integrations/supabase/client";
-
 // Royalty-Free Background Music Library for Vireon AI.
 export interface BuiltinTrack {
   id: string;
@@ -75,8 +73,8 @@ export function getGenreCoverImage(genre?: string, title?: string): string {
   return GENRE_COVERS.cinematic || DEFAULT_MUSIC_COVER;
 }
 
-// Bundled music remains available offline; online additions use the active Cloud client.
-export const SUPABASE_DEFAULT_TRACKS: BuiltinTrack[] = [
+// Bundled music remains available offline; no network listing is performed.
+export const BUNDLED_TRACKS: BuiltinTrack[] = [
   { id: "local-cinematic", title: "سينمائي", titleEn: "Cinematic", artist: "Vireon Music", url: "/audio/music/cinematic.mp3", coverUrl: GENRE_COVERS.cinematic, bpm: 110, genre: "cinematic", color: "#3b82f6" },
   { id: "local-chill", title: "هادئ", titleEn: "Chill", artist: "Vireon Music", url: "/audio/music/chill.mp3", coverUrl: GENRE_COVERS.lofi, bpm: 85, genre: "lofi", color: "#8b5cf6" },
   { id: "local-upbeat", title: "حماسي", titleEn: "Upbeat", artist: "Vireon Music", url: "/audio/music/upbeat.mp3", coverUrl: GENRE_COVERS.pop, bpm: 124, genre: "pop", color: "#ec4899" },
@@ -91,64 +89,14 @@ export const ORIGINAL_TRACKS: BuiltinTrack[] = [
   { id: "original-bright-vlog", title: "فلوج مشرق", titleEn: "Bright Vlog", artist: "Vireon Originals · CC0", url: "/audio/music/bright-vlog.mp3", coverUrl: DEFAULT_MUSIC_COVER, bpm: 120, duration: 16, genre: "pop", color: "#3b82f6" },
 ];
 
-export const BUILTIN_TRACKS: BuiltinTrack[] = [...SUPABASE_DEFAULT_TRACKS, ...ORIGINAL_TRACKS];
+export const BUILTIN_TRACKS: BuiltinTrack[] = [...BUNDLED_TRACKS, ...ORIGINAL_TRACKS];
 
-// Dynamically fetch files from Supabase Storage bucket: audio / folder: music
-export async function fetchSupabaseMusicTracks(): Promise<BuiltinTrack[]> {
-  try {
-    const { data, error } = await supabase.storage.from("audio").list("music");
-    
-    let fetchedTracks: BuiltinTrack[] = [];
-
-    if (data && data.length > 0) {
-      fetchedTracks = data
-        .filter((file) => file.name && !file.name.startsWith(".") && /\.(mp3|wav|aac|m4a|ogg|flac)$/i.test(file.name))
-        .map((file) => {
-          const normalizedFileName = file.name.replace(/\s+\./g, ".").trim();
-          const trackId = `supabase-${normalizedFileName}`;
-          const existing = SUPABASE_DEFAULT_TRACKS.find(
-            (def) =>
-              def.id.toLowerCase() === trackId.toLowerCase() ||
-              def.id.toLowerCase().includes(normalizedFileName.toLowerCase()) ||
-              def.url.toLowerCase().includes(encodeURIComponent(file.name).toLowerCase())
-          );
-          if (existing) {
-            return existing;
-          }
-
-          const cleanName = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-          const formattedTitle = cleanName
-            .split(" ")
-            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-            .join(" ");
-          
-          const publicUrl = supabase.storage.from("audio").getPublicUrl(`music/${file.name}`).data.publicUrl;
-          const coverUrl = getGenreCoverImage("other", formattedTitle);
-          
-          return {
-            id: trackId,
-            title: formattedTitle,
-            titleEn: formattedTitle,
-            artist: "Vireon Music",
-            url: publicUrl,
-            coverUrl,
-            bpm: 120,
-            genre: "other" as const,
-            color: "#a855f7",
-          };
-        });
-    }
-
-    // Merge SUPABASE_DEFAULT_TRACKS to guarantee all default tracks are present with rich metadata
-    const trackMap = new Map<string, BuiltinTrack>();
-    BUILTIN_TRACKS.forEach((t) => trackMap.set(t.id, t));
-    fetchedTracks.forEach((t) => trackMap.set(t.id, t));
-
-    return Array.from(trackMap.values());
-  } catch (err) {
-    console.error("Error loading music from Supabase Storage:", err);
-    return BUILTIN_TRACKS;
-  }
+/**
+ * Return the complete bundled music library. Kept async for callers that used
+ * to await a remote listing; the audio files themselves ship with the app.
+ */
+export async function loadBundledMusicTracks(): Promise<BuiltinTrack[]> {
+  return BUILTIN_TRACKS;
 }
 
 const LS_KEY = "vireon_custom_music_library";

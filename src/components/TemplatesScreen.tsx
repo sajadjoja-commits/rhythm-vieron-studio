@@ -9,7 +9,7 @@ import { getUsage } from "@/lib/adManager";
 import { toast } from "sonner";
 import { t, getLang } from "@/lib/i18n";
 import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks } from "@/lib/builtinMusic";
-import { fetchPublishedTemplates, generateTemplateShareUrl, deletePublishedTemplate, incrementTemplateUses } from "@/services/templateService";
+import { fetchPublishedTemplates, generateTemplateShareUrl, deletePublishedTemplate, incrementTemplateUses, importTemplateFromJson } from "@/services/templateService";
 import { PublishedTemplate } from "@/types/template";
 
 interface TemplatesScreenProps { 
@@ -99,12 +99,9 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate, onSelectSma
 
   useEffect(() => {
     if (templateTabMode === "published") {
-      setLoadingPublished(true);
-      fetchPublishedTemplates().then((res) => {
-        setPublishedTemplates(res);
-        setLoadingPublished(false);
-      });
+      void refreshPublished();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateTabMode]);
   
   // Custom template configurations state
@@ -127,6 +124,27 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate, onSelectSma
   const fileRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshPublished = async () => {
+    setLoadingPublished(true);
+    try {
+      setPublishedTemplates(await fetchPublishedTemplates());
+    } finally {
+      setLoadingPublished(false);
+    }
+  };
+
+  const handleImportTemplate = async (file: File) => {
+    try {
+      const text = await file.text();
+      await importTemplateFromJson(text);
+      await refreshPublished();
+      toast.success(en ? "Template imported" : "تم استيراد القالب");
+    } catch {
+      toast.error(en ? "Invalid template file" : "ملف القالب غير صالح");
+    }
+  };
 
   useEffect(() => { setUsage(getUsage("smart-template")); }, []);
 
@@ -449,6 +467,26 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate, onSelectSma
       ) : (
         /* Community Published Templates Feed */
         <div>
+          <div className="flex justify-end mb-3">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleImportTemplate(file);
+                e.target.value = "";
+              }}
+            />
+            <button
+              onClick={() => importInputRef.current?.click()}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-card border border-border text-xs font-bold text-foreground hover:border-primary/50 transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5 text-primary" />
+              {en ? "Import Template File" : "استيراد ملف قالب"}
+            </button>
+          </div>
           {loadingPublished ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3">
               <Loader2 className="w-7 h-7 text-primary animate-spin" />

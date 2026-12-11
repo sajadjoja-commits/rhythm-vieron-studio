@@ -37,6 +37,20 @@ export interface BeatAnalysisResult {
 
 // In-memory cache for decoded AudioBuffers to prevent expensive re-decoding
 const audioBufferCache = new Map<string, AudioBuffer>();
+// The spectral/grid analysis is far more expensive than decoding; keep the
+// last few results so repeated template previews and re-runs are instant.
+const analysisCache = new Map<string, BeatAnalysisResult>();
+const ANALYSIS_CACHE_LIMIT = 4;
+
+function cacheAnalysis(url: string, result: BeatAnalysisResult): void {
+  if (analysisCache.has(url)) analysisCache.delete(url);
+  while (analysisCache.size >= ANALYSIS_CACHE_LIMIT) {
+    const oldest = analysisCache.keys().next().value;
+    if (!oldest) break;
+    analysisCache.delete(oldest);
+  }
+  analysisCache.set(url, result);
+}
 
 async function yieldToMainThread(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -699,6 +713,16 @@ export async function analyzeAudioTrack(
 ): Promise<BeatAnalysisResult | null> {
   try {
     if (options?.signal?.aborted) throw new Error("Analysis aborted");
+
+    const cached = analysisCache.get(audioUrl);
+    if (cached) {
+      // Refresh LRU order.
+      analysisCache.delete(audioUrl);
+      analysisCache.set(audioUrl, cached);
+      options?.onProgress?.(100);
+      return cached;
+    }
+
     options?.onProgress?.(10);
     await yieldToMainThread();
 
@@ -709,7 +733,9 @@ export async function analyzeAudioTrack(
     options?.onProgress?.(30);
     await yieldToMainThread();
 
-    return await analyzeAudioBuffer(audioBuffer, options);
+    const result = await analyzeAudioBuffer(audioBuffer, options);
+    cacheAnalysis(audioUrl, result);
+    return result;
   } catch (err: any) {
     if (err?.message === "Analysis aborted") {
       throw err;
@@ -835,4 +861,5 @@ export async function calculateSegmentAudioEnergy(
  */
 export function clearAudioBufferCache(): void {
   audioBufferCache.clear();
+  analysisCache.clear();
 }

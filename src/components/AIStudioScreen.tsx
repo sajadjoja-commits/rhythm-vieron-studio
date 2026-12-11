@@ -39,7 +39,6 @@ import { AIJobProgress, DeviceResourceProfile } from "@/ai/runtime/types";
 import { getLang, isRTL } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { PayloadValidator } from "@/ai/utils/PayloadValidator";
-import { FluxImageCreator } from "@/components/ai/FluxImageCreator";
 import { BeforeAfterSlider } from "@/components/ui/BeforeAfterSlider";
 import { ImagePreviewEngine } from "@/components/imageAi/ImagePreviewEngine";
 import { AILoadingOverlay } from "@/components/ui/AILoadingOverlay";
@@ -81,7 +80,7 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     icon: Scissors,
     color: "#3b82f6",
     bg: "rgba(59, 130, 246, 0.12)",
-    executionModeLabel: "Hybrid",
+    executionModeLabel: "Local",
     accept: "image",
   },
   {
@@ -131,7 +130,7 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     icon: Video,
     color: "#6366f1",
     bg: "rgba(99, 102, 241, 0.12)",
-    executionModeLabel: "Hybrid",
+    executionModeLabel: "Local",
     accept: "video",
   },
   {
@@ -147,7 +146,7 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     icon: Wand2,
     color: "#ec4899",
     bg: "rgba(236, 72, 153, 0.12)",
-    executionModeLabel: "Hybrid",
+    executionModeLabel: "Local",
     accept: "video",
   },
 
@@ -180,8 +179,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   const en = getLang() === "en";
   const rtl = isRTL();
 
-  const [activeTab, setActiveTab] = useState<"all" | "creator" | "image" | "video" | "audio">("all");
-  const [showFluxCreator, setShowFluxCreator] = useState(false);
+  const [activeTab, setActiveTab] = useState<"all" | "image" | "video" | "audio">("all");
   const [showLocalAILab, setShowLocalAILab] = useState(false);
   const [deviceProfile, setDeviceProfile] = useState<DeviceResourceProfile | null>(null);
 
@@ -580,58 +578,10 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         </button>
       </div>
 
-      {/* Featured on-device AI Image Creator Hero Banner */}
-      <div className="mb-6 rounded-3xl bg-gradient-to-r from-purple-950/80 via-indigo-900/60 to-slate-900/80 border border-purple-500/40 p-5 shadow-xl relative overflow-hidden group">
-        <div className="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-purple-500/15 blur-3xl pointer-events-none" />
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 relative z-10">
-          <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-purple-600 via-pink-500 to-amber-400 flex items-center justify-center shadow-lg shadow-purple-500/30 flex-shrink-0">
-              <Sparkles className="w-6 h-6 text-white animate-pulse" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-extrabold text-[10px] tracking-wider uppercase border border-amber-400/30">
-                  {en ? "Featured Feature" : "الميزة الأساسية الجديدة"}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-extrabold text-[10px] tracking-wider uppercase border border-purple-500/30">
-                  SD-Turbo · LOCAL
-                </span>
-              </div>
-              <h2 className="font-heading text-base sm:text-lg font-bold text-white mt-1">
-                {en ? "Local AI Image Creator (SD-Turbo)" : "صانع الصور المحلي (SD-Turbo)"}
-              </h2>
-              <p className="text-xs text-purple-200/80 max-w-lg mt-0.5">
-                {en
-                  ? "Generate artwork, designs and portraits on your device with WebGPU; no cloud image request"
-                  : "أنشئ الصور والتصاميم والبورتريهات على جهازك عبر WebGPU دون إرسال طلب توليد سحابي"}
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => {
-              playSfx("pop");
-              setShowFluxCreator(true);
-            }}
-            className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-gradient-to-r from-purple-500 via-pink-500 to-amber-500 hover:from-purple-600 hover:to-amber-600 text-white font-extrabold text-xs shadow-lg shadow-purple-500/25 flex items-center justify-center gap-2 transition-transform active:scale-95 whitespace-nowrap"
-          >
-            <Wand2 className="w-4 h-4 text-amber-100" />
-            <span>{en ? "Launch Local Image Creator" : "افتح صانع الصور المحلي"}</span>
-          </button>
-        </div>
-      </div>
-
       {/* Category Tabs Filter */}
       <div className="flex items-center gap-2 mb-6 overflow-x-auto no-scrollbar pb-1">
         {[
           { id: "all", labelAr: "الكل", labelEn: "All Tools", count: AI_STUDIO_TOOLS.length },
-          {
-            id: "creator",
-            labelAr: "صانع الصور المحلي",
-            labelEn: "Local Image Creator",
-            icon: Sparkles,
-            count: 1,
-          },
           {
             id: "image",
             labelAr: "معالجة الصور",
@@ -683,23 +633,8 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         })}
       </div>
 
-      {/* Show the local image creator inline if its tab is selected. */}
-      {(showFluxCreator || activeTab === "creator") && (
-        <div className="mb-8 animate-fade-in">
-          <FluxImageCreator
-            onClose={() => {
-              setShowFluxCreator(false);
-              if (activeTab === "creator") setActiveTab("all");
-            }}
-            onOpenPhotoEditor={onOpenPhotoEditor}
-            onOpenVideoEditor={onOpenVideoEditor}
-          />
-        </div>
-      )}
-
       {/* Tools Cards Grid */}
-      {activeTab !== "creator" && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {filteredTools.map((tool) => {
           const IconComponent = tool.icon;
           return (
@@ -770,7 +705,6 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           );
         })}
         </div>
-      )}
 
       {/* Tool Execution Dialog Modal */}
       {selectedTool && (

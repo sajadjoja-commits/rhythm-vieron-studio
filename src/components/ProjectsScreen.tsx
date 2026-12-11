@@ -9,7 +9,7 @@ import {
   Archive,
   RotateCcw,
   Film,
-  Cloud,
+  HardDrive,
   MoreVertical,
   Check,
   Search,
@@ -311,8 +311,8 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
           </div>
 
           <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground bg-secondary/40 px-3 py-1.5 rounded-xl border border-border/50">
-            <Cloud className="w-3.5 h-3.5 text-primary" />
-            <span>{en ? "Synced with Cloud Storage" : "متزامن مع التخزين السحابي"}</span>
+            <HardDrive className="w-3.5 h-3.5 text-primary" />
+            <span>{en ? "Stored on this device" : "محفوظ على هذا الجهاز"}</span>
           </div>
         </div>
       )}

@@ -81,7 +81,6 @@ self.addEventListener("fetch", (event) => {
     url.pathname.includes("/node_modules/") ||
     url.pathname.includes("@vite") ||
     url.pathname.includes("@fs") ||
-    url.hostname.includes("supabase.co") ||
     url.search.includes("v=") ||
     url.search.includes("t=") ||
     url.search.includes("import")

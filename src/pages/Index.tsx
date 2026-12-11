@@ -1,5 +1,4 @@
-import React, { useEffect, useState, lazy, Suspense } from "react";
-import { supabase } from "@/integrations/supabase/client";
+﻿import React, { useEffect, useState, lazy, Suspense } from "react";
 import BottomNav from "@/components/BottomNav";
 import { useMedia } from "@/context/MediaContext";
 import { isRTL, t } from "@/lib/i18n";
@@ -8,11 +7,8 @@ import { toast } from "sonner";
 import MediaPicker from "@/components/MediaPicker";
 import { applyThemeToDOM } from "@/lib/theme";
 import { safeStorage } from "@/lib/safeStorage";
-import AuthScreen from "@/components/AuthScreen";
 import { VireonLogo } from "@/components/VireonLogo";
 import { Capacitor } from "@/lib/native";
-import { Browser } from "@/lib/native";
-import { App as CapApp } from "@/lib/native";
 import { addNativeListener } from "@/lib/native";
 import { dispatchEditorCommand } from "@/lib/native/editorCommands";
 import { isValidProjectId, readLaunchRequest } from "@/lib/native/launchProject";
@@ -82,9 +78,6 @@ const Index = () => {
     }
   }, []);
 
-  const [session, setSession] = useState<any>(null);
-  const [authChecked, setAuthChecked] = useState(false);
-  const [isGuest, setIsGuest] = useState(() => safeStorage.getItem("vireon:guest") === "1");
   const [exitOverlay, setExitOverlay] = useState(false);
   const [lastBackClick, setLastBackClick] = useState(0);
 
@@ -127,7 +120,7 @@ const Index = () => {
       } else {
         setLastBackClick(now);
         window.history.pushState({ isHome: true }, "");
-        toast(isRTL() ? "اضغط تراجع مرة أخرى للخروج من التطبيق ⬥" : "Press back again to exit the application ⬥");
+        toast(isRTL() ? "Ø§Ø¶ØºØ· ØªØ±Ø§Ø¬Ø¹ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰ Ù„Ù„Ø®Ø±ÙˆØ¬ Ù…Ù† Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ â¬¥" : "Press back again to exit the application â¬¥");
       }
     };
 
@@ -186,7 +179,7 @@ const Index = () => {
       const loaded = await loadProject(id);
       if (disposed) return;
       if (!loaded) {
-        toast.error(isRTL() ? "تعذر العثور على المشروع" : "Project not found");
+        toast.error(isRTL() ? "ØªØ¹Ø°Ø± Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ø§Ù„Ù…Ø´Ø±ÙˆØ¹" : "Project not found");
         return;
       }
       showEditorView();
@@ -220,170 +213,9 @@ const Index = () => {
     };
   }, [loadProject, newProject]);
 
-  useEffect(() => {
-    let active = true;
-    let unsubscribe = () => {};
-
-    const handleNativeDeepLinkUrl = async (rawDeepLinkUrl: string, source: "appUrlOpen" | "getLaunchUrl") => {
-      if (!rawDeepLinkUrl || (!rawDeepLinkUrl.includes("auth-callback") && !rawDeepLinkUrl.startsWith("vireon://"))) {
-        return;
-      }
-
-      try {
-        await Browser.close();
-      } catch (e) {
-        // ignore
-      }
-
-      let code: string | null = null;
-      let accessToken: string | null = null;
-      let refreshToken: string | null = null;
-
-      try {
-        const normalizedUrl = rawDeepLinkUrl.replace("vireon://", "https://vireon.ai/");
-        const urlObj = new URL(normalizedUrl);
-        code = urlObj.searchParams.get("code");
-        accessToken = urlObj.searchParams.get("access_token");
-        refreshToken = urlObj.searchParams.get("refresh_token");
-
-        if (!code && !accessToken && urlObj.hash) {
-          const hashStr = urlObj.hash.startsWith("#") ? urlObj.hash.slice(1) : urlObj.hash;
-          const hashParams = new URLSearchParams(hashStr);
-          code = hashParams.get("code");
-          accessToken = hashParams.get("accessToken");
-          refreshToken = hashParams.get("refreshToken");
-        }
-      } catch (e) {
-        console.error("URL parsing failed for deep link:", rawDeepLinkUrl, e);
-      }
-
-      if (code) {
-        try {
-          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-          if (!error && data.session && active) {
-            setSession(data.session);
-            setAuthChecked(true);
-            toast.success(isRTL() ? "تم تسجيل الدخول بنجاح!" : "Logged in successfully!");
-          } else if (error) {
-            toast.error(error.message);
-          }
-        } catch (err) {
-          console.error("exchangeCodeForSession exception:", err);
-        }
-      } else if (accessToken && refreshToken) {
-        try {
-          const { data, error } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-          if (!error && data.session && active) {
-            setSession(data.session);
-            setAuthChecked(true);
-            toast.success(isRTL() ? "تم تسجيل الدخول بنجاح!" : "Logged in successfully!");
-          } else if (error) {
-            toast.error(error.message);
-          }
-        } catch (err) {
-          console.error("setSession exception:", err);
-        }
-      }
-    };
-
-    let nativeDeepLinkSub: any;
-    if (Capacitor.isNativePlatform()) {
-      CapApp.addListener("appUrlOpen", async (event) => {
-        handleNativeDeepLinkUrl(event.url, "appUrlOpen");
-      }).then((sub) => {
-        nativeDeepLinkSub = sub;
-      });
-
-      CapApp.getLaunchUrl().then((launchUrl) => {
-        if (launchUrl?.url) {
-          handleNativeDeepLinkUrl(launchUrl.url, "getLaunchUrl");
-        }
-      });
-    }
-
-    const clearOAuthQueryParams = () => {
-      const url = new URL(window.location.href);
-      const keys = ["code", "state", "error", "error_description", "error_code"];
-      let changed = false;
-      for (const key of keys) {
-        if (url.searchParams.has(key)) {
-          url.searchParams.delete(key);
-          changed = true;
-        }
-      }
-      if (changed) window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
-    };
-
-    const completeOAuthIfPresent = async () => {
-      const searchParams = new URLSearchParams(window.location.search);
-      const hashStr = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : window.location.hash;
-      const hashParams = new URLSearchParams(hashStr);
-
-      const code = searchParams.get("code") || hashParams.get("code");
-      const accessToken = searchParams.get("access_token") || hashParams.get("access_token");
-      const refreshToken = searchParams.get("refresh_token") || hashParams.get("refresh_token");
-
-      if (!code && !(accessToken && refreshToken)) return;
-
-      try {
-        if (code) {
-          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) throw error;
-          if (active && data.session) setSession(data.session);
-        } else if (accessToken && refreshToken) {
-          const { data, error } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-          if (error) throw error;
-          if (active && data.session) setSession(data.session);
-        }
-      } catch (error) {
-        console.warn("Supabase OAuth code exchange failed:", error);
-      } finally {
-        clearOAuthQueryParams();
-        if (active) setAuthChecked(true);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => {
-      if (active) setAuthChecked(true);
-    }, 5000);
-
-    completeOAuthIfPresent().finally(() => {
-      try {
-        const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-          if (!active) return;
-          setSession(nextSession);
-          setAuthChecked(true);
-          window.clearTimeout(timeoutId);
-        });
-        unsubscribe = () => data.subscription.unsubscribe();
-      } catch (error) {
-        if (active) setAuthChecked(true);
-      }
-
-      supabase.auth.getSession().then(({ data: { session: nextSession } }) => {
-        if (!active) return;
-        setSession(nextSession);
-        setAuthChecked(true);
-        window.clearTimeout(timeoutId);
-      }).catch(() => { if (active) setAuthChecked(true); });
-    });
-
-    return () => {
-      active = false;
-      unsubscribe();
-      if (nativeDeepLinkSub?.remove) nativeDeepLinkSub.remove();
-      window.clearTimeout(timeoutId);
-    };
-  }, []);
 
   const handleOpenEditor = () => {
-    toast.info(isRTL() ? "جارٍ فتح المحرر..." : "Opening editor...");
+    toast.info(isRTL() ? "Ø¬Ø§Ø±Ù ÙØªØ­ Ø§Ù„Ù…Ø­Ø±Ø±..." : "Opening editor...");
     window.history.pushState({ isEditor: true }, "");
     setShowEditor(true);
   };
@@ -391,18 +223,6 @@ const Index = () => {
   const handleStartEditorKeep = () => {
     window.history.pushState({ isEditor: true }, "");
     setShowEditor(true);
-  };
-
-  const handleGuestLogin = () => {
-    safeStorage.setItem("vireon:guest", "1");
-    setIsGuest(true);
-  };
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    safeStorage.removeItem("vireon:guest");
-    setSession(null);
-    setIsGuest(false);
   };
 
   const handlePlusClick = () => {
@@ -415,10 +235,10 @@ const Index = () => {
       <div className="min-h-screen flex flex-col items-center justify-center bg-zinc-950 text-white p-6 animate-fade-in">
         <VireonLogo className="w-16 h-16 mb-6 shadow-xl shadow-primary/20" />
         <h1 className="text-xl font-heading font-extrabold text-foreground mb-2 text-center">
-          {isRTL() ? "تم الخروج بنجاح" : "Successfully Exited"}
+          {isRTL() ? "ØªÙ… Ø§Ù„Ø®Ø±ÙˆØ¬ Ø¨Ù†Ø¬Ø§Ø­" : "Successfully Exited"}
         </h1>
         <p className="text-sm text-zinc-400 text-center max-w-xs leading-relaxed">
-          {isRTL() ? "نشكرك على استخدام تطبيقنا." : "Thank you for using our app."}
+          {isRTL() ? "Ù†Ø´ÙƒØ±Ùƒ Ø¹Ù„Ù‰ Ø§Ø³ØªØ®Ø¯Ø§Ù… ØªØ·Ø¨ÙŠÙ‚Ù†Ø§." : "Thank you for using our app."}
         </p>
         <button
           onClick={() => {
@@ -427,32 +247,9 @@ const Index = () => {
           }}
           className="mt-8 px-5 py-2.5 rounded-xl bg-zinc-800 text-sm font-semibold hover:bg-zinc-700 transition-colors"
         >
-          {isRTL() ? "العودة للتطبيق" : "Re-enter Application"}
+          {isRTL() ? "Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ù„ØªØ·Ø¨ÙŠÙ‚" : "Re-enter Application"}
         </button>
       </div>
-    );
-  }
-
-  if (!authChecked) {
-    return (
-      <div className="min-h-[100dvh] flex items-center justify-center bg-background flex-col gap-3">
-        <VireonLogo className="w-14 h-14 animate-pulse" />
-        <div className="animate-pulse text-primary font-heading font-bold text-lg">Vireon AI Studio</div>
-      </div>
-    );
-  }
-
-  if (!session && !isGuest) {
-    return (
-      <AuthScreen
-        onGuestLogin={handleGuestLogin}
-        onLoginSuccess={() => {
-          supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
-            setSession(currentSession);
-            setAuthChecked(true);
-          });
-        }}
-      />
     );
   }
 
@@ -555,9 +352,6 @@ const Index = () => {
             onNavigate={setActiveTab}
             onStartEditor={handleOpenEditor}
             onOpenPhotoEditor={() => setShowPhotoEditor(true)}
-            session={session}
-            isGuest={isGuest}
-            onLogout={handleLogout}
             newProject={newProject}
           />
         )}
@@ -596,7 +390,7 @@ const Index = () => {
           />
         )}
         {activeTab === "projects" && <ProjectsScreen onStartEditor={handleStartEditorKeep} />}
-        {activeTab === "settings" && <SettingsScreen session={session} isGuest={isGuest} onLogout={handleLogout} />}
+        {activeTab === "settings" && <SettingsScreen />}
       </Suspense>
 
       <BottomNav active={activeTab} onNavigate={setActiveTab} onPlusClick={handlePlusClick} />

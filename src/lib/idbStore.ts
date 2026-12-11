@@ -1,7 +1,19 @@
+/**
+ * Local IndexedDB store — the app's single source of truth.
+ *
+ * Everything Vireon persists (projects, original media blobs, published
+ * templates, settings and view/use counters) lives here. There is no cloud
+ * database: the database is upgraded in place so existing installs keep their
+ * projects and files when new stores are added.
+ */
+
 export const DB_NAME = "vireon-ai-db";
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 export const STORE_PROJECTS = "projects";
 export const STORE_FILES = "files";
+export const STORE_TEMPLATES = "templates";
+export const STORE_SETTINGS = "settings";
+export const STORE_COUNTERS = "counters";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -29,6 +41,15 @@ export const openDB = (): Promise<IDBDatabase> => {
       }
       if (!db.objectStoreNames.contains(STORE_FILES)) {
         db.createObjectStore(STORE_FILES);
+      }
+      if (!db.objectStoreNames.contains(STORE_TEMPLATES)) {
+        db.createObjectStore(STORE_TEMPLATES, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
+        db.createObjectStore(STORE_SETTINGS);
+      }
+      if (!db.objectStoreNames.contains(STORE_COUNTERS)) {
+        db.createObjectStore(STORE_COUNTERS, { keyPath: "id" });
       }
     };
 
@@ -107,6 +128,24 @@ export const idbDel = async (store: string, key: any): Promise<void> => {
   return new Promise<void>((res, rej) => {
     const r = s.delete(key);
     r.onsuccess = () => res();
+    r.onerror = () => rej(r.error);
+  });
+};
+
+export const idbClear = async (store: string): Promise<void> => {
+  const s = await getTransaction(store, "readwrite");
+  return new Promise<void>((res, rej) => {
+    const r = s.clear();
+    r.onsuccess = () => res();
+    r.onerror = () => rej(r.error);
+  });
+};
+
+export const idbCount = async (store: string): Promise<number> => {
+  const s = await getTransaction(store, "readonly");
+  return new Promise<number>((res, rej) => {
+    const r = s.count();
+    r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
 };

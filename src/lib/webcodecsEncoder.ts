@@ -332,7 +332,10 @@ export async function exportWithWebCodecs(options: WebCodecsExportOptions): Prom
     framerate: fps,
     latencyMode: "quality",
     bitrateMode: "variable",
-  });
+    // Prefer the hardware encoder; software fallback is automatic when the
+    // platform cannot honour it.
+    hardwareAcceleration: "prefer-hardware",
+  } as VideoEncoderConfig);
 
   try {
     // 4. Encode audio samples with strict f32-planar alignment and error propagation

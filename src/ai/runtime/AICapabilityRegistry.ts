@@ -32,22 +32,7 @@ export class AICapabilityRegistry {
       description: "High-accuracy fast cloud speech recognition",
     });
 
-    // 2. Speech-to-Text via Supabase Edge Functions
-    this.register({
-      id: "stt-supabase-edge",
-      name: "Supabase Edge Speech-to-Text",
-      taskType: "speech-to-text",
-      domain: "audio",
-      executionMode: "remote",
-      providerId: "supabase-edge",
-      supportedInputFormats: ["wav", "mp3", "m4a", "webm"],
-      supportedOutputFormats: ["json"],
-      webSupported: true,
-      androidSupported: true,
-      description: "Edge-hosted speech recognition fallback",
-    });
-
-    // 3. Local Audio DSP Filter (VAD & Noise Reduction)
+    // 2. Local Audio DSP Filter (VAD & Noise Reduction)
     this.register({
       id: "audio-local-dsp",
       name: "Local Spectral Audio DSP Filter",
@@ -128,49 +113,6 @@ export class AICapabilityRegistry {
       webSupported: true,
       androidSupported: true,
       description: "Real-time AI video background matting and alpha cutout with temporal stabilization",
-    });
-
-    // 7. Image Generation & Editing (Replicate FLUX.2 Pro & BFL FLUX.1)
-    this.register({
-      id: "image-gen-replicate-flux",
-      name: "Replicate FLUX.2 Pro",
-      taskType: "image-generation",
-      domain: "image",
-      executionMode: "remote",
-      providerId: "replicate",
-      supportedInputFormats: ["text"],
-      supportedOutputFormats: ["webp", "jpeg", "png"],
-      webSupported: true,
-      androidSupported: true,
-      description: "Generates images using Black Forest Labs FLUX.2 Pro via Replicate",
-    });
-
-    this.register({
-      id: "image-edit-replicate-flux",
-      name: "Replicate FLUX.2 Pro Image Editing",
-      taskType: "image-editing",
-      domain: "image",
-      executionMode: "remote",
-      providerId: "replicate",
-      supportedInputFormats: ["png", "jpg", "jpeg", "webp", "text"],
-      supportedOutputFormats: ["webp", "jpeg", "png"],
-      webSupported: true,
-      androidSupported: true,
-      description: "Edits images using Black Forest Labs FLUX.2 Pro via Replicate",
-    });
-
-    this.register({
-      id: "image-gen-bfl-flux",
-      name: "Black Forest Labs FLUX.1",
-      taskType: "image-generation",
-      domain: "image",
-      executionMode: "remote",
-      providerId: "flux",
-      supportedInputFormats: ["text"],
-      supportedOutputFormats: ["jpeg", "png", "webp"],
-      webSupported: true,
-      androidSupported: true,
-      description: "Generates high quality images from text prompts via BFL API",
     });
 
     // 8. Translation

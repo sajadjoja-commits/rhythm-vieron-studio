@@ -16,16 +16,11 @@ import {
   EnhanceMediaResult,
   TranslationPayload,
   TranslationResult,
-  ImageGenerationPayload,
-  ImageGenerationResult,
 } from "./types/ai";
 
 // Providers
 import { GroqProvider } from "./providers/remote/GroqProvider";
-import { SupabaseEdgeProvider } from "./providers/remote/SupabaseEdgeProvider";
 import { GeminiProvider } from "./providers/remote/GeminiProvider";
-import { FluxProvider } from "./providers/remote/FluxProvider";
-import { ReplicateProvider } from "./providers/remote/ReplicateProvider";
 import { LocalAudioFilter } from "./providers/local/LocalAudioFilter";
 import { LocalImageProcessor } from "./providers/local/LocalImageProcessor";
 import { LocalVideoProcessor } from "./providers/local/LocalVideoProcessor";
@@ -38,8 +33,6 @@ import { SpeechToTextTask } from "./tasks/SpeechToTextTask";
 import { BackgroundRemovalTask } from "./tasks/BackgroundRemovalTask";
 import { AudioIsolationTask } from "./tasks/AudioIsolationTask";
 import { EnhanceMediaTask } from "./tasks/EnhanceMediaTask";
-import { ImageGenerationTask } from "./tasks/ImageGenerationTask";
-import { ImageEditingTask } from "./tasks/ImageEditingTask";
 import { TranslationTask } from "./tasks/TranslationTask";
 import { createAIError, formatAIException } from "./utils/errorUtils";
 
@@ -76,19 +69,13 @@ export class AIManager {
     this.defaultProvidersRegistered = true;
 
     const groq = new GroqProvider(this.keyManager);
-    const edge = new SupabaseEdgeProvider(this.keyManager);
     const gemini = new GeminiProvider(this.keyManager);
-    const flux = new FluxProvider(this.keyManager);
-    const replicate = new ReplicateProvider(this.keyManager);
     const localAudio = new LocalAudioFilter(this.modelLoader);
     const localImage = new LocalImageProcessor(this.modelLoader);
     const localVideo = new LocalVideoProcessor(this.modelLoader);
 
     this.registerProvider(groq);
-    this.registerProvider(edge);
     this.registerProvider(gemini);
-    this.registerProvider(flux);
-    this.registerProvider(replicate);
     this.registerProvider(localAudio);
     this.registerProvider(localImage);
     this.registerProvider(localVideo);
@@ -101,8 +88,6 @@ export class AIManager {
     this.tasks.set("noise-reduction", new AudioIsolationTask("noise-reduction"));
     this.tasks.set("music-removal", new AudioIsolationTask("music-removal"));
     this.tasks.set("enhance-media", new EnhanceMediaTask());
-    this.tasks.set("image-generation", new ImageGenerationTask());
-    this.tasks.set("image-editing", new ImageEditingTask());
     this.tasks.set("translation", new TranslationTask());
   }
 
@@ -136,8 +121,7 @@ export class AIManager {
     const normalizedPayload = PayloadValidator.normalize(payload);
     debugLogger.logStage("Payload Normalized", { normalizedPayload });
 
-    // Default enableCache to false for image generation to prevent serving stale prompts/images
-    const enableCache = options?.enableCache ?? (taskType === "image-generation" ? false : true);
+    const enableCache = options?.enableCache ?? true;
 
     // 1. Check cache if enabled
     let cacheKey = "";
@@ -298,25 +282,6 @@ export class AIManager {
 
     if (res.success && res.data) return res.data;
     throw new Error(res.error?.message || "Translation failed");
-  }
-
-  /**
-   * Convenience Image Generation method
-   */
-  public async generateImage(
-    prompt: string,
-    aspectRatio?: string,
-    options?: AITaskOptions
-  ): Promise<ImageGenerationResult> {
-    const payload: ImageGenerationPayload = { prompt, aspectRatio };
-    const res = await this.execute<ImageGenerationPayload, ImageGenerationResult>(
-      "image-generation",
-      payload,
-      options
-    );
-
-    if (res.success && res.data) return res.data;
-    throw new Error(res.error?.message || "Image generation failed");
   }
 
   /**

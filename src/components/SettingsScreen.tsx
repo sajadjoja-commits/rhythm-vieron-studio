@@ -4,12 +4,9 @@ import { VireonLogo } from "@/components/VireonLogo";
 import { t, setLang as applyLang } from "@/lib/i18n";
 import { isSfxEnabled, setSfxEnabled, playSfx } from "@/lib/soundFx";
 import { useInstallPrompt } from "@/hooks/useInstallPrompt";
+import { getLocalProfile } from "@/lib/localProfile";
 
-interface SettingsScreenProps {
-  session: any;
-  isGuest: boolean;
-  onLogout: () => void;
-}
+interface SettingsScreenProps {}
 
 import { applyThemeToDOM } from "@/lib/theme";
 import { Capacitor } from "@/lib/native";
@@ -21,7 +18,7 @@ import {
   type AppUpdateManifest,
 } from "@/services/ota/ApkUpdateService";
 
-const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => {
+const SettingsScreen = (_props: SettingsScreenProps) => {
   const { installed, install, isNative } = useInstallPrompt();
   const [theme, setTheme] = useState<"dark" | "light" | "auto">(() => (localStorage.getItem("vireon:theme") as any) || "dark");
   const [lang, setLangState] = useState<"ar" | "en">(() => (localStorage.getItem("vireon:lang") as any) || "ar");
@@ -170,9 +167,9 @@ const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => 
   const handleNotifications = () => { const next = !notifications; setNotifications(next); localStorage.setItem("vireon:notifications", next ? "1" : "0"); if (next && "Notification" in window) Notification.requestPermission(); };
   const handleClearCache = async () => { try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); localStorage.removeItem("vireon:projects"); localStorage.removeItem("vireon:trash"); setStorageUsed("0 MB"); } catch {} };
 
-  const userEmail = session?.user?.email;
-  const userAvatar = session?.user?.user_metadata?.avatar_url;
-  const userName = session?.user?.user_metadata?.full_name || session?.user?.user_metadata?.name;
+  const profile = getLocalProfile();
+  const userName = profile.name || t("settings.guest");
+  const userAvatar = profile.avatar;
 
   return (
     <div className="min-h-screen pb-24 px-4 pt-6">
@@ -182,9 +179,8 @@ const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => 
           {userAvatar ? <img src={userAvatar} alt="" className="w-14 h-14 rounded-full object-cover border-2 border-primary" />
             : <div className="w-14 h-14 rounded-full bg-secondary flex items-center justify-center border-2 border-border"><User className="w-7 h-7 text-muted-foreground" /></div>}
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-foreground truncate">{isGuest ? t("settings.guest") : userName || userEmail || "User"}</p>
-            {userEmail && <p className="text-[11px] text-muted-foreground truncate">{userEmail}</p>}
-            {isGuest && <p className="text-[11px] text-muted-foreground">{t("settings.guestNote")}</p>}
+            <p className="text-sm font-bold text-foreground truncate">{userName}</p>
+            <p className="text-[11px] text-muted-foreground truncate">{t("settings.guestNote")}</p>
           </div>
           <Shield className="w-5 h-5 text-primary" />
         </div>
@@ -388,7 +384,6 @@ const SettingsScreen = ({ session, isGuest, onLogout }: SettingsScreenProps) => 
           </div>
         )}
       </div>
-      <button onClick={onLogout} className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-destructive/10 text-destructive font-bold text-sm hover:bg-destructive/20 transition-all"><LogOut className="w-4 h-4" />{isGuest ? t("settings.guestLogout") : t("settings.logout")}</button>
     </div>
   );
 };

@@ -1826,8 +1826,29 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             writtenFilesRef.current.add("audio.wav");
           }
 
+          // Encode + write each JPEG asynchronously while the next frame is
+          // already being rendered. Previously every frame waited for the
+          // canvas encode and the WASM filesystem write, which serialised the
+          // whole fallback export. Two pending writes keep memory bounded
+          // while hiding the copy cost on mobile.
+          const MAX_PENDING_FRAME_WRITES = 2;
+          const pendingFrameWrites: Array<Promise<void>> = [];
+          const queueFrameWrite = (frameName: string, blobPromise: Promise<Blob | null>) => {
+            const write = blobPromise.then(async (blob) => {
+              if (!blob) return;
+              const arrayBuffer = await blob.arrayBuffer();
+              await ffmpeg.writeFile(frameName, new Uint8Array(arrayBuffer));
+              writtenFilesRef.current.add(frameName);
+            });
+            // Suppress transient unhandled rejections until this promise is
+            // awaited below; the awaited copy still throws the real error.
+            write.catch(() => {});
+            pendingFrameWrites.push(write);
+          };
+
           for (let i = 0; i < totalFrames; i++) {
             if (abortControllerRef.current) {
+              await Promise.allSettled(pendingFrameWrites);
               cleanupRef.current?.();
               setExporting(false);
               setProgress(0);
@@ -1851,13 +1872,15 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             await drawFrameAtTime(elapsed);
 
             const frameName = `frame_${String(i + 1).padStart(4, "0")}.jpg`;
-            const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.92));
-            if (blob) {
-              const arrayBuffer = await blob.arrayBuffer();
-              await ffmpeg.writeFile(frameName, new Uint8Array(arrayBuffer));
-              writtenFilesRef.current.add(frameName);
+            queueFrameWrite(
+              frameName,
+              new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.92))
+            );
+            while (pendingFrameWrites.length > MAX_PENDING_FRAME_WRITES) {
+              await pendingFrameWrites.shift();
             }
           }
+          await Promise.all(pendingFrameWrites);
 
           setProgress(0.85);
           const crf = quality === 0 ? "18" : quality === 1 ? "18" : quality === 2 ? "21" : "23";
@@ -1932,7 +1955,10 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
             ffmpegArgs.push(
               "-c:v", "libx264",
-              "-preset", "veryfast",
+              // The fallback engine runs on single-threaded WASM; superfast
+              // encodes noticeably quicker than veryfast without a visible
+              // quality drop at the same CRF.
+              "-preset", "superfast",
               "-threads", "1",
               "-profile:v", "high",
               "-level", "4.0",

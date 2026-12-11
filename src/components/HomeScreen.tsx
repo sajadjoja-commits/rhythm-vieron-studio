@@ -11,14 +11,12 @@ import RecentAIActivity from "@/components/home/RecentAIActivity";
 import SmartTemplatesSection from "@/components/home/SmartTemplatesSection";
 import MediaPicker from "@/components/MediaPicker";
 import { AccountModal } from "@/components/home/AccountModal";
+import { getLocalProfile } from "@/lib/localProfile";
 
 interface HomeScreenProps {
   onNavigate: (tab: string) => void;
   onStartEditor: () => void;
   onOpenPhotoEditor?: () => void;
-  session?: any;
-  isGuest?: boolean;
-  onLogout?: () => void;
   newProject: () => void;
 }
 
@@ -35,9 +33,6 @@ const HomeScreen = ({
   onNavigate,
   onStartEditor,
   onOpenPhotoEditor,
-  session,
-  isGuest,
-  onLogout,
   newProject,
 }: HomeScreenProps) => {
   const en = getLang() === "en";
@@ -65,8 +60,9 @@ const HomeScreen = ({
     };
   }, [listProjects]);
 
-  const userAvatar = session?.user?.user_metadata?.avatar_url;
-  const userName = session?.user?.user_metadata?.full_name || session?.user?.user_metadata?.name;
+  const profile = getLocalProfile();
+  const userAvatar = profile.avatar;
+  const userName = profile.name || (en ? "Vireon Creator" : "منشئ فيرون");
 
   const handleOpenProject = async (id: string) => {
     const ok = await loadProject(id);
@@ -138,17 +134,17 @@ const HomeScreen = ({
         </div>
       </div>
 
-      {userName && (
+      {profile.name && (
         <div className="flex items-center justify-between mb-4 px-1 animate-fade-in">
           <p className="text-xs font-semibold text-foreground/80 flex items-center gap-1.5">
-            <span>{en ? `Welcome back, ${userName.split(" ")[0]}` : `مرحباً بعودتك، ${userName.split(" ")[0]}`}</span>
+            <span>{en ? `Welcome back, ${profile.name.split(" ")[0]}` : `مرحباً بعودتك، ${profile.name.split(" ")[0]}`}</span>
             <span className="text-sm">👋</span>
           </p>
           <button
             onClick={() => setShowAccountModal(true)}
             className="text-[10px] font-bold text-primary hover:underline transition-colors"
           >
-            {en ? "View Profile" : "عرض الحساب"}
+            {en ? "View Profile" : "عرض الملف"}
           </button>
         </div>
       )}
@@ -276,10 +272,7 @@ const HomeScreen = ({
       <AccountModal
         isOpen={showAccountModal}
         onClose={() => setShowAccountModal(false)}
-        session={session}
-        isGuest={isGuest}
         onNavigate={onNavigate}
-        onLogout={onLogout}
         projectsCount={recentProjects.length}
       />
 

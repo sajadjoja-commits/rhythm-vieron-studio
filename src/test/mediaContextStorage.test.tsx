@@ -13,7 +13,6 @@ import {
 } from "@/lib/idbStore";
 import { MediaProvider, useMedia } from "@/context/MediaContext";
 import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryService";
-import { supabase } from "@/integrations/supabase/client";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -419,14 +418,8 @@ describe("Project State Performance & Storage Integrity Suite", () => {
   // --------------------------------------------------------------------------
   // (هـ) Project edits and lifecycle events remain local-only
   // --------------------------------------------------------------------------
-  it("(هـ) should persist repeated edits locally without any project cloud writes", async () => {
+  it("(هـ) should persist repeated edits locally without any network dependency", async () => {
     vi.useFakeTimers();
-
-    const upsertMock = vi.fn().mockResolvedValue({ error: null });
-    const fromMock = vi.spyOn(supabase, "from").mockImplementation((table: string) => {
-      if (table === "projects") return { upsert: upsertMock } as any;
-      return {} as any;
-    });
 
     let ctxRef: ReturnType<typeof useMedia> | null = null;
     function Harness() {
@@ -455,14 +448,12 @@ describe("Project State Performance & Storage Integrity Suite", () => {
     }
 
     expect(idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId)?.name).toBe("Edit #10");
-    expect(upsertMock).not.toHaveBeenCalled();
 
     await act(async () => {
       vi.advanceTimersByTime(21_000);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(upsertMock).not.toHaveBeenCalled();
 
     act(() => ctxRef!.setProjectName("Before Exit"));
     await act(async () => {
@@ -472,8 +463,6 @@ describe("Project State Performance & Storage Integrity Suite", () => {
       await Promise.resolve();
     });
     expect(idbEnv.stores.get(STORE_PROJECTS)!.get(ctxRef!.projectId)?.name).toBe("Before Exit");
-    expect(upsertMock).not.toHaveBeenCalled();
-    expect(fromMock).not.toHaveBeenCalled();
   });
 
   // --------------------------------------------------------------------------

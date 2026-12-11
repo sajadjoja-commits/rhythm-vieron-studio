@@ -317,7 +317,10 @@ No native encoder is registered today, so that branch is dormant and documented 
 |---|---|---|
 | captions / transcription | `native-whisper` if registered | `web-wasm` |
 | segmentation / face detection | `native-mlkit` if registered | `web-onnx` |
-| image generation / upscale / object removal | `native-onnx` if registered | `web-onnx` → `web-wasm` |
+| upscale / object removal / background removal | `native-onnx` if registered | `web-onnx` → `web-wasm` |
+
+Text-to-image generation was removed from the product: the app ships no diffusion
+weights, no cloud image provider, and no AI Studio entry that implies one.
 
 `AIService.getRuntimePlan(task)` exposes the selection. Memory budgeting is derived from the
 device performance tier (`aiMemoryBudgetMB`), so low-tier devices can refuse a model before loading

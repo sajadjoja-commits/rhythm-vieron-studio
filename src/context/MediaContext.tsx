@@ -8,8 +8,7 @@ import { mediaService } from "@/services/media";
 import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryService";
 import { buildSmartTemplateStyle } from "@/lib/smartTemplates";
 import { STORE_PROJECTS, STORE_FILES, idbPut, idbGet, idbAll, idbDel } from "@/lib/idbStore";
-import { supabase } from "@/integrations/supabase/client";
-import { projectOwner, saveCloudProject, listCloudProjects, deleteCloudProject, selectProjectOriginals } from "@/lib/projectCloud";
+import { selectProjectOriginals } from "@/lib/projectOriginals";
 import type { WordAnimationConfig, CharacterAnimationConfig } from "@/types/textTemplate";
 import { clearLaunchParams, readLaunchRequest } from "@/lib/native/launchProject";
 import {
@@ -573,11 +572,6 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       try {
         const proj = await idbGet<any>(STORE_PROJECTS, projectId);
         if (proj) {
-          const owner = await projectOwner();
-          if (proj.ownerId && proj.ownerId !== owner) {
-            setProjectId(uid());
-            return;
-          }
           console.log("[MediaContext] Project found in DB, restoring state...");
           setProjectName(proj.name || t("editor.projectName"));
           setExportPreset(proj.exportPreset || "full");
@@ -676,9 +670,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           media: media.map((m) => ({ id: m.id, name: m.name, type: m.type, size: m.size, duration: m.duration, width: m.width, height: m.height, nativePath: m.nativePath, nativeUri: m.nativeUri, mime: m.file.type, fileKey: `media:${m.id}` })),
           audioTracks: audioTracks.map(({ file, ...a }) => ({ ...a, fileKey: file ? `audio:${a.id}` : null, url: file ? null : a.url })),
         };
-        const previous = await idbGet<any>(STORE_PROJECTS, projectId);
-        const ownerId = previous?.ownerId || await projectOwner();
-        const saved = { ...payload, ownerId, cloudPending: !!ownerId };
+        const saved = { ...payload };
         await idbPut(STORE_PROJECTS, undefined, saved);
         localStorage.setItem(ACTIVE_KEY, projectId);
         projectRecoveryService.saveSnapshot(projectId, projectName, payload);
@@ -688,40 +680,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           const nativeMeta = projectMetaFromRecord(payload);
           if (nativeMeta) void upsertNativeProject(nativeMeta);
         }
-
-        if (ownerId) {
-          try {
-            if (await saveCloudProject(saved)) {
-              const latest = await idbGet<any>(STORE_PROJECTS, projectId);
-              if (latest?.updatedAt === saved.updatedAt) await idbPut(STORE_PROJECTS, undefined, { ...latest, cloudPending: false });
-            }
-          } catch { /* Offline edits stay pending locally and retry when connectivity returns. */ }
-        }
       } catch (e) { console.warn("autosave failed", e); }
     }, 600);
     return () => clearTimeout(t);
   }, [projectId, projectName, exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage, clips, media, audioTracks, filters, vfx, totalDuration, overlays]);
-
-  useEffect(() => {
-    const retry = async () => {
-      const owner = await projectOwner();
-      if (!owner) return;
-      for (const project of await idbAll<any>(STORE_PROJECTS)) {
-        if (project.ownerId !== owner || !project.cloudPending) continue;
-        try {
-          if (await saveCloudProject(project)) {
-            const latest = await idbGet<any>(STORE_PROJECTS, project.id);
-            if (latest?.updatedAt === project.updatedAt) await idbPut(STORE_PROJECTS, undefined, { ...latest, cloudPending: false });
-          }
-        } catch { /* Keep pending for the next reconnect. */ }
-      }
-    };
-    const run = () => { void retry().catch(() => {}); };
-    window.addEventListener("online", run);
-    const { data } = supabase.auth.onAuthStateChange(() => { setTimeout(run, 0); });
-    run();
-    return () => { window.removeEventListener("online", run); data.subscription.unsubscribe(); };
-  }, []);
 
   useEffect(() => {
     const snap: Snapshot = { clips, captions, filters, vfx, overlays, audioTracks, captionStyle };
@@ -1170,13 +1132,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   }, [newProject, addFiles]);
 
   const loadProject = useCallback(async (id: string) => {
-    let proj = await idbGet<any>(STORE_PROJECTS, id);
-    const owner = await projectOwner();
-    if (proj?.ownerId && proj.ownerId !== owner) return false;
-    try {
-      const remote = (await listCloudProjects()).find(p => p.id === id);
-      if (remote && (!proj || remote.updatedAt > proj.updatedAt)) proj = { ...remote, coverImage: proj?.coverImage };
-    } catch { /* Local copy remains usable offline. */ }
+    const proj = await idbGet<any>(STORE_PROJECTS, id);
     if (!proj) return false;
     const missing: Array<{ name: string; size?: number; fileKey: string }> = [];
     for (const source of [...(proj.media || []), ...(proj.audioTracks || []), ...(proj.overlays || [])]) {
@@ -1237,15 +1193,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const listProjects = useCallback(async (): Promise<ProjectMeta[]> => {
     const localAll = await idbAll<any>(STORE_PROJECTS);
-    const owner = await projectOwner();
-    const merged = new Map(localAll.filter(p => !p.ownerId || p.ownerId === owner).map(p => [p.id, p]));
-    try {
-      for (const remote of await listCloudProjects()) {
-        const local = merged.get(remote.id);
-        if (!local || remote.updatedAt > local.updatedAt) merged.set(remote.id, { ...remote, coverImage: local?.coverImage });
-      }
-    } catch { /* List offline projects without discarding their edits. */ }
-    const localProjects: ProjectMeta[] = Array.from(merged.values()).map((p) => {
+    const localProjects: ProjectMeta[] = localAll.map((p) => {
       const cover = sanitizeCoverUrl(p.coverImage || p.cover_image);
       return {
         id: p.id, name: p.name, updatedAt: p.updatedAt || 0,
@@ -1279,10 +1227,6 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const deleteProject = useCallback(async (id: string) => {
     const proj = await idbGet<any>(STORE_PROJECTS, id);
-    const owner = await projectOwner();
-    if (proj?.ownerId && proj.ownerId !== owner) throw new Error("Project belongs to another account");
-    // Confirm remote deletion before removing local files; offline deletion must not resurrect a project.
-    await deleteCloudProject(id, proj?.ownerId || owner);
     if (proj) {
       const fileKeys = new Set<string>();
       for (const m of proj.media || []) {

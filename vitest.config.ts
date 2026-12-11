@@ -12,8 +12,6 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@/integrations/supabase/client": path.resolve(__dirname, "./src/lib/cloudClient.ts"),
-      "../supabase/client": path.resolve(__dirname, "./src/lib/cloudClient.ts"),
       "@": path.resolve(__dirname, "./src"),
     },
   },

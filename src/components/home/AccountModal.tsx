@@ -5,44 +5,35 @@ import {
   Shield,
   Sparkles,
   Settings,
-  LogOut,
   FolderOpen,
   Cpu,
-  Cloud,
+  HardDrive,
   CheckCircle2,
   Crown
 } from "lucide-react";
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
+import { getLocalProfile } from "@/lib/localProfile";
 
 interface AccountModalProps {
   isOpen: boolean;
   onClose: () => void;
-  session: any;
-  isGuest?: boolean;
   onNavigate: (tab: string) => void;
-  onLogout?: () => void;
   projectsCount?: number;
 }
 
 export const AccountModal: React.FC<AccountModalProps> = ({
   isOpen,
   onClose,
-  session,
-  isGuest,
   onNavigate,
-  onLogout,
   projectsCount = 0,
 }) => {
   if (!isOpen) return null;
 
   const en = getLang() === "en";
-  const userAvatar = session?.user?.user_metadata?.avatar_url;
-  const userName =
-    session?.user?.user_metadata?.full_name ||
-    session?.user?.user_metadata?.name ||
-    (isGuest ? (en ? "Guest User" : "مستخدم ضيف") : "Vireon Creator");
-  const userEmail = session?.user?.email || (isGuest ? (en ? "Temporary Guest Session" : "جلسة مؤقتة بدون حساب") : "");
+  const profile = getLocalProfile();
+  const userAvatar = profile.avatar;
+  const userName = profile.name || (en ? "Vireon Creator" : "منشئ فيرون");
 
   return (
     <div
@@ -65,7 +56,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 {en ? "Account Profile" : "الملف الشخصي والحساب"}
               </h2>
               <span className="text-[10px] text-muted-foreground block">
-                {en ? "Manage your identity & cloud sync" : "إدارة بيانات حسابك والمزامنة السحابية"}
+                {en ? "Manage your on-device profile" : "إدارة ملفك المحلي على جهازك"}
               </span>
             </div>
           </div>
@@ -108,10 +99,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <p className="text-base font-bold text-foreground truncate">{userName}</p>
                 <Crown className="w-4 h-4 text-amber-400 shrink-0" />
               </div>
-              {userEmail && <p className="text-xs text-muted-foreground truncate mt-0.5">{userEmail}</p>}
+              {userName && <p className="text-xs text-muted-foreground truncate mt-0.5">{en ? "Local workspace · no account" : "مساحة عمل محلية · بدون حساب"}</p>}
               <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-primary/15 text-primary border border-primary/30">
                 <Sparkles className="w-3 h-3" />
-                <span>{isGuest ? (en ? "Guest Mode" : "وضع الضيف") : (en ? "Pro AI Creator" : "حساب AI مفعّل")}</span>
+                <span>{en ? "Local Creator" : "منشئ محلي"}</span>
               </div>
             </div>
           </div>
@@ -137,12 +128,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
           <div className="bg-secondary/50 border border-border/70 rounded-xl p-3 text-center">
             <div className="flex justify-center mb-1 text-emerald-400">
-              <Cloud className="w-4 h-4" />
+              <HardDrive className="w-4 h-4" />
             </div>
             <div className="text-base font-bold text-emerald-400 leading-tight">
-              {isGuest ? (en ? "Local" : "محلي") : (en ? "Active" : "نشط")}
+              {en ? "Local" : "محلي"}
             </div>
-            <div className="text-[10px] text-muted-foreground">{en ? "Cloud Sync" : "مزامنة"}</div>
+            <div className="text-[10px] text-muted-foreground">{en ? "Storage" : "تخزين"}</div>
           </div>
         </div>
 
@@ -179,21 +170,6 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <Settings className="w-4 h-4" />
             <span>{en ? "Open App Settings" : "فتح إعدادات التطبيق الكاملة"}</span>
           </button>
-
-          {/* Logout or switch */}
-          {onLogout && (
-            <button
-              onClick={() => {
-                playSfx("click");
-                onClose();
-                onLogout();
-              }}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-secondary hover:bg-destructive/15 text-muted-foreground hover:text-destructive font-medium text-xs transition-colors border border-border/60"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>{isGuest ? (en ? "Exit Guest Mode" : "الخروج من وضع الضيف") : (en ? "Sign Out" : "تسجيل الخروج")}</span>
-            </button>
-          )}
         </div>
       </div>
     </div>

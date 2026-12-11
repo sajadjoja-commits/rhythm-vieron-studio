@@ -427,66 +427,121 @@ export async function generateThumbnails(
   });
 }
 
-// Detect silence segments → returns cut points (timeline seconds within video duration)
+// Detect silence segments → returns real silent ranges inside the media duration.
 export interface SilenceOptions {
   thresholdDb?: number; // e.g. -45
   minSilenceMs?: number; // e.g. 400
+  /** Kept at each interior edge so word tails and breath onsets are not clipped. */
+  paddingMs?: number;
 }
 
+export interface SilenceSegment {
+  start: number;
+  end: number;
+}
+
+async function decodeAudioBuffer(file: File): Promise<AudioBuffer | null> {
+  const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+  if (!Ctx) return null;
+  const arrayBuffer = await file.arrayBuffer();
+  const tmpCtx = new Ctx();
+  try {
+    return await new Promise<AudioBuffer>((resolve, reject) => {
+      tmpCtx.decodeAudioData(arrayBuffer.slice(0), resolve, reject);
+    });
+  } catch {
+    return null;
+  } finally {
+    await tmpCtx.close?.().catch(() => {});
+  }
+}
+
+/**
+ * Scans every channel in 20 ms windows and reports silent runs that are at
+ * least `minSilenceMs` long. Interior edges are padded so cutting a run does
+ * not clip the tail of the previous word or the onset of the next one.
+ */
+export async function detectSilenceSegments(
+  file: File,
+  opts: SilenceOptions = {},
+): Promise<SilenceSegment[]> {
+  const { thresholdDb = -42, minSilenceMs = 450, paddingMs = 70 } = opts;
+  const audioBuffer = await decodeAudioBuffer(file);
+  if (!audioBuffer || audioBuffer.length === 0) return [];
+
+  const sampleRate = audioBuffer.sampleRate;
+  const totalDuration = audioBuffer.length / sampleRate;
+  const windowSize = Math.max(1, Math.floor(sampleRate * 0.02)); // 20ms
+  const minSilentWindows = Math.max(1, Math.ceil(minSilenceMs / 20));
+  const threshold = Math.pow(10, thresholdDb / 20);
+
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < audioBuffer.numberOfChannels; c++) {
+    channels.push(audioBuffer.getChannelData(c));
+  }
+
+  // Per-window RMS across all channels (a mono-only scan misses audio that
+  // sits on the right channel of a stereo/camera track).
+  const frameCount = Math.ceil(audioBuffer.length / windowSize);
+  const rmsByWindow = new Float32Array(frameCount);
+  for (let f = 0; f < frameCount; f++) {
+    const start = f * windowSize;
+    const end = Math.min(start + windowSize, audioBuffer.length);
+    const len = end - start;
+    let energy = 0;
+    for (const ch of channels) {
+      for (let j = start; j < end; j++) {
+        const v = ch[j];
+        energy += v * v;
+      }
+    }
+    rmsByWindow[f] = Math.sqrt(energy / Math.max(1, len * channels.length));
+  }
+
+  const segments: SilenceSegment[] = [];
+  let inSilence = false;
+  let runStartFrame = 0;
+
+  const pushRun = (startFrame: number, endFrameExclusive: number) => {
+    if (endFrameExclusive - startFrame < minSilentWindows) return;
+    const rawStart = (startFrame * windowSize) / sampleRate;
+    const rawEnd = Math.min(totalDuration, (endFrameExclusive * windowSize) / sampleRate);
+    const pad = Math.max(0, paddingMs) / 1000;
+    const isLead = rawStart <= 0.001;
+    const isTail = rawEnd >= totalDuration - 0.001;
+    const start = rawStart + (isLead ? 0 : pad);
+    const end = rawEnd - (isTail ? 0 : pad);
+    if (end - start >= 0.04) segments.push({ start, end });
+  };
+
+  for (let f = 0; f < frameCount; f++) {
+    const silent = rmsByWindow[f] < threshold;
+    if (silent) {
+      if (!inSilence) {
+        inSilence = true;
+        runStartFrame = f;
+      }
+    } else if (inSilence) {
+      pushRun(runStartFrame, f);
+      inSilence = false;
+    }
+    // Let the UI breathe on long files without giving up the scan.
+    if (f > 0 && f % 4000 === 0) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  if (inSilence) pushRun(runStartFrame, frameCount);
+
+  return segments;
+}
+
+// Backwards-compatible cut points: midpoint of every detected silent range.
 export async function detectSilenceCutPoints(
   file: File,
   opts: SilenceOptions = {},
 ): Promise<number[]> {
-  const { thresholdDb = -42, minSilenceMs = 450 } = opts;
-  const arrayBuffer = await file.arrayBuffer();
-  const tmpCtx = new ((window as any).AudioContext || (window as any).webkitAudioContext)();
-  let audioBuffer: AudioBuffer;
-  try {
-    audioBuffer = await new Promise((resolve, reject) => {
-      tmpCtx.decodeAudioData(arrayBuffer.slice(0), resolve, reject);
-    });
-  } finally {
-    await tmpCtx.close?.().catch(() => {});
-  }
-
-  const channel = audioBuffer.getChannelData(0);
-  const sampleRate = audioBuffer.sampleRate;
-  const windowSize = Math.floor(sampleRate * 0.02); // 20ms
-  const minSilentWindows = Math.ceil(minSilenceMs / 20);
-  const threshold = Math.pow(10, thresholdDb / 20);
-
-  const cuts: number[] = [];
-  let silentRun = 0;
-  let inSilence = false;
-  let silenceStartIdx = 0;
-
-  for (let i = 0; i < channel.length; i += windowSize) {
-    let sum = 0;
-    const end = Math.min(i + windowSize, channel.length);
-    for (let j = i; j < end; j++) sum += channel[j] * channel[j];
-    const rms = Math.sqrt(sum / (end - i));
-    const isSilent = rms < threshold;
-
-    if (isSilent) {
-      if (!inSilence) {
-        inSilence = true;
-        silenceStartIdx = i;
-        silentRun = 1;
-      } else silentRun++;
-    } else {
-      if (inSilence && silentRun >= minSilentWindows) {
-        const startTime = silenceStartIdx / sampleRate;
-        const endTime = i / sampleRate;
-        const cutAt = (startTime + endTime) / 2;
-        cuts.push(cutAt);
-      }
-      inSilence = false;
-      silentRun = 0;
-    }
-
-    if (i % (windowSize * 500) === 0) {
-      await new Promise((r) => setTimeout(r, 0));
-    }
-  }
-  return cuts;
+  const segments = await detectSilenceSegments(file, opts);
+  return segments
+    .map((s) => (s.start + s.end) / 2)
+    .sort((a, b) => a - b);
 }

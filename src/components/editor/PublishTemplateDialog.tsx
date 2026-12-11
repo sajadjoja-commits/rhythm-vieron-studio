@@ -1,15 +1,13 @@
 import { useState, useEffect, useRef } from "react";
 import { 
   X, Sparkles, Image as ImageIcon, Lock, Unlock, Hash, Check, 
-  Copy, Share2, Film, Type, Music, Layers, Palette, Eye, AlertCircle, Loader2 
+  Copy, Share2, Film, Type, Music, Layers, Palette, Eye, AlertCircle, Loader2, Download 
 } from "lucide-react";
 import { useMedia, Clip, Caption, OverlayItem, AudioTrackItem } from "@/context/MediaContext";
-import { supabase } from "@/integrations/supabase/client";
-import { publishTemplateToSupabase, generateTemplateShareUrl } from "@/services/templateService";
+import { publishTemplate, generateTemplateShareUrl, exportTemplateToJson } from "@/services/templateService";
 import { PublishedTemplate, EditableProjectData } from "@/types/template";
 import { toast } from "sonner";
 import { t, isRTL, getLang } from "@/lib/i18n";
-import AuthScreen from "@/components/AuthScreen";
 
 interface Props {
   open: boolean;
@@ -34,10 +32,6 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
     coverImage,
   } = useMedia();
 
-  const [session, setSession] = useState<any>(null);
-  const [checkingAuth, setCheckingAuth] = useState(true);
-  const [showAuthModal, setShowAuthModal] = useState(false);
-
   // Form State
   const [title, setTitle] = useState(projectName || "My Template");
   const [hashtagInput, setHashtagInput] = useState("");
@@ -59,20 +53,6 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
   const [copiedLink, setCopiedLink] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setCheckingAuth(false);
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setCheckingAuth(false);
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
 
   // Initialize clip locks on open: default 1st video clip editable, others locked unless toggled
   useEffect(() => {
@@ -202,16 +182,6 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
   };
 
   const handlePublish = async () => {
-    if (!navigator.onLine) {
-      toast.error(isRTL() ? "يتطلب نشر القوالب اتصالاً بالإنترنت" : "Internet connection is required to publish templates");
-      return;
-    }
-
-    if (!session?.user) {
-      setShowAuthModal(true);
-      return;
-    }
-
     if (!title.trim()) {
       toast.error(isRTL() ? "يرجى إدخال عنوان للقالب" : "Please enter a template title");
       return;
@@ -260,21 +230,15 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
         mediaItems: mediaItemsMeta,
       };
 
-      const result = await publishTemplateToSupabase(
+      const result = await publishTemplate(
         title,
         hashtags,
         coverUrl,
         projectData
       );
 
-      if (result.remote) {
-        setPublishedTemplate(result);
-        toast.success(isRTL() ? "تم نشر القالب بنجاح!" : "Template published successfully!");
-      } else {
-        setPublishedTemplate(null);
-        const reasonText = result.remoteError ? ` (${result.remoteError})` : "";
-        toast.error(`حُفظ على جهازك فقط ولم يُنشر${reasonText}`);
-      }
+      setPublishedTemplate(result.template);
+      toast.success(isRTL() ? "تم حفظ القالب على جهازك!" : "Template saved on your device!");
     } catch (err: any) {
       console.error("Publish template error:", err);
       toast.error(err.message || (isRTL() ? "فشل نشر القالب" : "Failed to publish template"));
@@ -288,29 +252,28 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
     const shareUrl = generateTemplateShareUrl(publishedTemplate.id);
     navigator.clipboard.writeText(shareUrl);
     setCopiedLink(true);
-    toast.success(isRTL() ? "تم نسخ رابط القالب للمشاركة!" : "Template share link copied to clipboard!");
+    toast.success(isRTL() ? "تم نسخ رابط القالب!" : "Template link copied to clipboard!");
     setTimeout(() => setCopiedLink(false), 2500);
+  };
+
+  const handleExportTemplateFile = () => {
+    if (!publishedTemplate) return;
+    const blob = new Blob([exportTemplateToJson(publishedTemplate)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const safeName = publishedTemplate.title.replace(/[^\w\u0600-\u06FF-]+/g, "-").slice(0, 40) || "template";
+    link.href = url;
+    link.download = `vireon-template-${safeName}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success(isRTL() ? "تم تصدير ملف القالب" : "Template file exported");
   };
 
   if (embedded) {
     return (
       <div className="w-full space-y-6 animate-in fade-in duration-200">
-        {/* Auth Screen Modal if required */}
-        {showAuthModal && (
-          <div className="fixed inset-0 z-[120] bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="relative w-full max-w-md bg-card border border-border rounded-2xl overflow-hidden p-4">
-              <button
-                type="button"
-                onClick={() => setShowAuthModal(false)}
-                className="absolute top-3 left-3 z-10 p-2 rounded-full bg-secondary/80 text-foreground"
-              >
-                <X className="w-4 h-4" />
-              </button>
-              <AuthScreen onLoginSuccess={() => setShowAuthModal(false)} />
-            </div>
-          </div>
-        )}
-
         {publishedTemplate ? (
           /* Success Celebration & Share Screen */
           <div className="text-center space-y-5 py-4">
@@ -543,21 +506,6 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
 
   return (
     <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      {/* Auth Screen Modal if required */}
-      {showAuthModal && (
-        <div className="fixed inset-0 z-[120] bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="relative w-full max-w-md bg-card border border-border rounded-2xl overflow-hidden p-4">
-            <button
-              onClick={() => setShowAuthModal(false)}
-              className="absolute top-3 left-3 z-10 p-2 rounded-full bg-secondary/80 text-foreground"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <AuthScreen onLoginSuccess={() => setShowAuthModal(false)} />
-          </div>
-        </div>
-      )}
-
       <div className="w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-secondary/30">
@@ -643,7 +591,14 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
                 </div>
               </div>
 
-              <div className="flex justify-center gap-3 pt-3">
+              <div className="flex flex-wrap justify-center gap-3 pt-3">
+                <button
+                  onClick={handleExportTemplateFile}
+                  className="px-5 py-2.5 rounded-xl bg-primary/15 text-primary border border-primary/30 font-bold text-xs hover:bg-primary/25 flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {isRTL() ? "تصدير ملف القالب" : "Export Template File"}
+                </button>
                 <button
                   onClick={onClose}
                   className="px-5 py-2.5 rounded-xl bg-secondary text-secondary-foreground font-bold text-xs hover:bg-secondary/80"
@@ -655,22 +610,6 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
           ) : (
             /* Main Setup Form */
             <>
-              {/* Login Banner check */}
-              {!session?.user && (
-                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 flex items-center justify-between text-amber-500 text-xs">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>{isRTL() ? "يتطلب نشر القوالب تسجيل الدخول بحسابك" : "You need to log in to publish templates"}</span>
-                  </div>
-                  <button
-                    onClick={() => setShowAuthModal(true)}
-                    className="px-3 py-1 rounded-lg bg-amber-500 text-black font-bold text-[11px]"
-                  >
-                    {isRTL() ? "تسجيل الدخول" : "Log In"}
-                  </button>
-                </div>
-              )}
-
               {/* Step 1: Cover Image & Details */}
               <div className="space-y-4">
                 <h3 className="font-heading font-bold text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">

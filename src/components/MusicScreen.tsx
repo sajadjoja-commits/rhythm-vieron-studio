@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect } from "react";
 import { Capacitor } from "@/lib/native";
 import { getNativeMediaPlugin } from "@/services/nativeMediaPlugin";
 import { Search, Play, Pause, Upload, Music2, Headphones, Guitar, Film, Volume2, Image as ImageIcon, Link, Trash2, Sparkles, Mic, Zap } from "lucide-react";
-import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, removeLibraryTrack, getGenreCoverImage, fetchSupabaseMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, removeLibraryTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
 import { getLang, t } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 
@@ -33,7 +33,7 @@ const MusicScreen = () => {
   const [activeGenre, setActiveGenre] = useState("all");
   const [query, setQuery] = useState("");
   const [savedTracks, setSavedTracks] = useState<BuiltinTrack[]>(() => getSavedLibraryTracks());
-  const [supabaseTracks, setSupabaseTracks] = useState<BuiltinTrack[]>(() => BUILTIN_TRACKS);
+  const [bundledTracks, setBundledTracks] = useState<BuiltinTrack[]>(() => BUILTIN_TRACKS);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.8);
@@ -42,8 +42,8 @@ const MusicScreen = () => {
 
   useEffect(() => {
     let active = true;
-    fetchSupabaseMusicTracks().then((tracks) => {
-      if (active) setSupabaseTracks(tracks);
+    loadBundledMusicTracks().then((tracks) => {
+      if (active) setBundledTracks(tracks);
     });
     return () => {
       active = false;
@@ -52,7 +52,7 @@ const MusicScreen = () => {
   }, []);
 
   const trackMap = new Map<string, BuiltinTrack>();
-  [...savedTracks, ...supabaseTracks].forEach((t) => trackMap.set(t.id, t));
+  [...savedTracks, ...bundledTracks].forEach((t) => trackMap.set(t.id, t));
   const all: UserTrack[] = Array.from(trackMap.values());
   const filtered = all.filter((t2) => {
     const okGenre = activeGenre === "all" || t2.genre === activeGenre;

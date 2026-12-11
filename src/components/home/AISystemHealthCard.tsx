@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Cpu, HardDrive, Zap, Cloud, CheckCircle, Activity } from "lucide-react";
+import { Cpu, HardDrive, Zap, CheckCircle, Activity } from "lucide-react";
 import { aiService, AICapabilities } from "@/services/ai";
 
 interface AISystemHealthCardProps {
@@ -109,18 +109,18 @@ export const AISystemHealthCard: React.FC<AISystemHealthCardProps> = ({ en }) =>
           </div>
         </div>
 
-        {/* Cloud Connection */}
+        {/* Local Storage */}
         <div className="p-2.5 rounded-xl bg-secondary/40 border border-border/40 flex items-center gap-2 col-span-2 sm:col-span-2">
-          <Cloud className="w-3.5 h-3.5 text-cyan-400" />
+          <HardDrive className="w-3.5 h-3.5 text-cyan-400" />
           <div className="flex-1 overflow-hidden flex items-center justify-between">
             <div>
               <p className="text-[9px] font-semibold text-muted-foreground uppercase">
-                {en ? "Cloud Connection" : "الاتصال السحابي"}
+                {en ? "Local Storage" : "التخزين المحلي"}
               </p>
-              <p className="text-[10px] font-bold text-foreground truncate">{en ? "Online (100% Ready)" : "متصل وجاهز"}</p>
+              <p className="text-[10px] font-bold text-foreground truncate">{en ? "On-device (100% Ready)" : "على الجهاز وجاهز"}</p>
             </div>
             <span className="text-[9px] font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded-full">
-              FLUX.1 + Gemini
+              {en ? "No account" : "بدون حساب"}
             </span>
           </div>
         </div>

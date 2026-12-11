@@ -721,8 +721,26 @@ export function buildMusicalBeatSlots(
       }
 
       if (shotDur > maxShotDuration) {
-        cutTime = currentSlotStart + maxShotDuration;
-        shotDur = maxShotDuration;
+        // Prefer an earlier beat that still fits inside maxShotDuration so the
+        // cut stays on the musical grid instead of dropping to an arbitrary
+        // timestamp mid-beat.
+        let fittedIdx = targetNextBeatIdx;
+        for (let j = targetNextBeatIdx - 1; j > bIdx; j--) {
+          const d = beats[j].time - currentSlotStart;
+          if (d >= minShotDuration && d <= maxShotDuration) {
+            fittedIdx = j;
+            break;
+          }
+        }
+        const fittedDur = beats[fittedIdx].time - currentSlotStart;
+        if (fittedDur >= minShotDuration && fittedDur <= maxShotDuration) {
+          targetNextBeatIdx = fittedIdx;
+          cutTime = beats[fittedIdx].time;
+          shotDur = fittedDur;
+        } else {
+          cutTime = currentSlotStart + maxShotDuration;
+          shotDur = maxShotDuration;
+        }
       }
 
       // Cap at target duration

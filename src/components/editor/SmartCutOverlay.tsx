@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Wand2, X, Check, AudioWaveform, Scissors, Volume2 } from "lucide-react";
-import { useMedia, Clip } from "@/context/MediaContext";
+import { useMedia, Clip, Caption, OverlayItem } from "@/context/MediaContext";
 import { useAdGate } from "@/context/AdGateContext";
-import { detectSilenceCutPoints } from "@/lib/videoUtils";
-import { requireOnline } from "@/lib/net";
+import { detectSilenceSegments, type SilenceSegment } from "@/lib/videoUtils";
 import { toast } from "sonner";
 
 interface Props {
@@ -23,7 +22,16 @@ const SENS = [
 ] as const;
 
 const SmartCutOverlay = ({ open, onClose }: Props) => {
-  const { clips, getMediaById, setClips } = useMedia();
+  const {
+    clips,
+    getMediaById,
+    setClips,
+    setCaptions,
+    setOverlays,
+    setAudioTracks,
+    setFilters,
+    setVfx,
+  } = useMedia();
   const { requestAccess } = useAdGate();
   const [phase, setPhase] = useState<Phase>("config");
   const [progress, setProgress] = useState(0);
@@ -52,7 +60,6 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
       setPhase("error");
       return;
     }
-    if (!(await requireOnline("القص الذكي"))) { onClose(); return; }
     const granted = await requestAccess("smart-cut", 5);
     if (!granted) { onClose(); return; }
 
@@ -63,47 +70,138 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
     const { thresholdDb, minSilenceMs } = SENS[sens];
 
     try {
-      // Analyze every unique video clip and remember its silence points.
-      const cutsByMedia = new Map<string, number[]>();
+      // Analyze every unique video clip and remember its real silent ranges.
+      const silenceByMedia = new Map<string, SilenceSegment[]>();
       for (const mediaId of videoMediaIds) {
         const media = getMediaById(mediaId);
         if (!media?.file) continue;
         try {
-          const cuts = await detectSilenceCutPoints(media.file, { thresholdDb, minSilenceMs });
-          cutsByMedia.set(mediaId, cuts);
+          const segments = await detectSilenceSegments(media.file, { thresholdDb, minSilenceMs });
+          silenceByMedia.set(mediaId, segments);
         } catch {
-          cutsByMedia.set(mediaId, []);
+          silenceByMedia.set(mediaId, []);
         }
       }
       clearInterval(timer);
       setPhase("cutting");
       setProgress(0.95);
 
-      let total = 0;
-      setClips((prev) => {
-        const next: Clip[] = [];
-        for (const c of prev) {
-          const cuts = cutsByMedia.get(c.mediaId);
-          if (!cuts || cuts.length === 0) { next.push(c); continue; }
-          const inner = cuts.filter((cu) => cu > c.in + 0.1 && cu < c.out - 0.1).sort((a, b) => a - b);
-          if (inner.length === 0) { next.push(c); continue; }
-          let prevPoint = c.in;
-          for (const cu of inner) {
-            next.push({ id: uid(), mediaId: c.mediaId, in: prevPoint, out: cu });
-            prevPoint = cu;
-            total++;
-          }
-          next.push({ id: uid(), mediaId: c.mediaId, in: prevPoint, out: c.out });
-        }
-        return next;
-      });
+      // Build the cut-down clip list and the timeline ranges removed while
+      // preserving per-clip properties (speed, transitions, keyframes, ...).
+      const nextClips: Clip[] = [];
+      const removals: Array<{ start: number; end: number }> = [];
+      let timelineCursor = 0;
+      let removedRanges = 0;
 
-      setFoundCount(total);
+      for (const c of clips) {
+        const speed = Math.max(0.01, c.speed || 1);
+        const clipStart = timelineCursor;
+        timelineCursor += Math.max(0, (c.out - c.in) / speed);
+        const segments = silenceByMedia.get(c.mediaId);
+        if (!segments || segments.length === 0) { nextClips.push(c); continue; }
+
+        // Source ranges that survive after removing every silent overlap.
+        const kept: Array<[number, number]> = [];
+        let cursor = c.in;
+        for (const s of segments) {
+          const a = Math.max(c.in, s.start);
+          const b = Math.min(c.out, s.end);
+          if (b <= a + 0.02) continue;
+          if (a > cursor) kept.push([cursor, a]);
+          cursor = Math.max(cursor, b);
+        }
+        if (cursor < c.out) kept.push([cursor, c.out]);
+
+        const usable = kept.filter(([a, b]) => b - a >= 0.06);
+        if (usable.length === 0) { nextClips.push(c); continue; }
+
+        // The complement of the kept ranges is what gets removed.
+        let complement = c.in;
+        for (const [a, b] of usable) {
+          if (a > complement) {
+            removals.push({
+              start: clipStart + (complement - c.in) / speed,
+              end: clipStart + (a - c.in) / speed,
+            });
+            removedRanges++;
+          }
+          complement = b;
+        }
+        if (complement < c.out) {
+          removals.push({
+            start: clipStart + (complement - c.in) / speed,
+            end: clipStart + (c.out - c.in) / speed,
+          });
+          removedRanges++;
+        }
+
+        usable.forEach(([a, b], i) => {
+          nextClips.push(
+            i === 0
+              ? { ...c, in: a, out: b }
+              : { ...c, id: uid(), in: a, out: b, transitionIn: { type: "none", duration: 0 } }
+          );
+        });
+      }
+
+      setFoundCount(removedRanges);
       setProgress(1);
       setPhase("done");
       try { navigator.vibrate?.(20); } catch { /* ignore */ }
-      if (total > 0) toast.success(`تم اكتشاف ${total} نقطة صمت وتقطيع الفيديو`);
-      else toast.info("لم يتم اكتشاف فترات صمت كافية");
+
+      if (removedRanges === 0) {
+        toast.info("لم يتم اكتشاف فترات صمت كافية");
+      } else {
+        removals.sort((a, b) => a.start - b.start);
+        // Maps an old timeline time to the shortened timeline.
+        const mapTime = (t: number) => {
+          let removed = 0;
+          for (const r of removals) {
+            if (t <= r.start) break;
+            removed += Math.min(t, r.end) - r.start;
+          }
+          return Math.max(0, t - removed);
+        };
+
+        setClips(nextClips);
+        setCaptions((prev) =>
+          prev
+            .map((cap) => {
+              const start = mapTime(cap.start);
+              const end = mapTime(cap.end);
+              return end - start >= 0.05 ? { ...cap, start, end } : null;
+            })
+            .filter((cap): cap is Caption => Boolean(cap))
+        );
+        setOverlays((prev) =>
+          prev
+            .map((o) => {
+              const start = mapTime(o.start);
+              const end = mapTime(o.end);
+              return end - start >= 0.05 ? { ...o, start, end } : null;
+            })
+            .filter((o): o is OverlayItem => Boolean(o))
+        );
+        setAudioTracks((prev) =>
+          prev.map((track) =>
+            track.kind === "music"
+              ? track
+              : {
+                  ...track,
+                  start: mapTime(track.start),
+                  end: track.end !== undefined ? mapTime(track.end) : undefined,
+                }
+          )
+        );
+        setFilters((prev) =>
+          prev.map((f) => ({ ...f, start: mapTime(f.start), end: mapTime(f.end) }))
+        );
+        setVfx((prev) =>
+          prev.map((v) => ({ ...v, start: mapTime(v.start), end: mapTime(v.end) }))
+        );
+
+        toast.success(`تمت إزالة ${removedRanges} فترة صمت وتقصير الفيديو`);
+      }
     } catch (e) {
       clearInterval(timer);
       console.error(e);
@@ -150,7 +248,7 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
       </h3>
       <p className="text-xs text-muted-foreground mb-6 text-center max-w-xs">
         {phase === "done"
-          ? foundCount > 0 ? `تم تقطيع الفيديو على ${foundCount} نقطة صمت` : "لا توجد فترات صمت كافية"
+          ? foundCount > 0 ? `تمت إزالة ${foundCount} فترة صمت من الفيديو` : "لا توجد فترات صمت كافية"
           : "يكتشف الذكاء الاصطناعي لحظات الصمت في كل المقاطع ويقطعها تلقائياً"}
       </p>
 
