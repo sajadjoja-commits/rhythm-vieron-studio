@@ -55,6 +55,10 @@ export interface MontageResult {
     hasFacesDetected?: boolean;
     visionEngine?: "mediapipe" | "heuristic_fallback";
     degradedSegments?: number;
+    /** Mean brightness (0..1) of the segments that made it into the cut. */
+    avgBrightness?: number;
+    /** Mean colourfulness (0..1) of the segments that made it into the cut. */
+    avgColorfulness?: number;
   };
 }
 
@@ -915,6 +919,11 @@ export interface SegmentScoringWeights {
   brightnessWeight: number;
   colorWeight: number;
   faceWeight: number;
+  /**
+   * How strongly cuts that fall inside a candidate shot are avoided.
+   * 0 keeps the historical 0.25 penalty, 1 tightens it to 0.05.
+   */
+  sceneChangeWeight?: number;
 }
 
 /**
@@ -937,7 +946,9 @@ export function computeSegmentScore(
   const audioVal = Math.min(1, Math.max(0, seg.audioEnergy ?? 0));
   const brightVal = Math.min(1, Math.max(0, seg.brightness));
 
-  const transitionPen = seg.containsTransition ? 0.25 : 1.0;
+  const transitionPen = seg.containsTransition
+    ? Math.max(0.05, 0.25 - 0.2 * Math.min(1, Math.max(0, weights?.sceneChangeWeight ?? 0)))
+    : 1.0;
   const fallbackPen = seg.fallback ? 0.15 : 1.0;
 
   let defaultBaseScore = 0;
@@ -2079,6 +2090,29 @@ export async function runSmartBeatMontage({
     ? allCandidateSegments.reduce((a, s) => a + s.score, 0) / allCandidateSegments.length
     : 0;
 
+  // Source statistics for the clips that were actually chosen, used by the
+  // adaptive colour grade. Matching is done on mediaId + nearest `in`.
+  const selectedStats = finalClips.map((clip) => {
+    let best: Segment | undefined;
+    let bestDelta = Number.POSITIVE_INFINITY;
+    for (const seg of allCandidateSegments) {
+      if (seg.mediaId !== clip.mediaId) continue;
+      const delta = Math.abs(seg.in - clip.in);
+      if (delta < bestDelta) {
+        bestDelta = delta;
+        best = seg;
+      }
+    }
+    return bestDelta <= 0.75 ? best : undefined;
+  }).filter((s): s is Segment => Boolean(s));
+
+  const avgBrightness = selectedStats.length
+    ? selectedStats.reduce((a, s) => a + s.brightness, 0) / selectedStats.length
+    : undefined;
+  const avgColorfulness = selectedStats.length
+    ? selectedStats.reduce((a, s) => a + s.colorfulness, 0) / selectedStats.length
+    : undefined;
+
   const visionStatus = getVisionAnalysisStatus();
   disposeVisionModels();
   clearAudioBufferCache();
@@ -2109,8 +2143,56 @@ export async function runSmartBeatMontage({
       hasFacesDetected,
       visionEngine: visionStatus.lastEngineUsed === "mediapipe" ? "mediapipe" : "heuristic_fallback",
       degradedSegments: allCandidateSegments.filter((sg) => sg.fallback).length,
+      avgBrightness,
+      avgColorfulness,
     },
   };
+}
+
+/**
+ * Derives an exposure/saturation correction from what the analyser actually
+ * measured on the selected clips. Returns an empty list when the footage is
+ * already close to target, so no-op grades are never injected.
+ *
+ * Filter intensity is not centred on zero: `brightness` maps to
+ * `0.5 + 1.5 * i` and `saturate` maps to `3 * i`, so neutral is 1/3.
+ */
+export function buildAdaptiveColorGrade(
+  analysis: { avgBrightness?: number; avgColorfulness?: number },
+  totalDuration: number
+): FilterItem[] {
+  const out: FilterItem[] = [];
+  const dur = Math.max(0, totalDuration);
+  if (dur <= 0) return out;
+  const makeId = () => `autograde-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const b = analysis.avgBrightness;
+  if (typeof b === "number" && Number.isFinite(b)) {
+    let target: number | null = null;
+    if (b < 0.42) target = Math.min(1.35, 1 + ((0.42 - b) / 0.27) * 0.35);
+    else if (b > 0.72) target = Math.max(0.82, 1 - ((b - 0.72) / 0.28) * 0.18);
+    if (target !== null) {
+      const intensity = Math.min(1, Math.max(0, (target - 0.5) / 1.5));
+      if (Math.abs(intensity - 1 / 3) > 0.02) {
+        out.push({ id: makeId(), type: "brightness", start: 0, end: dur, intensity });
+      }
+    }
+  }
+
+  const c = analysis.avgColorfulness;
+  if (typeof c === "number" && Number.isFinite(c)) {
+    let target: number | null = null;
+    if (c < 0.3) target = Math.min(1.35, 1 + ((0.3 - c) / 0.3) * 0.35);
+    else if (c > 0.75) target = Math.max(0.9, 1 - ((c - 0.75) / 0.25) * 0.1);
+    if (target !== null) {
+      const intensity = Math.min(1, Math.max(0, target / 3));
+      if (Math.abs(intensity - 1 / 3) > 0.02) {
+        out.push({ id: makeId(), type: "saturate", start: 0, end: dur, intensity });
+      }
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -2138,7 +2220,6 @@ export async function runAutoMontage(
   } = options || {};
 
   try {
-    const beatSync = template.ai.musicSync;
     const resolvedTargetDuration = overrideDuration || template.ai.targetDuration || 30;
     const minShotDuration = template.ai.minClipSec || 0.8;
     const maxShotDuration = template.ai.maxClipSec || 4.0;
@@ -2151,41 +2232,49 @@ export async function runAutoMontage(
       brightnessWeight: template.ai.brightnessWeight,
       colorWeight: template.ai.colorWeight,
       faceWeight: template.ai.faceWeight,
+      sceneChangeWeight: template.ai.sceneChangeWeight,
     };
 
-    // If template specifies beat sync or musicUrl is given, run rhythm montage
-    const result =
-      beatSync || musicUrl
-        ? await runSmartBeatMontage({
-            media,
-            audioTrackUrl: musicUrl,
-            targetDuration: resolvedTargetDuration,
-            fastMode,
-            minShotDuration,
-            maxShotDuration,
-            transition: tplTransition,
-            weights: tplWeights,
-            alignToMotion,
-            signal,
-            onProgress,
-          })
-        : await runSmartBeatMontage({
-            media,
-            targetDuration: resolvedTargetDuration,
-            fastMode,
-            minShotDuration,
-            maxShotDuration,
-            transition: tplTransition,
-            weights: tplWeights,
-            alignToMotion,
-            signal,
-            onProgress,
-          });
+    // One code path: the beat montage already handles "no music" by falling
+    // back to a duration grid, so the audio URL is simply optional input.
+    const result = await runSmartBeatMontage({
+      media,
+      audioTrackUrl: musicUrl,
+      targetDuration: resolvedTargetDuration,
+      fastMode,
+      minShotDuration,
+      maxShotDuration,
+      transition: tplTransition,
+      weights: tplWeights,
+      alignToMotion,
+      signal,
+      onProgress,
+    });
+
+    // Slow-motion templates: shrink the source window by the same factor as the
+    // playback speed, so the clip still fills its slot and stays on the grid.
+    const TEMPLATE_SLOW_MO_SPEED = 0.75;
+    const clips = template.ai.speedRamp
+      ? result.clips.map((clip) => {
+          const sourceSpan = clip.out - clip.in;
+          if (sourceSpan < 0.4) return clip;
+          return {
+            ...clip,
+            speed: TEMPLATE_SLOW_MO_SPEED,
+            out: Number((clip.in + sourceSpan * TEMPLATE_SLOW_MO_SPEED).toFixed(3)),
+          };
+        })
+      : result.clips;
 
     const style = buildSmartTemplateStyle(template, result.totalDuration);
+    const filters = template.ai.autoColorGrade
+      ? [...style.filters, ...buildAdaptiveColorGrade(result.analysis, result.totalDuration)]
+      : style.filters;
+
     return {
       ...result,
-      filters: style.filters,
+      clips,
+      filters,
       vfx: style.vfx,
       overlays: style.overlays,
       captions: [],

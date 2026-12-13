@@ -120,7 +120,7 @@ const Index = () => {
       } else {
         setLastBackClick(now);
         window.history.pushState({ isHome: true }, "");
-        toast(isRTL() ? "Ø§Ø¶ØºØ· ØªØ±Ø§Ø¬Ø¹ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰ Ù„Ù„Ø®Ø±ÙˆØ¬ Ù…Ù† Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ â¬¥" : "Press back again to exit the application â¬¥");
+        toast(isRTL() ? "اضغط زر الرجوع مرة أخرى للخروج من التطبيق" : "Press back again to exit the application");
       }
     };
 
@@ -179,7 +179,7 @@ const Index = () => {
       const loaded = await loadProject(id);
       if (disposed) return;
       if (!loaded) {
-        toast.error(isRTL() ? "ØªØ¹Ø°Ø± Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ø§Ù„Ù…Ø´Ø±ÙˆØ¹" : "Project not found");
+        toast.error(isRTL() ? "تعذر العثور على المشروع" : "Project not found");
         return;
       }
       showEditorView();
@@ -215,7 +215,7 @@ const Index = () => {
 
 
   const handleOpenEditor = () => {
-    toast.info(isRTL() ? "Ø¬Ø§Ø±Ù ÙØªØ­ Ø§Ù„Ù…Ø­Ø±Ø±..." : "Opening editor...");
+    toast.info(isRTL() ? "جارٍ فتح المحرر..." : "Opening editor...");
     window.history.pushState({ isEditor: true }, "");
     setShowEditor(true);
   };
@@ -235,10 +235,10 @@ const Index = () => {
       <div className="min-h-screen flex flex-col items-center justify-center bg-zinc-950 text-white p-6 animate-fade-in">
         <VireonLogo className="w-16 h-16 mb-6 shadow-xl shadow-primary/20" />
         <h1 className="text-xl font-heading font-extrabold text-foreground mb-2 text-center">
-          {isRTL() ? "ØªÙ… Ø§Ù„Ø®Ø±ÙˆØ¬ Ø¨Ù†Ø¬Ø§Ø­" : "Successfully Exited"}
+          {isRTL() ? "تم الخروج بنجاح" : "Successfully Exited"}
         </h1>
         <p className="text-sm text-zinc-400 text-center max-w-xs leading-relaxed">
-          {isRTL() ? "Ù†Ø´ÙƒØ±Ùƒ Ø¹Ù„Ù‰ Ø§Ø³ØªØ®Ø¯Ø§Ù… ØªØ·Ø¨ÙŠÙ‚Ù†Ø§." : "Thank you for using our app."}
+          {isRTL() ? "نشكرك على استخدام تطبيقنا." : "Thank you for using our app."}
         </p>
         <button
           onClick={() => {
@@ -247,7 +247,7 @@ const Index = () => {
           }}
           className="mt-8 px-5 py-2.5 rounded-xl bg-zinc-800 text-sm font-semibold hover:bg-zinc-700 transition-colors"
         >
-          {isRTL() ? "Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ù„ØªØ·Ø¨ÙŠÙ‚" : "Re-enter Application"}
+          {isRTL() ? "العودة إلى التطبيق" : "Re-enter Application"}
         </button>
       </div>
     );

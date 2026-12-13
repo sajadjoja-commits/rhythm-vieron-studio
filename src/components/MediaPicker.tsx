@@ -48,7 +48,6 @@ export const MediaPicker = ({
 
   const handleFiles = async (files: FileList | File[]) => {
     try {
-      console.log(`[MediaPicker] Processing ${files.length} file(s), isNewProject: ${isNewProject}`);
       let items;
       if (isNewProject) {
         items = await createNewProjectWithFiles(files);
@@ -76,7 +75,6 @@ export const MediaPicker = ({
     const fallback = () => {
       if (isHandled) return;
       isHandled = true;
-      console.log("[MediaPicker] Falling back to standard input...");
       if (inputRef.current) {
         inputRef.current.value = "";
         inputRef.current.click();
@@ -89,8 +87,6 @@ export const MediaPicker = ({
         let method = "pickImage";
         if (accept === "video") method = "pickVideo";
         else if (accept === "both") method = "pickMedia";
-
-        console.log(`[MediaPicker] Invoking native ${method}...`);
 
         const result = await VireonMedia[method]({ multiple }).catch((e: any) => {
           console.warn("[MediaPicker] Native call failed:", e);
@@ -106,7 +102,7 @@ export const MediaPicker = ({
           for (const fileInfo of result.files) {
             try {
               if (process.env.NODE_ENV !== "production") {
-                console.log("[MEDIA INPUT]: NATIVE_URI", {
+                if (import.meta.env.DEV) console.debug("[MEDIA INPUT]: NATIVE_URI", {
                   path: fileInfo.path,
                   webPath: fileInfo.webPath,
                   name: fileInfo.name,
@@ -133,7 +129,6 @@ export const MediaPicker = ({
             return;
           }
         } else if (result && result.success === false && result.message === "CANCELLED") {
-           console.log("[MediaPicker] User cancelled native picker.");
            isHandled = true;
            return;
         }

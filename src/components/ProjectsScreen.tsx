@@ -125,16 +125,9 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
   };
 
   const onNew = () => {
-    console.log("[NewProject] NEW_PROJECT_CLICKED in ProjectsScreen");
-    console.log("[NewProject] STEP 1: click received");
-    console.log("[NewProject] STEP 2: create project started");
     newProject();
-    console.log("[NewProject] STEP 3: project object created");
     toast.success(en ? "New Project Created" : "تم إنشاء مشروع جديد");
-    console.log("[NewProject] STEP 4: project saved");
-    console.log("[NewProject] STEP 5: navigation started");
     onStartEditor();
-    console.log("[NewProject] STEP 6: navigation completed");
   };
 
   const onMoveToTrash = async (p: ProjectMeta, e: React.MouseEvent) => {

@@ -169,6 +169,59 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
   },
 ];
 
+/**
+ * Builds a short, fully offline sample clip: a voiced tone plus low-level
+ * broadband noise and a mains hum, so the denoise/separation tools have
+ * something real to act on without any network request.
+ */
+function createSampleAudioDataUrl(seconds = 4, sampleRate = 44100): string {
+  const total = Math.floor(seconds * sampleRate);
+  const pcm = new Int16Array(total);
+  for (let i = 0; i < total; i++) {
+    const t = i / sampleRate;
+    const envelope = 0.5 + 0.5 * Math.sin(2 * Math.PI * 0.7 * t);
+    const voice =
+      0.32 * Math.sin(2 * Math.PI * 180 * t) +
+      0.18 * Math.sin(2 * Math.PI * 360 * t) +
+      0.09 * Math.sin(2 * Math.PI * 720 * t);
+    const hum = 0.05 * Math.sin(2 * Math.PI * 60 * t);
+    const noise = (Math.random() * 2 - 1) * 0.06;
+    const sample = Math.max(-1, Math.min(1, voice * envelope + hum + noise));
+    pcm[i] = Math.round(sample * 32767);
+  }
+
+  const header = new ArrayBuffer(44);
+  const view = new DataView(header);
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  const dataBytes = pcm.length * 2;
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataBytes, true);
+
+  const bytes = new Uint8Array(44 + dataBytes);
+  bytes.set(new Uint8Array(header), 0);
+  bytes.set(new Uint8Array(pcm.buffer), 44);
+
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunk)));
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
 interface AIStudioScreenProps {
   onBack?: () => void;
   onOpenPhotoEditor?: (imageUrl?: string) => void;
@@ -186,6 +239,27 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   // Tool modal state
   const [selectedTool, setSelectedTool] = useState<AIToolConfig | null>(null);
   const [inputMedia, setInputMedia] = useState<{ url: string; file?: File; name: string } | null>(null);
+  const ownedInputUrlRef = React.useRef<string | null>(null);
+
+  /** Replaces the selected input and releases any blob URL this screen created. */
+  const replaceInputMedia = React.useCallback(
+    (next: { url: string; file?: File; name: string } | null) => {
+      const previous = ownedInputUrlRef.current;
+      ownedInputUrlRef.current = null;
+      setInputMedia(next);
+      if (previous) URL.revokeObjectURL(previous);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (ownedInputUrlRef.current) {
+        URL.revokeObjectURL(ownedInputUrlRef.current);
+        ownedInputUrlRef.current = null;
+      }
+    };
+  }, []);
   const [processing, setProcessing] = useState(false);
   const [currentProgress, setCurrentProgress] = useState<AIJobProgress | null>(null);
   const [resultData, setResultData] = useState<any | null>(null);
@@ -194,6 +268,11 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   const [contrastBoost, setContrastBoost] = useState<number>(0.6);
   const [detailSharpen, setDetailSharpen] = useState<number>(0.5);
   const [enableFaceRestore, setEnableFaceRestore] = useState<boolean>(true);
+  // Audio pipeline: denoise and stem separation are independent, explicit choices.
+  const [audioDenoise, setAudioDenoise] = useState<boolean>(true);
+  const [audioSeparationMode, setAudioSeparationMode] = useState<
+    "none" | "extract-vocals" | "instrumental" | "remove-music"
+  >("none");
   const [showMaskEditorModal, setShowMaskEditorModal] = useState<boolean>(false);
   const [activeVideoJob, setActiveVideoJob] = useState<VideoJobRecord | null>(null);
   const [videoBgMode, setVideoBgMode] = useState<"checkerboard" | "black" | "green" | "white">("checkerboard");
@@ -277,6 +356,15 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         en
           ? "Please upload a valid video file (MP4, WEBM, MOV) to use Video AI."
           : "يرجى رفع ملف فيديو حقيقي (MP4, WEBM, MOV) لاستخدام أدوات فيديو AI."
+      );
+      return;
+    }
+
+    if (selectedTool.category === "audio" && !audioDenoise && audioSeparationMode === "none") {
+      toast.error(
+        en
+          ? "Select at least one audio action: denoise or a separation mode."
+          : "اختر إجراءً صوتيًا واحدًا على الأقل: تنقية الضوضاء أو وضع الفصل."
       );
       return;
     }
@@ -393,8 +481,9 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
             ...rawPayload,
             audioBase64OrUrl: inputMedia.url,
             action: selectedTool.actionName,
+            denoise: audioDenoise,
             denoiseIntensity,
-            separationMode: "extract-vocals",
+            separationMode: audioSeparationMode,
           };
         }
 
@@ -441,8 +530,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   };
 
   // Helper to load sample media for easy 1-click testing
-  const handleLoadSampleMedia = (type: "image" | "video" | "audio") => {
-    playSfx("click");
+  const handleLoadSampleMedia = (type: "image" | "video" | "audio") => {    playSfx("click");
     if (type === "image") {
       // High-quality SVG/Canvas sample image
       const canvas = document.createElement("canvas");
@@ -468,14 +556,11 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         ctx.fillText("Vireon AI Studio Sample", 300, 310);
       }
       const dataUrl = canvas.toDataURL("image/png");
-      setInputMedia({ url: dataUrl, name: "Sample_Photo.png" });
+      replaceInputMedia({ url: dataUrl, name: "Sample_Photo.png" });
       toast.info(en ? "Sample media loaded for testing" : "تم تحميل ملف وسائط تجريبي للاختبار");
     } else if (type === "audio") {
-      // Sample audio
-      setInputMedia({
-        url: "https://actions.google.com/sounds/v1/ambiences/rain_heavy.ogg",
-        name: "Sample_Audio_Recording.wav",
-      });
+      // Sample audio is synthesised on-device so the "try it" flow works offline.
+      replaceInputMedia({ url: createSampleAudioDataUrl(), name: "Sample_Audio_Recording.wav" });
       toast.info(en ? "Sample audio loaded for testing" : "تم تحميل ملف صوتي تجريبي للاختبار");
     }
   };
@@ -493,7 +578,10 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
     if (!file) return;
 
     const url = URL.createObjectURL(file);
+    const previous = ownedInputUrlRef.current;
+    ownedInputUrlRef.current = url;
     setInputMedia({ url, file, name: file.name });
+    if (previous) URL.revokeObjectURL(previous);
     toast.success(en ? `File ${file.name} ready` : `الملف ${file.name} جاهز للمعالجة`);
   };
 
@@ -643,7 +731,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
               onClick={() => {
                 playSfx("pop");
                 setSelectedTool(tool);
-                setInputMedia(null);
+                replaceInputMedia(null);
                 setResultData(null);
               }}
               className="group relative rounded-2xl bg-card border border-border hover:border-primary/50 p-4 transition-all duration-200 cursor-pointer hover:shadow-lg hover:shadow-primary/5 flex flex-col justify-between active:scale-[0.99]"
@@ -713,7 +801,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           onClick={() => {
             if (!processing) {
               setSelectedTool(null);
-              setInputMedia(null);
+              replaceInputMedia(null);
               setResultData(null);
             }
           }}
@@ -750,7 +838,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 onClick={() => {
                   if (!processing) {
                     setSelectedTool(null);
-                    setInputMedia(null);
+                    replaceInputMedia(null);
                     setResultData(null);
                   }
                 }}
@@ -800,7 +888,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                     </div>
                   </div>
                   <button
-                    onClick={() => setInputMedia(null)}
+                    onClick={() => replaceInputMedia(null)}
                     className="p-1.5 rounded-lg bg-background hover:bg-secondary text-muted-foreground"
                   >
                     <X className="w-4 h-4" />
@@ -952,6 +1040,88 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                       }`}
                     />
                   </button>
+                </div>
+              </div>
+            )}
+
+            {selectedTool.category === "audio" && (
+              <div className="mb-5 p-3.5 rounded-2xl bg-secondary/30 border border-border space-y-3.5">
+                {/* Denoise toggle + intensity */}
+                <div className="flex items-center justify-between">
+                  <div className="me-3">
+                    <span className="text-xs font-bold text-foreground block">
+                      {en ? "Spectral Denoise" : "تنقية الضوضاء الطيفية"}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      {en ? "Remove hiss, hum and room noise" : "إزالة الهسيس والطنين وضوضاء الغرفة"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAudioDenoise(!audioDenoise)}
+                    className={`w-11 h-6 shrink-0 rounded-full transition-colors relative p-0.5 ${
+                      audioDenoise ? "bg-primary" : "bg-muted"
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                        audioDenoise ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {audioDenoise && (
+                  <div>
+                    <div className="flex justify-between text-xs font-bold text-foreground mb-1.5">
+                      <span>{en ? "Denoise Intensity:" : "شدة التنقية:"}</span>
+                      <span className="font-mono text-primary">{Math.round(denoiseIntensity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.1"
+                      max="1.0"
+                      step="0.05"
+                      value={denoiseIntensity}
+                      onChange={(e) => setDenoiseIntensity(parseFloat(e.target.value))}
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                {/* Stem separation mode */}
+                <div className="pt-3 border-t border-border/50">
+                  <span className="text-xs font-bold text-foreground block mb-2">
+                    {en ? "Stem Separation:" : "فصل المسارات:"}
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: "none", ar: "بدون فصل", en: "None" },
+                        { id: "extract-vocals", ar: "استخراج الغناء", en: "Vocals only" },
+                        { id: "instrumental", ar: "استخراج الموسيقى", en: "Instrumental only" },
+                        { id: "remove-music", ar: "إزالة الموسيقى", en: "Remove music" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAudioSeparationMode(opt.id)}
+                        className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-all ${
+                          audioSeparationMode === opt.id
+                            ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                            : "bg-card border-border text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {en ? opt.en : opt.ar}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-muted-foreground mt-2 leading-relaxed">
+                    {en
+                      ? "Stem separation uses local center-channel and formant DSP, not a neural model. Drums/bass split is approximate."
+                      : "فصل المسارات يعتمد على معالجة DSP محلية للقناة المركزية والفورمانت وليس نموذجًا عصبيًا. فصل الإيقاع والباس تقريبي."}
+                  </p>
                 </div>
               </div>
             )}
@@ -1280,7 +1450,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 if (tool) {
                   setSelectedTool(tool);
                   if (activeVideoJob.inputMediaUrl) {
-                    setInputMedia({ url: activeVideoJob.inputMediaUrl, name: activeVideoJob.inputMediaName || "video_input.mp4" });
+                    replaceInputMedia({ url: activeVideoJob.inputMediaUrl, name: activeVideoJob.inputMediaName || "video_input.mp4" });
                   }
                 }
               }}

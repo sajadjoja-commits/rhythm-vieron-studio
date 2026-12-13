@@ -13,6 +13,7 @@ import {
   applyInterestScanToSegments,
   snapSliceToShot,
   alignToMotionPeak,
+  buildAdaptiveColorGrade,
   type Segment,
 } from "@/lib/autoMontage";
 import { scanVideoInterest, type InterestScanDecoderLike } from "@/lib/videoInterestScan";
@@ -684,6 +685,92 @@ describe("Comprehensive Smart Cut & Rhythm Engine Test Suite", () => {
     expect(computeSegmentScore(foodSeg, true, foodTpl.ai)).toBeGreaterThan(
       computeSegmentScore(foodSeg, true, sportTpl.ai)
     );
+  });
+
+  it("Scenario 17b: sceneChangeWeight tightens the penalty for cuts inside a shot", () => {
+    const cleanSeg: Segment = {
+      mediaId: "seg-clean",
+      in: 0,
+      out: 2,
+      score: 0,
+      motion: 0.5,
+      sharpness: 0.8,
+      blurPenalty: 1,
+      exposureQuality: 1,
+      actionIntensity: 0.5,
+      temporalStability: 0.8,
+      audioEnergy: 0.5,
+      faceScore: 0.5,
+      handScore: 0,
+      handVelocityScore: 0.2,
+      brightness: 0.55,
+      colorfulness: 0.6,
+      containsTransition: true,
+      overallQuality: 0.8,
+    };
+
+    const base = computeSegmentScore(cleanSeg, true, {
+      motionWeight: 0.5,
+      brightnessWeight: 0.5,
+      colorWeight: 0.5,
+      faceWeight: 0.5,
+      sceneChangeWeight: 0,
+    });
+    const strict = computeSegmentScore(cleanSeg, true, {
+      motionWeight: 0.5,
+      brightnessWeight: 0.5,
+      colorWeight: 0.5,
+      faceWeight: 0.5,
+      sceneChangeWeight: 1,
+    });
+
+    expect(strict).toBeLessThan(base);
+    expect(strict / base).toBeCloseTo(0.05 / 0.25, 6);
+
+    // A shot without an internal cut is unaffected by the weight.
+    const noCut = { ...cleanSeg, containsTransition: false };
+    expect(
+      computeSegmentScore(noCut, true, {
+        motionWeight: 0.5,
+        brightnessWeight: 0.5,
+        colorWeight: 0.5,
+        faceWeight: 0.5,
+        sceneChangeWeight: 1,
+      })
+    ).toBeCloseTo(
+      computeSegmentScore(noCut, true, {
+        motionWeight: 0.5,
+        brightnessWeight: 0.5,
+        colorWeight: 0.5,
+        faceWeight: 0.5,
+        sceneChangeWeight: 0,
+      }),
+      6
+    );
+  });
+
+  it("Scenario 17c: adaptive colour grade only corrects footage that is actually off target", () => {
+    // Well-exposed, already colourful footage gets no filters at all.
+    expect(buildAdaptiveColorGrade({ avgBrightness: 0.55, avgColorfulness: 0.55 }, 20)).toEqual([]);
+
+    // Dark, flat footage gets a brightening and a saturation lift.
+    const corrected = buildAdaptiveColorGrade({ avgBrightness: 0.2, avgColorfulness: 0.1 }, 20);
+    const brightness = corrected.find((f) => f.type === "brightness");
+    const saturate = corrected.find((f) => f.type === "saturate");
+    expect(brightness).toBeDefined();
+    expect(saturate).toBeDefined();
+    expect(brightness!.intensity).toBeGreaterThan(1 / 3);
+    expect(saturate!.intensity).toBeGreaterThan(1 / 3);
+    expect(brightness!.end).toBe(20);
+
+    // Over-exposed, oversaturated footage is pulled back down.
+    const pulled = buildAdaptiveColorGrade({ avgBrightness: 0.95, avgColorfulness: 0.95 }, 12);
+    expect(pulled.find((f) => f.type === "brightness")!.intensity).toBeLessThan(1 / 3);
+    expect(pulled.find((f) => f.type === "saturate")!.intensity).toBeLessThan(1 / 3);
+
+    // No measurement and no duration means no geometry to attach a filter to.
+    expect(buildAdaptiveColorGrade({}, 20)).toEqual([]);
+    expect(buildAdaptiveColorGrade({ avgBrightness: 0.2 }, 0)).toEqual([]);
   });
 
   it("Scenario 18: Worker motion and transition detection are neutral (0.5 and false) when frame delta > 1.5s, and active when <= 1.5s", () => {

@@ -9,7 +9,7 @@
 npm install
 npm run dev        # http://localhost:3000
 npm run build      # حزمة الإنتاج في dist/
-npm run test       # 374 اختبار
+npm run test       # 377 اختبار
 npm run typecheck  # TypeScript
 ```
 

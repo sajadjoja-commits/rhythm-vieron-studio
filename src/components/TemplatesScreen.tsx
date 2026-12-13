@@ -210,14 +210,16 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate, onSelectSma
 
     setAnalysisTemplate(customizedTpl);
     setAnalyzing(true);
-    const progressInterval: ReturnType<typeof setInterval> | undefined = undefined;
     setAnalysisProgress(0.05);
-    
+
+    let musicUrl: string | undefined;
+    let ownsMusicUrl = false;
+
     try {
-      let musicUrl: string | undefined;
       const allLibTracks = [...getSavedLibraryTracks(), ...BUILTIN_TRACKS];
       if (musicType === "custom-device" && musicFile) {
         musicUrl = URL.createObjectURL(musicFile);
+        ownsMusicUrl = true;
       } else if (musicType !== "none") {
         musicUrl = allLibTracks.find((t) => t.id === musicType)?.url;
       }
@@ -245,7 +247,7 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate, onSelectSma
         if (musicType === "custom-device" && musicFile) {
           addAudioTrack({
             name: musicName || musicFile.name,
-            url: URL.createObjectURL(musicFile),
+            url: musicUrl as string,
             file: musicFile,
             start: 0,
             offset: 0,
@@ -275,20 +277,16 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate, onSelectSma
             });
           }
         }
-      }
-
-      clearInterval(progressInterval);
-      setAnalysisProgress(1);
+      }      setAnalysisProgress(1);
       await new Promise((r) => setTimeout(r, 500));
       toast.success(en ? `AI montage complete! ${result.analysis.segmentsSelected} clips selected from ${result.analysis.segmentsAnalyzed} segments.` : `اكتمل المونتاج الذكي! ${result.analysis.segmentsSelected} لقطات تم اختيارها من ${result.analysis.segmentsAnalyzed} أجزاء.`);
       onStartEditor();
     } catch (err) {
       console.error(err);
+      if (ownsMusicUrl && musicUrl) URL.revokeObjectURL(musicUrl);
       applySmartTemplate(customizedTpl);
       onStartEditor();
-    } finally {
-      clearInterval(progressInterval);
-      setAnalyzing(false);
+    } finally {      setAnalyzing(false);
       setAnalysisProgress(0);
       setAnalysisTemplate(null);
     }

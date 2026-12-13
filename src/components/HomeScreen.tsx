@@ -70,15 +70,8 @@ const HomeScreen = ({
   };
 
   const handleCreateNewVideoProject = () => {
-    console.log("[NewProject] NEW_PROJECT_CLICKED in HomeScreen");
-    console.log("[NewProject] STEP 1: click received");
-    console.log("[NewProject] STEP 2: create project started");
     newProject();
-    console.log("[NewProject] STEP 3: project object created");
-    console.log("[NewProject] STEP 4: project saved");
-    console.log("[NewProject] STEP 5: navigation started");
     onStartEditor();
-    console.log("[NewProject] STEP 6: navigation completed");
   };
 
   return (

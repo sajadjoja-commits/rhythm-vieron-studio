@@ -36,20 +36,114 @@ interface TemplateCounter {
   uses: number;
 }
 
+const MAX_TEMPLATE_ID_LENGTH = 120;
+const MAX_TITLE_LENGTH = 160;
+const MAX_CLIPS = 400;
+const MAX_CAPTIONS = 300;
+const MAX_OVERLAYS = 200;
+const MAX_AUDIO_TRACKS = 60;
+const MAX_FILTERS = 60;
+const MAX_VFX = 60;
+const MAX_MEDIA_ITEMS = 200;
+const MAX_PROJECT_DURATION_SEC = 3600;
+
+/** URLs inside an imported file may not carry executable schemes. */
+function isSafeMediaUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 2_000_000) return false;
+  const lower = value.trim().toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return false;
+  if (lower.startsWith("data:") && !lower.startsWith("data:image/") && !lower.startsWith("data:audio/") && !lower.startsWith("data:video/")) {
+    return false;
+  }
+  return true;
+}
+
+function finiteNumber(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * Bounds an untrusted `project_data` blob so a hand-edited or hostile template
+ * file cannot flood the editor with unbounded clips, non-numeric ranges or
+ * executable URLs.
+ */
+function sanitizeProjectData(raw: any): EditableProjectData {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const list = (value: unknown, cap: number): any[] =>
+    Array.isArray(value) ? value.filter((item) => item && typeof item === "object").slice(0, cap) : [];
+  const safeUrl = (value: unknown): string => (isSafeMediaUrl(value) ? value : "");
+
+  return {
+    clips: list(src.clips, MAX_CLIPS)
+      .filter((c) => typeof c.mediaId === "string" && c.mediaId.length > 0)
+      .map((c) => ({
+        ...c,
+        mediaId: String(c.mediaId ?? ""),
+        in: Math.max(0, finiteNumber(c.in)),
+        out: Math.max(0, finiteNumber(c.out)),
+        speed: Math.min(8, Math.max(0.1, finiteNumber(c.speed, 1))),
+      })),
+    captions: list(src.captions, MAX_CAPTIONS).map((c) => ({
+      ...c,
+      start: Math.max(0, finiteNumber(c.start)),
+      end: Math.max(0, finiteNumber(c.end)),
+    })),
+    overlays: list(src.overlays, MAX_OVERLAYS).map((o) => ({
+      ...o,
+      url: safeUrl(o.url),
+      start: Math.max(0, finiteNumber(o.start)),
+      end: Math.max(0, finiteNumber(o.end)),
+    })),
+    audioTracks: list(src.audioTracks, MAX_AUDIO_TRACKS).map((a) => ({
+      ...a,
+      url: safeUrl(a.url),
+      start: Math.max(0, finiteNumber(a.start)),
+      duration: Math.max(0, finiteNumber(a.duration)),
+    })),
+    filters: list(src.filters, MAX_FILTERS).map((f) => ({
+      ...f,
+      start: Math.max(0, finiteNumber(f.start)),
+      end: Math.max(0, finiteNumber(f.end)),
+      intensity: Math.min(1, Math.max(0, finiteNumber(f.intensity, 0.5))),
+    })),
+    vfx: list(src.vfx, MAX_VFX).map((v) => ({
+      ...v,
+      start: Math.max(0, finiteNumber(v.start)),
+      end: Math.max(0, finiteNumber(v.end)),
+      intensity: Math.min(1, Math.max(0, finiteNumber(v.intensity, 0.5))),
+    })),
+    totalDuration: Math.min(MAX_PROJECT_DURATION_SEC, Math.max(0, finiteNumber(src.totalDuration))),
+    activeRatio: typeof src.activeRatio === "number" && Number.isFinite(src.activeRatio) ? src.activeRatio : undefined,
+    exportPreset: src.exportPreset,
+    allowTextEditing: src.allowTextEditing === true,
+    allowMusicMuting: src.allowMusicMuting === true,
+    mediaItems: list(src.mediaItems, MAX_MEDIA_ITEMS)
+      .map((m) => ({
+        id: String(m.id ?? ""),
+        url: safeUrl(m.url),
+        type: m.type === "image" ? ("image" as const) : ("video" as const),
+        name: String(m.name ?? "").slice(0, 200),
+      }))
+      .filter((m) => m.id.length > 0 && m.url.length > 0),
+  };
+}
+
 function normaliseTemplate(raw: any): PublishedTemplate | null {
   if (!raw || typeof raw !== "object" || !raw.id) return null;
   return {
-    id: String(raw.id),
-    user_id: typeof raw.user_id === "string" ? raw.user_id : LOCAL_USER_ID,
-    title: typeof raw.title === "string" ? raw.title : "Untitled Template",
-    hashtags: Array.isArray(raw.hashtags) ? raw.hashtags.slice(0, 5) : [],
-    cover_url: typeof raw.cover_url === "string" ? raw.cover_url : "",
-    creator_name: typeof raw.creator_name === "string" ? raw.creator_name : "Vireon Creator",
-    creator_email: typeof raw.creator_email === "string" ? raw.creator_email : "",
+    id: String(raw.id).slice(0, MAX_TEMPLATE_ID_LENGTH),
+    user_id: typeof raw.user_id === "string" ? raw.user_id.slice(0, MAX_TEMPLATE_ID_LENGTH) : LOCAL_USER_ID,
+    title: typeof raw.title === "string" ? raw.title.slice(0, MAX_TITLE_LENGTH) : "Untitled Template",
+    hashtags: Array.isArray(raw.hashtags)
+      ? raw.hashtags.filter((tag: unknown) => typeof tag === "string").map((tag: string) => tag.slice(0, 40)).slice(0, 5)
+      : [],
+    cover_url: isSafeMediaUrl(raw.cover_url) ? raw.cover_url : "",
+    creator_name: typeof raw.creator_name === "string" ? raw.creator_name.slice(0, 80) : "Vireon Creator",
+    creator_email: typeof raw.creator_email === "string" ? raw.creator_email.slice(0, 160) : "",
     created_at: typeof raw.created_at === "string" ? raw.created_at : new Date().toISOString(),
     views_count: Number.isFinite(raw.views_count) ? Number(raw.views_count) : 0,
     uses_count: Number.isFinite(raw.uses_count) ? Number(raw.uses_count) : 0,
-    project_data: (raw.project_data || {}) as EditableProjectData,
+    project_data: sanitizeProjectData(raw.project_data),
   };
 }
 

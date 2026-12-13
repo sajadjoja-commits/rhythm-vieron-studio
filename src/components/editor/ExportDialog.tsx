@@ -428,7 +428,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
     });
 
     if (process.env.NODE_ENV !== "production") {
-      console.log(`[EXPORT PATH]: ${exportDecision.pathType}`, exportDecision.reason);
+      if (import.meta.env.DEV) console.log(`[EXPORT PATH]: ${exportDecision.pathType}`, exportDecision.reason);
     }
 
     // A) NATIVE FAST PATH: Stream copy or clean native trim via MediaMuxer without re-encoding or JS heap bloat
@@ -526,7 +526,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           const { toBlobURL } = await import("@ffmpeg/util");
           const ffmpeg = new FFmpeg();
           ffmpeg.on("log", ({ message }) => {
-            console.log("FFmpeg Log:", message);
+            if (import.meta.env.DEV) console.log("FFmpeg Log:", message);
           });
 
           const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -537,7 +537,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             wasmURL: await toBlobURL(wasmUrl, "application/wasm"),
           });
           ffmpegRef.current = ffmpeg;
-          console.log("FFmpeg core loaded successfully from local bundle.");
+          if (import.meta.env.DEV) console.log("FFmpeg core loaded successfully from local bundle.");
           return ffmpeg;
         } catch (err) {
           console.warn("Lazy FFmpeg load notice, falling back to MediaRecorder if needed:", err);
@@ -1200,8 +1200,51 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             }
             ctx.restore();
           } else if (trans.type === "zoom") {
+            // Re-draw with the transform applied: the media was already painted
+            // above, so scaling the context afterwards would have no effect.
             const zoomScale = 1 + invTRatio * 0.35;
+            ctx.save();
             ctx.scale(zoomScale, zoomScale);
+            drawActiveClipMedia(ctx, true);
+            ctx.restore();
+          } else if (
+            trans.type === "zoom-blur" ||
+            trans.type === "spin" ||
+            trans.type === "whip-pan" ||
+            trans.type === "page-flip" ||
+            trans.type === "cube-rotate" ||
+            trans.type === "gsap-3d-flip" ||
+            trans.type === "gsap-elastic-zoom" ||
+            trans.type === "gsap-elastic-bounce"
+          ) {
+            // Same fix for every motion-based transition: repaint the clip
+            // inside a temporary transform so the frame really moves.
+            const effectFilter = [combinedFilter, trans.type === "zoom-blur" ? `blur(${invTRatio * 10}px)` : ""]
+              .filter(Boolean)
+              .join(" ");
+            ctx.save();
+            if (effectFilter) ctx.filter = effectFilter;
+            if (trans.type === "zoom-blur") {
+              const s = 1 + invTRatio * 0.4;
+              ctx.scale(s, s);
+            } else if (trans.type === "spin") {
+              ctx.rotate((1 - tRatio) * Math.PI);
+              const s = Math.max(0.05, tRatio);
+              ctx.scale(s, s);
+            } else if (trans.type === "whip-pan") {
+              ctx.translate((1 - tRatio) * exportWidth * 0.75, 0);
+            } else if (trans.type === "page-flip" || trans.type === "cube-rotate" || trans.type === "gsap-3d-flip") {
+              ctx.scale(Math.max(0.02, tRatio), 1);
+              ctx.rotate((1 - tRatio) * 0.12);
+            } else if (trans.type === "gsap-elastic-zoom") {
+              const s = 0.3 + 0.7 * tRatio + Math.sin(tRatio * Math.PI * 3) * (1 - tRatio) * 0.18;
+              ctx.scale(Math.max(0.05, s), Math.max(0.05, s));
+            } else {
+              const bounce = Math.sin(tRatio * Math.PI) * (1 - tRatio) * exportHeight * 0.35;
+              ctx.translate(0, bounce);
+            }
+            drawActiveClipMedia(ctx, true);
+            ctx.restore();
           }
         }
 
@@ -1370,6 +1413,95 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           } else if (trans.type === "vhs-rewind-snap") {
             ctx.fillStyle = `rgba(239, 68, 68, ${invTRatio * 0.4})`;
             ctx.fillRect(0, (tRatio * exportHeight) % exportHeight, exportWidth, 16);
+          } else if (trans.type === "sun-flare") {
+            const grad = ctx.createRadialGradient(
+              exportWidth * 0.25, exportHeight * 0.2, 0,
+              exportWidth * 0.25, exportHeight * 0.2, exportWidth * (0.3 + tRatio * 0.6)
+            );
+            grad.addColorStop(0, `rgba(255, 246, 214, ${invTRatio * 0.95})`);
+            grad.addColorStop(0.4, `rgba(251, 191, 36, ${invTRatio * 0.55})`);
+            grad.addColorStop(1, "transparent");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, exportWidth, exportHeight);
+          } else if (trans.type === "light-leak") {
+            const grad = ctx.createLinearGradient(0, 0, exportWidth, exportHeight);
+            grad.addColorStop(0, `rgba(251, 113, 133, ${invTRatio * 0.55})`);
+            grad.addColorStop(0.5, `rgba(253, 224, 71, ${invTRatio * 0.35})`);
+            grad.addColorStop(1, `rgba(96, 165, 250, ${invTRatio * 0.5})`);
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, exportWidth, exportHeight);
+          } else if (trans.type === "bokeh-blur") {
+            for (let i = 0; i < 14; i++) {
+              const seed = (i * 9301 + 49297) % 233280;
+              const rx = (seed / 233280) * exportWidth;
+              const ry = ((seed * 7) % 233280) / 233280 * exportHeight;
+              const rad = exportWidth * (0.03 + ((seed % 13) / 13) * 0.07) * (0.6 + tRatio);
+              ctx.fillStyle = `rgba(255, 255, 255, ${invTRatio * 0.28})`;
+              ctx.beginPath();
+              ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else if (trans.type === "brush-paint") {
+            ctx.strokeStyle = `rgba(255, 255, 255, ${invTRatio * 0.55})`;
+            ctx.lineWidth = exportWidth * 0.05;
+            for (let i = 0; i < 5; i++) {
+              const y = (exportHeight / 5) * i + exportHeight * 0.1;
+              ctx.beginPath();
+              ctx.moveTo(0, y);
+              ctx.quadraticCurveTo(exportWidth * tRatio, y + exportHeight * 0.04, exportWidth * tRatio, y);
+              ctx.stroke();
+            }
+          } else if (trans.type === "color-flow") {
+            ctx.fillStyle = `hsla(${Math.round(tRatio * 300)}, 85%, 55%, ${invTRatio * 0.45})`;
+            ctx.fillRect(0, 0, exportWidth, exportHeight);
+          } else if (trans.type === "cinematic-bars") {
+            const barH = exportHeight * 0.12 * tRatio;
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(0, 0, exportWidth, barH);
+            ctx.fillRect(0, exportHeight - barH, exportWidth, barH);
+          } else if (trans.type === "star-warp") {
+            const cx = exportWidth / 2;
+            const cy = exportHeight / 2;
+            const maxR = Math.hypot(cx, cy);
+            ctx.strokeStyle = `rgba(255, 255, 255, ${invTRatio * 0.75})`;
+            ctx.lineWidth = 3;
+            for (let i = 0; i < 24; i++) {
+              const ang = (i * Math.PI * 2) / 24;
+              const inner = maxR * (1 - tRatio) * 0.15;
+              const outer = maxR * (1 - tRatio);
+              ctx.beginPath();
+              ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
+              ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);
+              ctx.stroke();
+            }
+          } else if (trans.type === "retro-pixel") {
+            const cells = 18;
+            const cw = exportWidth / cells;
+            const ch = exportHeight / cells;
+            const step = Math.max(1, Math.round(cells * (1 - tRatio) * 0.5));
+            for (let gy = 0; gy < cells; gy += step) {
+              for (let gx = 0; gx < cells; gx += step) {
+                ctx.fillStyle = `rgba(17, 24, 39, ${0.12 + 0.06 * ((gx + gy) % 3)})`;
+                ctx.fillRect(gx * cw, gy * ch, cw * step, ch * step);
+              }
+            }
+          } else if (trans.type === "glitch-slice") {
+            const slices = 22;
+            const sh = exportHeight / slices;
+            for (let i = 0; i < slices; i++) {
+              if (i % 3 === 0) continue;
+              const offset = (Math.sin(i * 12.9898 + tRatio * 40) * 43758.5453 % 1) * exportWidth * 0.12 * invTRatio;
+              ctx.fillStyle = `rgba(0, 0, 0, ${invTRatio * 0.35})`;
+              ctx.fillRect(offset, i * sh, exportWidth, sh * 0.5);
+            }
+          } else if (trans.type === "gsap-stagger-wipe") {
+            const cols = 8;
+            const cw = exportWidth / cols;
+            ctx.fillStyle = `rgba(15, 23, 42, ${invTRatio * 0.85})`;
+            for (let i = 0; i < cols; i++) {
+              const local = Math.min(1, Math.max(0, tRatio * 1.6 - i * 0.07));
+              ctx.fillRect(i * cw, 0, cw, exportHeight * (1 - local));
+            }
           }
 
           ctx.restore();
@@ -1753,7 +1885,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
     let finalBlob: Blob | null = null;
 
     // Diagnostic logging
-    console.log("[EXPORT PIPELINE START]", {
+    if (import.meta.env.DEV) console.log("[EXPORT PIPELINE START]", {
       duration: totalDuration,
       fps: fpsVal,
       totalFrames,
@@ -1779,7 +1911,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
     if (webcodecsSupported) {
       try {
-        console.log("[EXPORT ENGINE]: Initializing WebCodecs Hardware Muxer Engine...");
+        if (import.meta.env.DEV) console.log("[EXPORT ENGINE]: Initializing WebCodecs Hardware Muxer Engine...");
         toast.info(
           isRTL()
             ? "جاري معالجة الفيديو بأعلى جودة..."
@@ -1801,7 +1933,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           renderFrameAtTime: drawFrameAtTime,
         });
 
-        console.log("[EXPORT ENGINE]: WebCodecs export succeeded!");
+        if (import.meta.env.DEV) console.log("[EXPORT ENGINE]: WebCodecs export succeeded!");
       } catch (wcErr) {
         console.warn("[EXPORT ENGINE]: WebCodecs export failed, falling back to secondary engines:", wcErr);
         finalBlob = null;
@@ -1813,7 +1945,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       const ffmpeg = await ensureFfmpeg();
       if (ffmpeg && !abortControllerRef.current) {
         try {
-          console.log("[EXPORT ENGINE]: Initializing FFmpeg WASM Batch Engine...");
+          if (import.meta.env.DEV) console.log("[EXPORT ENGINE]: Initializing FFmpeg WASM Batch Engine...");
           toast.info(
             isRTL()
               ? "جاري معالجة إطارات الفيديو..."
@@ -2001,7 +2133,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
     // Tier 3: Frame-Paced Canvas MediaRecorder Engine (Compatible Tertiary)
     if (!finalBlob && !abortControllerRef.current) {
-      console.log("[EXPORT ENGINE]: Initializing Frame-Paced MediaRecorder Engine...");
+      if (import.meta.env.DEV) console.log("[EXPORT ENGINE]: Initializing Frame-Paced MediaRecorder Engine...");
       toast.info(
         isRTL()
           ? "جاري استكمال إنشاء ملف الفيديو..."
@@ -2049,7 +2181,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       );
     }
 
-    console.log("[EXPORT SUCCESSFUL AND VALIDATED]", {
+    if (import.meta.env.DEV) console.log("[EXPORT SUCCESSFUL AND VALIDATED]", {
       sizeMB: validation.sizeMB?.toFixed(2),
       duration: validation.duration,
       resolution: `${validation.width}x${validation.height}`,
@@ -2126,7 +2258,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           }
         })();
       } else {
-        console.log("Non-native platform, video ready for sharing via user action");
+        if (import.meta.env.DEV) console.log("Non-native platform, video ready for sharing via user action");
       }
     } catch (err: any) {
       console.error("FFmpeg execution or file reading failed:", err);

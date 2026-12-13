@@ -106,7 +106,13 @@ export function getSavedLibraryTracks(): BuiltinTrack[] {
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (!raw) return [];
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    // Blob URLs die with the page that created them, and they carry no audio
+    // after a reload. Dropping them keeps the library free of dead entries.
+    return parsed.filter(
+      (t: any) => t && typeof t.url === "string" && t.url.length > 0 && !t.url.startsWith("blob:")
+    ) as BuiltinTrack[];
   } catch {
     return [];
   }
@@ -114,6 +120,10 @@ export function getSavedLibraryTracks(): BuiltinTrack[] {
 
 export function saveLibraryTrack(track: BuiltinTrack): BuiltinTrack[] {
   if (typeof localStorage === "undefined") return [track];
+  // Session-only sources cannot be restored, so they are never persisted.
+  if (typeof track.url === "string" && track.url.startsWith("blob:")) {
+    return [track, ...getSavedLibraryTracks()];
+  }
   try {
     const current = getSavedLibraryTracks();
     const updated = [track, ...current.filter((t) => t.id !== track.id)];

@@ -248,6 +248,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   const { media, clips, overlays, audioTracks, setClips, addFiles, addAudioTrack, updateAudioTrack, splitClipsAtBeats, audioBeats, setAudioBeats, selectedAudioTrackId, setSelectedAudioTrackId, videoMuted, setVideoMuted, videoVolume, setVideoVolume, videoAudioFx, setVideoAudioFx, totalDuration } = useMedia();
   const [tab, setTab] = useState<"music" | "record" | "sfx" | "fx" | "beat" | "ai">("music");
   const fileRef = useRef<HTMLInputElement>(null);
+  const coverRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [beatProgress, setBeatProgress] = useState(0);
   const [beatProgressText, setBeatProgressText] = useState("");
@@ -389,12 +390,27 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
     void a.play().then(() => setPreviewingId(tr.id)).catch(() => setPreviewingId(null));
   };
 
-  const onCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    const url = URL.createObjectURL(f);
-    setPendingCoverUrl(url);
-    toast.success(en ? "Cover image attached" : "تمت إضافة صورة الغلاف للموسيثى");
+    e.target.value = "";
+    if (f.size > 2 * 1024 * 1024) {
+      toast.error(en ? "Cover image must be under 2 MB" : "يجب أن تكون صورة الغلاف أقل من 2 ميجابايت");
+      return;
+    }
+    try {
+      // Stored as a data URL so the library entry survives a reload.
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(f);
+      });
+      setPendingCoverUrl(dataUrl);
+      toast.success(en ? "Cover image attached to the next uploaded track" : "تم ربط صورة الغلاف بالمسار التالي الذي ترفعه");
+    } catch {
+      toast.error(en ? "Failed to read the cover image" : "تعذر قراءة صورة الغلاف");
+    }
   };
 
   if (!open) return null;
@@ -411,7 +427,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
       const dur = await getAudioDuration(url);
       const cleanTitle = f.name.replace(/\.[^/.]+$/, "");
       
-      const iconicCover = getGenreCoverImage("other", cleanTitle);
+      const iconicCover = pendingCoverUrl || getGenreCoverImage("other", cleanTitle);
       
       const newTrack: BuiltinTrack = {
         id: `track-${Date.now()}`,
@@ -428,6 +444,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
       saveLibraryTrack(newTrack);
       setLibraryTracks([...getSavedLibraryTracks(), ...BUILTIN_TRACKS]);
+      setPendingCoverUrl(null);
 
       addAudioTrack({
         name: cleanTitle,
@@ -872,6 +889,31 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
               {busy && <Loader2 className="w-4 h-4 animate-spin text-primary" />}
             </button>
             <input ref={fileRef} type="file" accept="audio/*" hidden onChange={onUpload} />
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => coverRef.current?.click()}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-card border border-border hover:border-primary/50 transition-all text-[11px] font-bold text-muted-foreground hover:text-foreground"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>{en ? "Cover art for next upload" : "غلاف للمسار التالي"}</span>
+              </button>
+              {pendingCoverUrl && (
+                <div className="flex items-center gap-1.5">
+                  <img src={pendingCoverUrl} alt="" className="w-8 h-8 rounded-lg object-cover border border-border" />
+                  <button
+                    type="button"
+                    onClick={() => setPendingCoverUrl(null)}
+                    className="p-1 rounded-md text-muted-foreground hover:text-destructive"
+                    aria-label={en ? "Remove cover" : "إزالة الغلاف"}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+            <input ref={coverRef} type="file" accept="image/*" hidden onChange={onCoverUpload} />
 
             <button
               disabled={busy}
