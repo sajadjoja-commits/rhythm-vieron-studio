@@ -10,6 +10,8 @@ import {
   removeSilentRanges,
 } from "@/services/agent/timelineOps";
 import { TEXT_TEMPLATES, applyTemplateToCaption } from "@/lib/textTemplatesLibrary";
+import { SMART_TEMPLATES } from "@/lib/smartTemplates";
+import { BUILTIN_TRACKS } from "@/lib/builtinMusic";
 import { clipTimelineLen } from "@/core/media/timeline";
 
 const file = (name: string) => new File(["x"], name, { type: "video/mp4" });
@@ -108,6 +110,39 @@ describe("agent planning", () => {
     const plan = planAgent([], "سوي مونتاج سينمائي");
     expect(plan.steps.find((s) => s.id === "montage")?.enabled).toBe(false);
     expect(plan.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("resolves every style to a template that actually exists", () => {
+    const prompts = [
+      "فيديو رياضي حماسي",
+      "فيديو طبخ",
+      "فيديو سفر",
+      "فيديو ريترو",
+      "فيديو فخم",
+      "فيديو ألعاب",
+      "فيديو بودكاست",
+      "فيديو منتج إعلاني",
+      "فيديو شرح تعليمي",
+      "فيديو فلوق يوميات",
+      "فيديو ريلز سريع",
+      "فيديو عادي",
+    ];
+    const ids = new Set(SMART_TEMPLATES.map((t) => t.id));
+    for (const prompt of prompts) {
+      expect(ids.has(planAgent(library, prompt).templateId)).toBe(true);
+    }
+    expect(planAgent(library, "فيديو رياضي حماسي").templateId).toBe("sport");
+    expect(planAgent(library, "فيديو سفر").templateId).toBe("travel");
+  });
+
+  it("only references bundled music and real caption templates", () => {
+    const captionIds = new Set(TEXT_TEMPLATES.map((t) => t.id));
+    const trackIds = new Set(BUILTIN_TRACKS.map((t) => t.id));
+    for (const prompt of ["فيديو سينمائي", "فيديو هادي", "ريلز حماسي", "فيديو ريترو", "فيديو بودكاست"]) {
+      const plan = planAgent(library, prompt);
+      expect(captionIds.has(plan.captionTemplateId)).toBe(true);
+      if (plan.musicTrackId) expect(trackIds.has(plan.musicTrackId)).toBe(true);
+    }
   });
 });
 

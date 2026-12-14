@@ -83,17 +83,26 @@ export function chooseTemplateId(brief: AgentBrief): string {
   const available = new Set(SMART_TEMPLATES.map((t) => t.id));
   const pick = (id: string) => (available.has(id) ? id : "ai-dream");
 
-  if (brief.style === "auto") {
-    return pick(brief.aspect === "9_16" ? "social-reels" : "ai-dream");
+  const styleTemplate: Record<AgentStyle, string> = {
+    auto: "ai-dream",
+    cinematic: "cinematic",
+    energetic: "sport",
+    vlog: "vlog",
+    tutorial: "vlog",
+    food: "food",
+    travel: "travel",
+    sports: "sport",
+    retro: "retro",
+    luxury: "cinematic",
+    podcast: "vlog",
+    product: "ai-dream",
+    gaming: "social-reels",
+  };
+
+  if (brief.aspect === "9_16" && (brief.style === "auto" || brief.style === "energetic" || brief.style === "gaming")) {
+    return pick("social-reels");
   }
-  if (brief.style === "energetic") {
-    return pick(brief.aspect === "9_16" ? "social-reels" : "sport");
-  }
-  if (brief.style === "tutorial" || brief.style === "podcast") return pick("vlog");
-  if (brief.style === "luxury") return pick("cinematic");
-  if (brief.style === "product") return pick("ai-dream");
-  if (brief.style === "gaming") return pick("social-reels");
-  return pick(brief.style);
+  return pick(styleTemplate[brief.style] ?? "ai-dream");
 }
 
 export function chooseMusicTrackId(brief: AgentBrief): string {
