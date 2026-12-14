@@ -3,9 +3,9 @@ import {
   ArrowRight, Play, Pause, PauseCircle, Scissors, Type, Music, Sparkles, Ratio, Download,
   Image as ImageIcon, Video, Plus, Wand2, Loader2, Palette, Activity, Layers,
   Gauge, Zap, Clapperboard, Undo2, Redo2, Eye, EyeOff, RotateCw, Diamond, Minus, Trash2, Maximize2, Minimize2,
-  ChevronLeft, X, Volume2, VolumeX, CircleDot,
+  ChevronLeft, X, Volume2, VolumeX, CircleDot, Bot,
 } from "lucide-react";
-import { useMedia, TransitionType, Clip, interpolateKeyframes, OverlayItem, MediaItem } from "@/context/MediaContext";
+import { useMedia, TransitionType, Clip, interpolateKeyframes, clipSpeedAtTimeline, OverlayItem, MediaItem } from "@/context/MediaContext";
 import { computeVfxState } from "@/lib/vfxEngine";
 import { hasMask, maskDataUrl, getEffectiveMask, type MaskConfig } from "@/lib/maskEngine";
 import MaskPanel from "@/components/editor/MaskPanel";
@@ -30,6 +30,7 @@ import VfxPanel from "@/components/editor/VfxPanel";
 import OverlayTimeline from "@/components/editor/OverlayTimeline";
 import OverlayPanel from "@/components/editor/OverlayPanel";
 import MotionPanel from "@/components/editor/MotionPanel";
+import AgentPanel from "@/components/editor/AgentPanel";
 import InteractiveOverlay from "@/components/editor/InteractiveOverlay";
 import ExportDialog from "@/components/editor/ExportDialog";
 import PublishTemplateDialog from "@/components/editor/PublishTemplateDialog";
@@ -53,7 +54,7 @@ interface EditorScreenProps {
   onBack: () => void;
 }
 
-type Tool = "transition" | "caption" | "music" | "filter" | "vfx" | "ratio" | "overlay" | "motion" | "speed" | "cover" | "ai" | "keyframe" | "mask" | null;
+type Tool = "transition" | "caption" | "music" | "filter" | "vfx" | "ratio" | "overlay" | "motion" | "speed" | "cover" | "ai" | "agent" | "keyframe" | "mask" | null;
 
 // Snapshot of the validated native launch query (creation defaults + deep links).
 const NATIVE_LAUNCH = readLaunchRequest();
@@ -1229,7 +1230,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
       el.preload = "auto";
     }
     el.muted = true;
-    el.playbackRate = targetClip.speed && targetClip.speed > 0 ? targetClip.speed : 1;
+    el.playbackRate = clipSpeedAtTimeline(targetClip, 0);
     const targetIn = targetClip.in || 0.001;
     if (Math.abs(el.currentTime - targetIn) > 0.06 || el.currentTime === 0) {
       try { el.currentTime = targetIn; } catch {}
@@ -1240,7 +1241,9 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   const resolvedClipId = resolved?.clip.id;
   const resolvedClipIndex = resolved?.clipIndex;
   const resolvedMediaTime = resolved?.mediaTime;
-  const resolvedClipSpeed = resolved?.clip.speed;
+  const resolvedClipSpeed = resolved
+    ? clipSpeedAtTimeline(resolved.clip, Math.max(0, currentTime - resolved.clipStart))
+    : undefined;
 
   useEffect(() => {
     if (!resolvedClipId || !activeMedia) return;
@@ -1453,10 +1456,17 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         videoRefA.current?.pause();
         videoRefB.current?.pause();
       } else if (r && curActive && !curActive.paused && !curActive.seeking) {
+        // Variable-speed clips need the element's own clock to match the curve,
+        // otherwise every frame would be a seek.
+        const handledByCurve = (r.clip.speedCurve?.length ?? 0) > 1;
+        const expectedRate = clipSpeedAtTimeline(r.clip, nextTime - r.clipStart);
+        if (handledByCurve && Math.abs((curActive.playbackRate || 1) - expectedRate) > 0.02) {
+          try { curActive.playbackRate = expectedRate; } catch {}
+        }
         const expected = r.mediaTime;
         const drift = Math.abs(curActive.currentTime - expected);
         // If drift is moderate, gently soft-adjust without triggering hard decoder stall
-        if (drift > 0.28) {
+        if (drift > (handledByCurve ? 0.12 : 0.28)) {
           try { curActive.currentTime = expected; } catch {}
         }
       }
@@ -1498,7 +1508,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         videoRefA.current.preload = "auto";
       }
       try { videoRefA.current.currentTime = r.mediaTime || 0.001; } catch {}
-      videoRefA.current.playbackRate = r.clip.speed && r.clip.speed > 0 ? r.clip.speed : 1;
+      videoRefA.current.playbackRate = clipSpeedAtTimeline(r.clip, 0);
       videoRefA.current.muted = videoMuted;
       slot0ClipIdRef.current = r.clip.id;
     }
@@ -1515,7 +1525,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
           videoRefB.current.preload = "auto";
         }
         videoRefB.current.muted = true;
-        videoRefB.current.playbackRate = nextC.speed && nextC.speed > 0 ? nextC.speed : 1;
+        videoRefB.current.playbackRate = clipSpeedAtTimeline(nextC, 0);
         try { videoRefB.current.currentTime = nextC.in || 0.001; } catch {}
         slot1ClipIdRef.current = nextC.id;
       }
@@ -1841,6 +1851,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   }, [activeRatio]);
 
   const tools = [
+    { id: "agent", icon: Bot, label: getLang() === "ar" ? "المخرج" : "Director" },
     { id: "ai", icon: Sparkles, label: getLang() === "ar" ? "أدوات AI" : "AI Tools" },
     { id: "cut", icon: Scissors, label: t("tool.cut") },
     { id: "freeze", icon: PauseCircle, label: getLang() === "ar" ? "التوقف" : "Freeze Frame" },
@@ -1924,6 +1935,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     else if (id === "smart-cut") { setFocusedTrack("video"); setShowSmartCut(true); }
     else if (id === "delete") { handleDeleteItem(); }
     else if (id === "ai") { setTool(tool === "ai" ? null : "ai"); setFocusedTrack("video"); }
+    else if (id === "agent") { setTool(tool === "agent" ? null : "agent"); setFocusedTrack("video"); }
     else if (id === "keyframe") { setTool(tool === "keyframe" ? null : "keyframe"); setFocusedTrack("video"); }
     else if (id === "speed") { setTool(tool === "speed" ? null : "speed"); setFocusedTrack("video"); }
     else if (id === "cover") { setTool(tool === "cover" ? null : "cover"); }
@@ -2957,6 +2969,17 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
               }
               return false;
             }}
+          />
+        )}
+        {tool === "agent" && (
+          <AgentPanel
+            open={tool === "agent"}
+            onClose={() => setTool(null)}
+            onApplyAspect={(aspect) => {
+              const idx = ASPECT_RATIOS.findIndex((r) => r.id === aspect);
+              if (idx >= 0) handleRatioChange(idx);
+            }}
+            onOpenExport={() => setShowExportDialog(true)}
           />
         )}
         {tool === "speed" && <SpeedPanel open={tool === "speed"} onClose={() => setTool(null)} currentTime={currentTime} />}

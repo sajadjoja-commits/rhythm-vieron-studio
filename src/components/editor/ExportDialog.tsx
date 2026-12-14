@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect, useRef } from "react";
 import { X, Download, Share2, Check, Sparkles, Film, Music, Languages, Sliders, Volume2, Loader2, Wifi, WifiOff, Globe, AlertTriangle } from "lucide-react";
 import { useMedia, interpolateKeyframes } from "@/context/MediaContext";
+import { clipTimelineLen, clipSpeedAtTimeline } from "@/core/media/timeline";
 import { toast } from "sonner";
 import { hasMask, applyMaskToContext, getEffectiveMask } from "@/lib/maskEngine";
 import { drawMotionLayer } from "@/lib/motionLayer";
@@ -772,8 +773,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         if (!videoMuted && videoVolume > 0) {
           let runningClipStart = 0;
           for (const clip of clips) {
-            const sp = clip.speed && clip.speed > 0 ? clip.speed : 1;
-            const len = Math.max(0, clip.out - clip.in) / sp;
+            const len = clipTimelineLen(clip);
             const clipStart = runningClipStart;
             const clipEnd = clipStart + len;
             runningClipStart += len;
@@ -904,7 +904,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           for (const clip of clips) {
             if (abortControllerRef.current) return;
             const sp = clip.speed && clip.speed > 0 ? clip.speed : 1;
-            const len = Math.max(0, clip.out - clip.in) / sp;
+            const len = clipTimelineLen(clip);
             const clipStart = runningClipStart;
             const clipEnd = clipStart + len;
             runningClipStart += len;
@@ -924,7 +924,31 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
                     const source = offlineCtx.createBufferSource();
                     source.buffer = buffer;
-                    source.playbackRate.value = sp;
+                    {
+                      // Variable-speed clips need real playback-rate automation,
+                      // otherwise the ramped picture would drift from its audio.
+                      const steps = 64;
+                      const curve = new Float32Array(steps);
+                      for (let i = 0; i < steps; i++) {
+                        const rate = clipSpeedAtTimeline(clip, (i / (steps - 1)) * len);
+                        curve[i] = Math.min(16, Math.max(0.0625, rate));
+                      }
+                      let curveMin = Infinity;
+                      let curveMax = -Infinity;
+                      for (const value of curve) {
+                        if (value < curveMin) curveMin = value;
+                        if (value > curveMax) curveMax = value;
+                      }
+                      if (curveMax - curveMin > 0.01 && len > 0) {
+                        try {
+                          source.playbackRate.setValueCurveAtTime(curve, clipStart, len);
+                        } catch {
+                          source.playbackRate.value = sp;
+                        }
+                      } else {
+                        source.playbackRate.value = sp;
+                      }
+                    }
 
                     const gainNode = offlineCtx.createGain();
                     const baseVol = (clip.volume !== undefined ? clip.volume : 1) * videoVolume * clipAutoGain;

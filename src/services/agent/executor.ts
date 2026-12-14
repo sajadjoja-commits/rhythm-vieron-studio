@@ -1,0 +1,538 @@
+/**
+ * The local director's runner.
+ *
+ * It takes a plain snapshot of the editor state and a sentence from the user,
+ * then produces the complete next state: new clips, filters, VFX, overlays,
+ * captions, caption style, music and canvas ratio. Nothing is committed here —
+ * the panel previews the plan, then applies the result through the normal
+ * MediaContext setters (which means the whole edit is a single undo step).
+ *
+ * Every step is a real local engine:
+ *   montage  → runAutoMontage / runSmartBeatMontage (on-device analysis)
+ *   b-roll   → real media from the user's library, retimed to keep the grid
+ *   silence  → decodeAudioBuffer RMS scan, then real clip surgery
+ *   music    → bundled, offline tracks from builtinMusic
+ *   captions → local Whisper + TEXT_TEMPLATES (no network)
+ */
+
+import type {
+  AudioTrackItem,
+  Caption,
+  Clip,
+  MediaItem,
+  OverlayItem,
+} from "@/context/MediaContext";
+import type { MontageResult } from "@/lib/autoMontage";
+import type { BuiltinTrack } from "@/lib/builtinMusic";
+import { TEXT_TEMPLATES } from "@/lib/textTemplatesLibrary";
+import type { TextTemplate } from "@/types/textTemplate";
+import type {
+  AgentAspect,
+  AgentBrief,
+  AgentMusicResult,
+  AgentOutput,
+  AgentProgress,
+  AgentRunCallbacks,
+  AgentRunnerDeps,
+  AgentStepId,
+} from "./types";
+import {
+  chooseBrollMedia,
+  chooseCaptionTemplateId,
+  findMusicTrack,
+  findTemplate,
+  planAgent,
+  summarizeMedia,
+} from "./plan";
+import {
+  buildCaptions,
+  insertBrollCutaways,
+  mapSourceRangeToTimeline,
+  remapAudioTracks,
+  remapTimedItems,
+  removeSilentRanges,
+  usedMediaIds,
+  type RemovalRange,
+} from "./timelineOps";
+import { clipTimelineLen } from "@/core/media/timeline";
+
+export interface DirectorInput {
+  prompt: string;
+  media: MediaItem[];
+  clips: Clip[];
+  captions?: Caption[];
+  overlays?: OverlayItem[];
+  audioTracks?: AudioTrackItem[];
+  deps?: AgentRunnerDeps;
+  callbacks?: AgentRunCallbacks;
+}
+
+export interface DirectorRunResult {
+  output: AgentOutput;
+  plan: ReturnType<typeof planAgent>;
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    const error = new Error("Agent run aborted");
+    error.name = "AbortError";
+    throw error;
+  }
+}
+
+function emit(
+  callbacks: AgentRunCallbacks | undefined,
+  step: AgentStepId,
+  status: AgentProgress["status"],
+  message: string,
+  percent?: number
+) {
+  callbacks?.onProgress?.({ step, status, message, percent });
+}
+
+function clipSourceSpan(clips: Clip[], mediaId: string): { start: number; end: number } | null {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const clip of clips) {
+    if (clip.mediaId !== mediaId) continue;
+    start = Math.min(start, clip.in);
+    end = Math.max(end, clip.out);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  return { start, end };
+}
+
+/** Cap the caption job so a long phone shoot cannot freeze the app. */
+function captionRange(span: { start: number; end: number }, maxSeconds: number) {
+  const start = Math.max(0, span.start - 0.25);
+  const end = Math.min(span.end + 0.25, start + maxSeconds);
+  return { start, end: Math.max(start + 0.5, end) };
+}
+
+function captionTemplate(plan: ReturnType<typeof planAgent>): TextTemplate {
+  return (
+    TEXT_TEMPLATES.find((t) => t.id === plan.captionTemplateId) ||
+    TEXT_TEMPLATES.find((t) => t.id === "capcut-karaoke") ||
+    TEXT_TEMPLATES[0]
+  );
+}
+
+function musicStart(track: BuiltinTrack | undefined, output: AgentOutput, plan: ReturnType<typeof planAgent>) {
+  if (!track) return undefined;
+  const duration = Math.min(
+    track.duration && track.duration > 0 ? track.duration : plan.targetDuration,
+    Math.max(1, output.montage?.totalDuration ?? plan.targetDuration)
+  );
+  const result: AgentMusicResult = {
+    trackId: track.id,
+    title: track.titleEn,
+    duration,
+    start: 0,
+    volume: 0.35,
+  };
+  return result;
+}
+
+function summarizeMessages(
+  brief: AgentBrief,
+  output: AgentOutput,
+  plan: ReturnType<typeof planAgent>,
+  music: BuiltinTrack | undefined,
+  captionsCreated: number
+): { ar: string; en: string } {
+  const ar: string[] = [];
+  const en: string[] = [];
+
+  if (output.clips && output.clips.length > 0) {
+    ar.push(`بنيت مونتاجًا من ${output.clips.length} لقطة على قالب «${findTemplate(plan).name}».`);
+    en.push(`Built a ${output.clips.length}-shot cut with “${findTemplate(plan).nameEn}”.`);
+  } else if (!brief.wantMontage) {
+    ar.push("لم أعد بناء المونتاج لأنك لم تطلب ذلك.");
+    en.push("The cut was left untouched because you did not ask for one.");
+  }
+
+  if (output.brollInserted > 0) {
+    ar.push(`أدرجت ${output.brollInserted} مقطع B-roll من مكتبتك.`);
+    en.push(`Inserted ${output.brollInserted} B-roll cutaway(s) from your library.`);
+  } else if (brief.wantBroll) {
+    ar.push("لم أجد وسائط إضافية مناسبة لـ B-roll، لذلك لم أختلق لقطات.");
+    en.push("No extra media was suitable for B-roll, so no footage was invented.");
+  }
+
+  if (output.silenceRemoved > 0) {
+    ar.push(`حذفت ${output.silenceRemoved} فترة صمت من التايم لاين.`);
+    en.push(`Removed ${output.silenceRemoved} silent range(s) from the timeline.`);
+  } else if (brief.wantSilenceCut) {
+    ar.push("لم أجد صمتًا يتجاوز الحد في صوت المقاطع.");
+    en.push("No silence past the threshold was found in the clip audio.");
+  }
+
+  if (music) {
+    ar.push(`أضفت موسيقى «${findMusicTrack(plan)?.title ?? music.title}» من المكتبة المرفقة.`);
+    en.push(`Added “${music.titleEn}” from the bundled offline library.`);
+  }
+
+  if (captionsCreated > 0) {
+    ar.push(`أنشأت ${captionsCreated} كابشنًا بقوالب قصيرة على غرار CapCut.`);
+    en.push(`Created ${captionsCreated} caption(s) with a short CapCut-style template.`);
+  } else if (brief.wantCaptions) {
+    ar.push("لم أستخرج كلامًا واضحًا، لذلك لن أضع كابشنًا وهميًا.");
+    en.push("No clear speech was recognised, so no placeholder captions were added.");
+  }
+
+  ar.push(
+    brief.aspect === "keep"
+      ? "أبقيت نسبة العرض الحالية."
+      : `ضبطت نسبة العرض ${brief.aspect.replace("_", ":")}.`
+  );
+  en.push(
+    brief.aspect === "keep"
+      ? "Kept the current aspect ratio."
+      : `Set the canvas to ${brief.aspect.replace("_", ":")}.`
+  );
+
+  return { ar: ar.join(" "), en: en.join(" ") };
+}
+
+export async function runDirector(input: DirectorInput): Promise<DirectorRunResult> {
+  const { prompt, media, clips: originalClips, captions = [], overlays = [], audioTracks = [], deps, callbacks } = input;
+  const signal = callbacks?.signal;
+  const plan = planAgent(media, prompt);
+  const brief = plan.brief;
+  const language = brief.language;
+  const warnings = [...plan.warnings];
+
+  emit(
+    callbacks,
+    "analyze",
+    "running",
+    language === "ar" ? "أقرأ طلبك وأحصي المكتبة…" : "Reading the request and scanning the library…",
+    10
+  );
+  const summary = summarizeMedia(media);
+  emit(callbacks, "analyze", "done", language === "ar" ? "تم تحليل المكتبة." : "Library analysed.", 100);
+  throwIfAborted(signal);
+
+  const output: AgentOutput = {
+    summary,
+    brollInserted: 0,
+    silenceRemoved: 0,
+    captionsCreated: 0,
+    sourcesTranscribed: 0,
+    openExport: brief.wantExport,
+    messages: { ar: "", en: "" },
+    warnings,
+  };
+
+  let workingClips: Clip[] = [...originalClips];
+  let workingOverlays: OverlayItem[] = [...overlays];
+  let workingAudio: AudioTrackItem[] = [...audioTracks];
+  let workingCaptions: Caption[] = [...captions];
+
+  /* ---------------- montage ---------------- */
+  const montageStep = plan.steps.find((s) => s.id === "montage");
+  const montageEnabled = Boolean(montageStep?.enabled) && summary.mediaCount > 0;
+  if (montageEnabled && deps?.runMontage) {
+    const template = findTemplate(plan);
+    const music = findMusicTrack(plan);
+    emit(
+      callbacks,
+      "montage",
+      "running",
+      language === "ar" ? "أحلل الحركة والوجوه وأقطع على الإيقاع…" : "Analysing motion and faces, cutting to the beat…",
+      5
+    );
+    try {
+      const montage = await deps.runMontage(
+        media,
+        template,
+        originalClips,
+        music?.url,
+        {
+          fastMode: false,
+          targetDuration: plan.targetDuration,
+          alignToMotion: true,
+          ...(signal ? { signal } : {}),
+          onProgress: (info) => {
+            emit(
+              callbacks,
+              "montage",
+              "running",
+              language === "ar" ? info.messageAr : info.messageEn,
+              Math.min(96, Math.max(5, info.percent))
+            );
+          },
+        }
+      );
+      throwIfAborted(signal);
+      output.montage = montage;
+      workingClips = montage.clips;
+      workingCaptions = montage.captions ?? [];
+      workingOverlays = montage.overlays ? [...montage.overlays] : [];
+      emit(
+        callbacks,
+        "montage",
+        "done",
+        language === "ar"
+          ? `تم بناء ${montage.clips.length} لقطة بمدة ${montage.totalDuration.toFixed(1)} ثانية.`
+          : `Built ${montage.clips.length} shots, ${montage.totalDuration.toFixed(1)}s total.`,
+        100
+      );
+    } catch (error) {
+      if ((error as Error)?.name === "AbortError") throw error;
+      warnings.push(
+        language === "ar"
+          ? "تعذر تحليل المقاطع؛ أبقيت التايم لاين كما هو بدلَ تخمين لقطات."
+          : "Clip analysis failed; the timeline was kept instead of guessing shots."
+      );
+      emit(
+        callbacks,
+        "montage",
+        "failed",
+        language === "ar" ? "فشل التحليل — لم يتغيّر المونتاج." : "Analysis failed — the cut is unchanged."
+      );
+    }
+  } else if (montageStep) {
+    emit(
+      callbacks,
+      "montage",
+      "skipped",
+      language === "ar" ? "لن يُعاد بناء المونتاج." : "The cut stays as it is."
+    );
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- b-roll ---------------- */
+  const brollStep = plan.steps.find((s) => s.id === "broll");
+  if (montageEnabled && brollStep?.enabled && output.montage) {
+    emit(callbacks, "broll", "running", language === "ar" ? "أختار لقطات B-roll حقيقية…" : "Choosing real B-roll…", 30);
+    const chosen = chooseBrollMedia(media, brief);
+    const pool = chosen.length > 0 ? chosen : media.filter((m) => plan.brollMediaIds.includes(m.id));
+    const result = insertBrollCutaways(workingClips, pool, { startAt: 2, every: 3 });
+    if (result.inserted > 0) {
+      workingClips = result.clips;
+      output.brollInserted = result.inserted;
+      emit(
+        callbacks,
+        "broll",
+        "done",
+        language === "ar" ? `أدرجت ${result.inserted} لقطة B-roll.` : `Inserted ${result.inserted} B-roll cutaway(s).`,
+        100
+      );
+    } else {
+      emit(callbacks, "broll", "skipped", language === "ar" ? "لا توجد وسائط إضافية." : "No extra media available.");
+    }
+  } else if (brollStep) {
+    emit(callbacks, "broll", "skipped", language === "ar" ? "لم يُطلب B-roll." : "B-roll not requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- silence ---------------- */
+  const silenceStep = plan.steps.find((s) => s.id === "silence");
+  if (silenceStep?.enabled && deps?.detectSilence) {
+    emit(callbacks, "silence", "running", language === "ar" ? "أفحص الصوت بحثًا عن الصمت…" : "Scanning audio for silence…", 10);
+    const byMedia = new Map<string, Awaited<ReturnType<NonNullable<AgentRunnerDeps["detectSilence"]>>>>();
+    const ids = usedMediaIds(workingClips).slice(0, 8);
+    let scanned = 0;
+    for (const id of ids) {
+      throwIfAborted(signal);
+      const item = media.find((m) => m.id === id);
+      if (!item?.file || item.type !== "video") continue;
+      try {
+        const segments = await deps.detectSilence(item.file, signal);
+        if (segments.length > 0) byMedia.set(id, segments);
+        scanned++;
+        emit(
+          callbacks,
+          "silence",
+          "running",
+          language === "ar" ? `فحصت ${scanned} من ${ids.length} مصادر.` : `Scanned ${scanned} of ${ids.length} source(s).`,
+          Math.min(95, (scanned / Math.max(1, ids.length)) * 100)
+        );
+      } catch (error) {
+        if ((error as Error)?.name === "AbortError") throw error;
+        // A source without decodable audio simply contributes no cut.
+      }
+    }
+
+    if (byMedia.size > 0) {
+      const result = removeSilentRanges(workingClips, byMedia);
+      if (result.removedRanges > 0) {
+        workingClips = result.clips;
+        const removals: RemovalRange[] = result.removals;
+        workingOverlays = remapTimedItems(workingOverlays, removals);
+        workingCaptions = remapTimedItems(workingCaptions, removals);
+        workingAudio = remapAudioTracks(workingAudio, removals);
+        output.silenceRemoved = result.removedRanges;
+      }
+      emit(
+        callbacks,
+        "silence",
+        "done",
+        language === "ar"
+          ? `حذفت ${output.silenceRemoved} فترة صمت.`
+          : `Removed ${output.silenceRemoved} silent range(s).`,
+        100
+      );
+    } else {
+      emit(callbacks, "silence", "done", language === "ar" ? "لا صمت يستحق الحذف." : "No silence worth cutting.", 100);
+    }
+  } else if (silenceStep) {
+    emit(callbacks, "silence", "skipped", language === "ar" ? "لم يُطلب حذف الصمت." : "Silence removal not requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- music ---------------- */
+  const musicStep = plan.steps.find((s) => s.id === "music");
+  const track = musicStep?.enabled ? findMusicTrack(plan) : undefined;
+  if (track) {
+    const music = musicStart(track, output, plan);
+    if (music) {
+      output.music = music;
+      const totalLen = workingClips.reduce((acc, clip) => acc + clipTimelineLen(clip), 0);
+      if (track.duration && track.duration + 0.1 < totalLen) {
+        warnings.push(
+          language === "ar"
+            ? `الموسيقى المرفقة مدتها ${track.duration.toFixed(0)} ثانية فقط، لذلك ستنتهي قبل آخر لقطة.`
+            : `The bundled track is only ${track.duration.toFixed(0)}s long, so it ends before the last shot.`
+        );
+      }
+      emit(callbacks, "music", "running", language === "ar" ? "أضيف الموسيقى…" : "Adding music…", 50);
+      emit(
+        callbacks,
+        "music",
+        "done",
+        language === "ar" ? `موسيقى «${track.title}».` : `Music: “${track.titleEn}”.`,
+        100
+      );
+    }
+  } else if (musicStep) {
+    emit(callbacks, "music", "skipped", language === "ar" ? "لم تُطلب موسيقى." : "Music not requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- captions ---------------- */
+  const captionsStep = plan.steps.find((s) => s.id === "captions");
+  let captionStyle: Partial<import("@/context/MediaContext").CaptionStyle> | undefined;
+  if (captionsStep?.enabled) {
+    const template = captionTemplate(plan);
+    captionStyle = {
+      font: template.typography.fontFamily,
+      size: template.typography.fontSize,
+      color: template.fill.color,
+      bg: template.background?.enabled ? template.background.color : "rgba(0,0,0,0)",
+      position: template.layout.position ?? "bottom",
+      language,
+      animation: template.entrance.animation as import("@/context/MediaContext").CaptionStyle["animation"],
+      strokeColor: template.stroke?.enabled ? template.stroke.color : undefined,
+      strokeWidth: template.stroke?.enabled ? template.stroke.width : 0,
+      shadowColor: template.shadow?.enabled ? template.shadow.color : undefined,
+      shadowBlur: template.shadow?.enabled ? template.shadow.blur : 0,
+      letterSpacing: template.typography.letterSpacing,
+      lineHeight: template.typography.lineHeight,
+      textTransform: template.typography.textTransform,
+      bgRadius: template.background?.radius,
+      bgPadding: template.background?.padding,
+      badgeIcon: template.badgeIcon,
+      badgePosition: template.badgePosition,
+    };
+
+    if (deps?.transcribe) {
+      const maxSources = Math.max(1, deps.maxCaptionSources ?? 4);
+      const maxSeconds = Math.max(10, deps.maxCaptionSecondsPerSource ?? 90);
+      const sources = usedMediaIds(workingClips).slice(0, maxSources);
+      let done = 0;
+      for (const mediaId of sources) {
+        throwIfAborted(signal);
+        const item = media.find((m) => m.id === mediaId);
+        if (!item?.file) continue;
+        const span = clipSourceSpan(workingClips, mediaId);
+        if (!span) continue;
+        emit(
+          callbacks,
+          "captions",
+          "running",
+          language === "ar" ? "أفرّغ الكلام على الجهاز…" : "Transcribing speech on device…",
+          (done / Math.max(1, sources.length)) * 100
+        );
+        try {
+          const range = captionRange(span, maxSeconds);
+          const segments = await deps.transcribe(item.file, {
+            language,
+            startTime: range.start,
+            endTime: range.end,
+            ...(signal ? { signal } : {}),
+            onProgress: (progress) => {
+              emit(
+                callbacks,
+                "captions",
+                "running",
+                progress.message,
+                Math.min(99, ((done + progress.progress / 100) / Math.max(1, sources.length)) * 100)
+              );
+            },
+          });
+          if (segments.length > 0) {
+            output.sourcesTranscribed++;
+            const built = buildCaptions(workingClips, mediaId, segments, template, language);
+            workingCaptions = [...workingCaptions, ...built];
+          }
+        } catch (error) {
+          if ((error as Error)?.name === "AbortError") throw error;
+          warnings.push(
+            language === "ar"
+              ? "تعذر تفريغ أحد المصادر؛ لم أضع كابشنًا له بدلَ تخمين الكلام."
+              : "One source could not be transcribed, so it got no captions rather than guessed text."
+          );
+        }
+        done++;
+      }
+
+      workingCaptions = workingCaptions.sort((a, b) => a.start - b.start);
+      output.captionsCreated = workingCaptions.length;
+      emit(
+        callbacks,
+        "captions",
+        "done",
+        workingCaptions.length > 0
+          ? language === "ar"
+            ? `أنشأت ${workingCaptions.length} كابشنًا.`
+            : `Created ${workingCaptions.length} caption(s).`
+          : language === "ar"
+            ? "لم يُعثر على كلام واضح."
+            : "No clear speech found.",
+        100
+      );
+    } else {
+      emit(callbacks, "captions", "skipped", language === "ar" ? "محرك التفريغ غير متاح." : "Transcription engine unavailable.");
+    }
+  } else if (captionsStep) {
+    emit(callbacks, "captions", "skipped", language === "ar" ? "لم تُطلب كابشن." : "Captions not requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- finish ---------------- */
+  emit(callbacks, "finish", "running", language === "ar" ? "أطبّق اللمسات الأخيرة…" : "Applying the final touches…", 50);
+  output.clips = workingClips;
+  output.captions = workingCaptions;
+  output.overlays = workingOverlays;
+  output.audioTracks = workingAudio;
+  output.captionStyle = captionStyle;
+  if (plan.aspect !== "keep") output.aspect = plan.aspect as AgentAspect;
+  output.messages = summarizeMessages(brief, output, plan, track, output.captionsCreated);
+  emit(callbacks, "finish", "done", language === "ar" ? "جاهز — لن تدفع أي شيء للسحابة." : "Ready — nothing left the device.", 100);
+
+  if (output.openExport) {
+    emit(callbacks, "export", "pending", language === "ar" ? "سأفتح التصدير بعد التطبيق." : "Export opens after applying.");
+  }
+
+  return { output, plan };
+}
+
+/**
+ * Map a source transcript time into the final cut. Exposed for the caption
+ * panel and tests; mirrors the mapping used while building captions.
+ */
+export function locateTranscriptMoment(clips: Clip[], mediaId: string, seconds: number) {
+  return mapSourceRangeToTimeline(clips, mediaId, seconds, seconds + 0.01);
+}

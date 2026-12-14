@@ -19,7 +19,7 @@ import {
 } from "@/services/platform/NativeProjectIndex";
 
 import type { Clip, Keyframe, MediaItem, MediaType, Transition } from "@/core/media/types";
-import { resolveTimelineTime as resolveTimelineTimeCore, totalTimelineDuration } from "@/core/media/timeline";
+import { resolveTimelineTime as resolveTimelineTimeCore, totalTimelineDuration, clipTimelineLen, clipSourceOffsetAtTimeline, remapSpeedCurve } from "@/core/media/timeline";
 import { releaseProjectResources } from "@/core/performance/resourceRegistry";
 import type { ExportPreset, ProjectMeta } from "@/core/projects/types";
 
@@ -34,7 +34,7 @@ export type {
   TransitionType,
 } from "@/core/media/types";
 export type { ExportPreset, ProjectMeta } from "@/core/projects/types";
-export { clipTimelineLen, interpolateKeyframes } from "@/core/media/timeline";
+export { clipTimelineLen, clipSpeedAtTimeline, clipSourceOffsetAtTimeline, hasSpeedCurve, interpolateKeyframes } from "@/core/media/timeline";
 
 export type CaptionAnimation = "none" | "fade" | "slide-up" | "slide-down" | "pop" | "typewriter" | "bounce" | "glitch" | "zoom-fade" | "scale-up" | "rotate-in" | "blur-in" | "elastic-drop" | "swing-in" | "reveal-left" | "reveal-right" | "heartbeat" | "neon-flicker" | "3d-flip" | "wave-bounce" | "curtain-reveal" | "shatter-pop";
 
@@ -864,12 +864,11 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
       for (let i = 0; i < prev.length; i++) {
         const c = prev[i];
-        const sp = c.speed && c.speed > 0 ? c.speed : 1;
-        const len = (c.out - c.in) / sp;
+        const len = clipTimelineLen(c);
         if (time >= acc && time <= acc + len) {
           targetIdx = i;
           targetClip = c;
-          localSplitTime = (time - acc) * sp;
+          localSplitTime = clipSourceOffsetAtTimeline(c, time - acc);
           break;
         }
         acc += len;
@@ -1197,7 +1196,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       const cover = sanitizeCoverUrl(p.coverImage || p.cover_image);
       return {
         id: p.id, name: p.name, updatedAt: p.updatedAt || 0,
-        duration: (p.clips || []).reduce((acc: number, c: any) => acc + (c.out - c.in) / (c.speed > 0 ? c.speed : 1), 0),
+        duration: (p.clips || []).reduce((acc: number, c: any) => acc + clipTimelineLen(c), 0),
         preset: p.exportPreset || "full",
         coverImage: cover,
       };
@@ -1256,12 +1255,31 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       const out: Clip[] = [];
       let acc = 0;
       for (const c of prev) {
-        const len = c.out - c.in;
-        const inBeats = beats.filter((b) => b > acc + 0.1 && b < acc + len - 0.1).map((b) => c.in + (b - acc)).sort((a, b) => a - b);
-        if (!inBeats.length) { out.push(c); acc += len; continue; }
-        let lastIn = c.in;
-        for (const b of inBeats) { out.push({ id: uid(), mediaId: c.mediaId, in: lastIn, out: b }); lastIn = b; }
-        out.push({ id: uid(), mediaId: c.mediaId, in: lastIn, out: c.out });
+        const len = clipTimelineLen(c);
+        const cutOffsets = beats
+          .filter((b) => b > acc + 0.1 && b < acc + len - 0.1)
+          .map((b) => c.in + clipSourceOffsetAtTimeline(c, b - acc))
+          .sort((a, b) => a - b);
+        if (!cutOffsets.length) { out.push(c); acc += len; continue; }
+
+        const bounds = [c.in, ...cutOffsets, c.out];
+        for (let i = 0; i < bounds.length - 1; i++) {
+          const childIn = bounds[i];
+          const childOut = bounds[i + 1];
+          if (childOut - childIn < 1e-3) continue;
+          const child: Clip = {
+            ...c,
+            id: uid(),
+            in: childIn,
+            out: childOut,
+            // Keyframe times are clip-local; carrying them over would pin the
+            // same animation to every slice.
+            keyframes: undefined,
+            speedCurve: remapSpeedCurve(c.speedCurve, c, { in: childIn, out: childOut }),
+          };
+          if (i > 0) delete child.transitionIn;
+          out.push(child);
+        }
         acc += len;
       }
       toast.success(t("smartCut.done", { n: beats.length }));
@@ -1271,7 +1289,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const applySmartTemplate = useCallback((tpl: import("@/lib/smartTemplates").SmartTemplate) => {
     const currentClips = clipsRef.current;
-    const dur = currentClips.reduce((acc, c) => acc + Math.max(0, c.out - c.in) / (c.speed || 1), 0);
+    const dur = currentClips.reduce((acc, c) => acc + clipTimelineLen(c), 0);
     if (currentClips.length === 0 || dur <= 0) { toast.error(t("toast.addMediaFirst")); return false; }
     const style = buildSmartTemplateStyle(tpl, dur);
     setFilters(style.filters);

@@ -3,6 +3,11 @@ import { Wand2, X, Check, AudioWaveform, Scissors, Volume2 } from "lucide-react"
 import { useMedia, Clip, Caption, OverlayItem } from "@/context/MediaContext";
 import { useAdGate } from "@/context/AdGateContext";
 import { detectSilenceSegments, type SilenceSegment } from "@/lib/videoUtils";
+import {
+  clipTimelineLen,
+  clipTimelineOffsetAtSource,
+  remapSpeedCurve,
+} from "@/core/media/timeline";
 import { toast } from "sonner";
 
 interface Props {
@@ -94,9 +99,8 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
       let removedRanges = 0;
 
       for (const c of clips) {
-        const speed = Math.max(0.01, c.speed || 1);
         const clipStart = timelineCursor;
-        timelineCursor += Math.max(0, (c.out - c.in) / speed);
+        timelineCursor += clipTimelineLen(c);
         const segments = silenceByMedia.get(c.mediaId);
         if (!segments || segments.length === 0) { nextClips.push(c); continue; }
 
@@ -120,8 +124,8 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
         for (const [a, b] of usable) {
           if (a > complement) {
             removals.push({
-              start: clipStart + (complement - c.in) / speed,
-              end: clipStart + (a - c.in) / speed,
+              start: clipStart + clipTimelineOffsetAtSource(c, complement - c.in),
+              end: clipStart + clipTimelineOffsetAtSource(c, a - c.in),
             });
             removedRanges++;
           }
@@ -129,17 +133,25 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
         }
         if (complement < c.out) {
           removals.push({
-            start: clipStart + (complement - c.in) / speed,
-            end: clipStart + (c.out - c.in) / speed,
+            start: clipStart + clipTimelineOffsetAtSource(c, complement - c.in),
+            end: clipStart + clipTimelineLen(c),
           });
           removedRanges++;
         }
 
         usable.forEach(([a, b], i) => {
+          const remappedCurve = remapSpeedCurve(c.speedCurve, c, { in: a, out: b });
           nextClips.push(
             i === 0
-              ? { ...c, in: a, out: b }
-              : { ...c, id: uid(), in: a, out: b, transitionIn: { type: "none", duration: 0 } }
+              ? { ...c, in: a, out: b, speedCurve: remappedCurve }
+              : {
+                  ...c,
+                  id: uid(),
+                  in: a,
+                  out: b,
+                  speedCurve: remappedCurve,
+                  transitionIn: { type: "none", duration: 0 },
+                }
           );
         });
       }

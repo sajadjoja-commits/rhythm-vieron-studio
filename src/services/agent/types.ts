@@ -1,0 +1,226 @@
+/**
+ * Vireon Local Director — types
+ * =============================
+ *
+ * Everything here is plain data. The director plans and executes entirely on
+ * device: no prompt is ever sent anywhere, and every step either uses a real
+ * local engine (montage analysis, offline Whisper, DSP silence detection,
+ * bundled music) or is reported as skipped with an honest reason.
+ */
+
+import type {
+  AudioTrackItem,
+  Caption,
+  CaptionStyle,
+  Clip,
+  FilterItem,
+  OverlayItem,
+  VfxItem,
+} from "@/context/MediaContext";
+import type { MontageResult } from "@/lib/autoMontage";
+import type { SilenceSegment } from "@/lib/videoUtils";
+
+export type AgentLanguage = "ar" | "en";
+
+export type AgentAspect = "16_9" | "9_16" | "1_1" | "4_5";
+export type AgentAspectChoice = AgentAspect | "keep";
+
+export type AgentStyle =
+  | "auto"
+  | "cinematic"
+  | "energetic"
+  | "vlog"
+  | "tutorial"
+  | "food"
+  | "travel"
+  | "sports"
+  | "retro"
+  | "luxury"
+  | "podcast"
+  | "product"
+  | "gaming";
+
+export type AgentMusicMood =
+  | "auto"
+  | "chill"
+  | "upbeat"
+  | "cinematic"
+  | "acoustic"
+  | "electronic"
+  | "arabic";
+
+/** What the user asked for, in structured form. Pure parser output. */
+export interface AgentBrief {
+  raw: string;
+  language: AgentLanguage;
+  style: AgentStyle;
+  aspect: AgentAspectChoice;
+  targetDuration?: number;
+  wantMontage: boolean;
+  wantBroll: boolean;
+  wantCaptions: boolean;
+  wantMusic: boolean;
+  wantSilenceCut: boolean;
+  wantDenoise: boolean;
+  wantSpeedRamp: boolean;
+  wantColorGrade: boolean;
+  wantExport: boolean;
+  musicMood: AgentMusicMood;
+  captionStyleHint: "auto" | "karaoke" | "bold" | "minimal" | "neon";
+  topicKeywords: string[];
+  /** Human-readable list of things the user explicitly excluded. */
+  negations: string[];
+}
+
+export type AgentStepId =
+  | "analyze"
+  | "montage"
+  | "broll"
+  | "silence"
+  | "music"
+  | "captions"
+  | "finish"
+  | "export";
+
+export type AgentStepStatus = "pending" | "running" | "done" | "skipped" | "failed";
+
+export interface AgentStep {
+  id: AgentStepId;
+  enabled: boolean;
+  titleAr: string;
+  titleEn: string;
+  detailAr: string;
+  detailEn: string;
+}
+
+export interface AgentPlan {
+  brief: AgentBrief;
+  steps: AgentStep[];
+  /** SMART_TEMPLATES id used for the montage. */
+  templateId: string;
+  /** Bundled track id, when music is part of the plan. */
+  musicTrackId?: string;
+  /** TEXT_TEMPLATES id used for captions. */
+  captionTemplateId: string;
+  /** Media ids chosen as b-roll cutaways. */
+  brollMediaIds: string[];
+  aspect: AgentAspectChoice;
+  targetDuration: number;
+  language: AgentLanguage;
+  /** Honest, user-visible caveats produced while planning. */
+  warnings: string[];
+}
+
+export interface AgentProgress {
+  step: AgentStepId;
+  status: AgentStepStatus;
+  message: string;
+  /** 0..1 inside the current step, when the engine reports it. */
+  percent?: number;
+}
+
+export interface AgentMediaSummary {
+  mediaCount: number;
+  videoCount: number;
+  imageCount: number;
+  audioCount: number;
+  totalVideoSec: number;
+  longestVideoSec: number;
+  shortVideos: number;
+  /** Media whose width/height is missing or below 1280×720. */
+  lowResolution: number;
+  portraitSources: number;
+}
+
+export interface AgentMusicResult {
+  trackId: string;
+  title: string;
+  duration: number;
+  start: number;
+  volume: number;
+}
+
+/** Everything the runner computed. Nothing is applied until the panel commits. */
+export interface AgentOutput {
+  montage?: MontageResult;
+  clips?: Clip[];
+  captions?: Caption[];
+  overlays?: OverlayItem[];
+  audioTracks?: AudioTrackItem[];
+  captionStyle?: Partial<CaptionStyle>;
+  music?: AgentMusicResult;
+  aspect?: AgentAspect;
+  summary: AgentMediaSummary;
+  brollInserted: number;
+  silenceRemoved: number;
+  captionsCreated: number;
+  sourcesTranscribed: number;
+  openExport: boolean;
+  /** Honest narration of what really happened, per language. */
+  messages: { ar: string; en: string };
+  warnings: string[];
+}
+
+export interface AgentRunCallbacks {
+  onProgress?: (progress: AgentProgress) => void;
+  signal?: AbortSignal;
+}
+
+export interface AgentTranscriptWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface AgentTranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  words?: AgentTranscriptWord[];
+}
+
+export interface AgentMontageOptions {
+  fastMode?: boolean;
+  targetDuration?: number;
+  alignToMotion?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (info: {
+    clipIndex: number;
+    totalClips: number;
+    percent: number;
+    messageAr: string;
+    messageEn: string;
+  }) => void;
+}
+
+export interface AgentRunnerDeps {
+  /** Injected so tests and the app can share one pure orchestrator. */
+  runMontage?: (
+    media: import("@/context/MediaContext").MediaItem[],
+    template: import("@/lib/smartTemplates").SmartTemplate,
+    clips: Clip[],
+    musicUrl: string | undefined,
+    options: AgentMontageOptions
+  ) => Promise<MontageResult>;
+  transcribe?: (
+    source: string | File | Blob,
+    options: {
+      language?: string;
+      startTime?: number;
+      endTime?: number;
+      signal?: AbortSignal;
+      onProgress?: (progress: { phase: string; progress: number; message: string }) => void;
+    }
+  ) => Promise<AgentTranscriptSegment[]>;
+  detectSilence?: (file: File, signal?: AbortSignal) => Promise<SilenceSegment[]>;
+  musicLibrary?: import("@/lib/builtinMusic").BuiltinTrack[];
+  /** Max seconds of each source that the captioner is allowed to transcribe. */
+  maxCaptionSecondsPerSource?: number;
+  /** Max distinct sources to transcribe. Keeps the job bounded on phones. */
+  maxCaptionSources?: number;
+}
+
+export interface AgentTimelineItem {
+  start: number;
+  end: number;
+}

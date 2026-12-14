@@ -12,6 +12,7 @@
  */
 
 import { AudioTrackItem, Clip, MediaItem, OverlayItem } from "@/context/MediaContext";
+import { clipTimelineLen } from "@/core/media/timeline";
 
 export interface ResolvedAudioSource {
   type: "audio-track" | "clip-video-audio" | "overlay-video-audio";
@@ -135,8 +136,7 @@ export class AudioSourceResolver {
     for (const clip of clips) {
       const mediaItem = media.find((m) => m.id === clip.mediaId);
       if (mediaItem?.type === "video" && mediaItem.url) {
-        const speed = clip.speed && clip.speed > 0 ? clip.speed : 1;
-        const duration = Math.max(0.1, (clip.out - clip.in) / speed);
+        const duration = Math.max(0.1, clipTimelineLen(clip));
         return {
           type: "clip-video-audio",
           sourceId: clip.id,

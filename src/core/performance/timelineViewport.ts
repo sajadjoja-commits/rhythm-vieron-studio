@@ -11,6 +11,8 @@
  * cumulative start times, so scrubbing a long project stays cheap.
  */
 
+import { clipTimelineLen } from "../media/timeline";
+
 export interface TimelineSpan {
   /** Master-timeline start, seconds. */
   start: number;
@@ -22,15 +24,17 @@ export interface ClipLike {
   in: number;
   out: number;
   speed?: number;
+  /** Variable-speed points, when the clip carries a ramp. */
+  speedCurve?: { id: string; timePct: number; value: number }[];
 }
 
 export function clipSpeedSafe(clip: ClipLike): number {
   return clip.speed && clip.speed > 0 ? clip.speed : 1;
 }
 
-/** Source length divided by speed, clamped to zero. */
+/** Timeline length of a clip, including any speed curve. */
 export function clipTimelineLength(clip: ClipLike): number {
-  return Math.max(0, clip.out - clip.in) / clipSpeedSafe(clip);
+  return clipTimelineLen(clip);
 }
 
 /** Cumulative [start, end) spans for a clip list, in timeline order. */
