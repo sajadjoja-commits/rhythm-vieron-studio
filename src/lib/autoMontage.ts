@@ -176,6 +176,35 @@ export const MAX_BURST_ANCHORS = 8;
 export const FRAMES_PER_BURST = 3;
 export const BURST_FRAME_STEP_SEC = 0.3;
 
+/**
+ * Resolves with `fallback` if `promise` has not settled within `ms`.
+ * Used for optional (low-weight) analysis so it can never stall a montage.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, ms);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(fallback);
+      }
+    );
+  });
+}
+
 export function computeVisionSampleIndices(frameCount: number, maxCalls: number = 8): number[] {
   if (frameCount <= 0 || maxCalls <= 0) return [];
   const stride = Math.max(1, Math.ceil(frameCount / maxCalls));
@@ -431,9 +460,14 @@ async function analyzeVideoAdvanced(
             const workerMgr = VideoAnalysisWorkerManager.getInstance();
             
             // Concurrently calculate batch audio energies, worker results & vision detections
+            const neutralAudio = segmentTimes.map(() => 0.5);
             const [workerResults, audioEnergies, visionResults] = await Promise.all([
               workerMgr.analyzeFrames(extractedFrames, segmentTimes),
-              calculateSegmentAudioEnergiesBatch(url, segmentTimes),
+              // Decoding a full video through AudioContext is expensive and can
+              // stall for seconds (or fail on unsupported audio codecs). Per-clip
+              // audio energy carries only a 0.10 score weight, so it is bounded
+              // and falls back to neutral instead of blocking the montage.
+              withTimeout(calculateSegmentAudioEnergiesBatch(url, segmentTimes), 2500, neutralAudio),
               Promise.all(visionPromises)
             ]);
 

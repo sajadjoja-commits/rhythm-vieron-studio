@@ -63,6 +63,9 @@ export interface AIToolConfig {
   bg: string;
   executionModeLabel: "Local" | "Hybrid" | "Cloud";
   accept: "image" | "video" | "audio";
+  /** Optional, truthful capability limit shown instead of invented benchmarks. */
+  noteAr?: string;
+  noteEn?: string;
 }
 
 export const AI_STUDIO_TOOLS: AIToolConfig[] = [
@@ -139,10 +142,12 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     pluginId: "plugin-video-enhancement",
     actionName: "video-bg-removal",
     taskType: "background-removal",
-    nameAr: "تفريغ وعزل خلفية الفيديو (AI Video Cutout)",
-    nameEn: "AI Video Background Removal (Neural Matting)",
-    descAr: "عزل الأشخاص والعناصر من الفيديو وتفريغ الخلفية بذكاء مع تثبيت الحواف عبر الإطارات",
-    descEn: "Real-time AI video background matting and alpha cutout with temporal stabilization",
+    nameAr: "تفريغ خلفية الفيديو (أشخاص)",
+    nameEn: "Video Background Removal (People)",
+    descAr: "عزل الشخص عن الخلفية عبر الإطارات مع تصدير شفاف WebM أو خلفية ملوّنة",
+    descEn: "Person matting across frames with transparent WebM or a solid backdrop",
+    noteAr: "يعمل على الأشخاص فقط",
+    noteEn: "People only",
     icon: Wand2,
     color: "#ec4899",
     bg: "rgba(236, 72, 153, 0.12)",
@@ -622,47 +627,42 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   return (
     <div className="min-h-screen bg-background text-foreground pb-24 px-4 pt-6 select-none" dir={rtl ? "rtl" : "ltr"}>
       {/* Top Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-3">
-          {onBack && (
-            <button
-              onClick={() => {
-                playSfx("click");
-                onBack();
-              }}
-              className="p-2 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground transition-colors"
-            >
-              <ArrowLeft className={`w-5 h-5 ${rtl ? "rotate-180" : ""}`} />
-            </button>
-          )}
-          <div className="w-10 h-10 rounded-2xl gradient-primary flex items-center justify-center shadow-md shadow-primary/20">
-            <Wand2 className="w-5 h-5 text-primary-foreground" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-heading text-lg font-bold text-foreground">
-                {en ? "AI Studio" : "استوديو الذكاء الاصطناعي"}
-              </h1>
-              <span className="px-2 py-0.5 rounded-full bg-primary/15 border border-primary/30 text-primary text-[10px] font-extrabold tracking-wider uppercase">
-                Runtime v1.0
-              </span>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              {en ? "Professional Unified AI Processing Engines" : "أدوات معالجة الصوت والفيديو والصور بالذكاء الاصطناعي"}
-            </p>
-          </div>
+      <div className="flex items-center gap-3 mb-5">
+        {onBack && (
+          <button
+            onClick={() => {
+              playSfx("click");
+              onBack();
+            }}
+            className="p-2 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground transition-colors shrink-0"
+            aria-label={en ? "Back" : "رجوع"}
+          >
+            <ArrowLeft className={`w-5 h-5 ${rtl ? "rotate-180" : ""}`} />
+          </button>
+        )}
+        <div className="w-10 h-10 rounded-2xl gradient-primary flex items-center justify-center shadow-md shadow-primary/20 shrink-0">
+          <Wand2 className="w-5 h-5 text-primary-foreground" />
         </div>
-
+        <div className="min-w-0 flex-1">
+          <h1 className="font-heading text-lg font-bold text-foreground leading-tight">
+            {en ? "AI Studio" : "استوديو الذكاء الاصطناعي"}
+          </h1>
+          <p className="text-[11px] text-muted-foreground truncate">
+            {en ? "On-device AI tools — nothing is uploaded" : "أدوات تعمل على جهازك — لا يُرفع أي ملف"}
+          </p>
+        </div>
         <button
           onClick={() => {
             playSfx("tap");
             setShowLocalAILab(true);
           }}
-          className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-300 text-xs font-semibold shadow-sm transition-all"
+          className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-300 transition-all"
+          title={en ? "Local AI Lab & Models" : "مختبر النماذج المحلية"}
         >
           <Cpu className="w-4 h-4 text-purple-400" />
-          <span>{en ? "Local AI Lab & Models" : "مختبر النماذج المحلية"}</span>
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
+          <span className="hidden sm:inline text-[11px] font-semibold">
+            {en ? "Local Models" : "النماذج المحلية"}
+          </span>
         </button>
       </div>
 
@@ -701,7 +701,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 playSfx("click");
                 setActiveTab(tab.id as any);
               }}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
                 isActive
                   ? "bg-primary text-primary-foreground shadow-md glow-primary-sm"
                   : "bg-card border border-border text-muted-foreground hover:text-foreground"
@@ -710,7 +710,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
               {Icon && <Icon className="w-3.5 h-3.5" />}
               <span>{en ? tab.labelEn : tab.labelAr}</span>
               <span
-                className={`px-1.5 py-0.2 text-[9px] rounded-full font-extrabold ${
+                className={`px-1.5 py-0.5 text-[9px] rounded-full font-extrabold ${
                   isActive ? "bg-white/20 text-white" : "bg-secondary text-muted-foreground"
                 }`}
               >
@@ -722,7 +722,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
       </div>
 
       {/* Tools Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
           {filteredTools.map((tool) => {
           const IconComponent = tool.icon;
           return (
@@ -766,18 +766,14 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                   {en ? tool.descEn : tool.descAr}
                 </p>
 
-                {/* Additional Hardware & Engine Badges */}
-                <div className="flex flex-wrap items-center gap-1.5 mb-3">
-                  <span className="px-2 py-0.5 rounded bg-secondary/80 text-muted-foreground text-[9px] font-mono border border-border/50">
-                    RAM: ~120MB
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-secondary/80 text-muted-foreground text-[9px] font-mono border border-border/50">
-                    Est: ~0.4s
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 text-[9px] font-bold border border-emerald-500/20">
-                    Model Ready
-                  </span>
-                </div>
+                {/* Truthful capability note instead of invented RAM/time/model badges */}
+                {tool.noteEn || tool.noteAr ? (
+                  <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                    <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-500 text-[9px] font-semibold border border-amber-500/20">
+                      {en ? tool.noteEn : tool.noteAr}
+                    </span>
+                  </div>
+                ) : null}
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-border/50 text-[11px] font-bold text-primary">
@@ -825,11 +821,15 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                     {en ? selectedTool.nameEn : selectedTool.nameAr}
                   </h2>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      Plugin: {selectedTool.pluginId}
+                    <span className="text-[10px] text-muted-foreground">
+                      {selectedTool.accept === "image"
+                        ? (en ? "Photo" : "صورة")
+                        : selectedTool.accept === "video"
+                        ? (en ? "Video" : "فيديو")
+                        : (en ? "Audio" : "صوت")}
                     </span>
-                    <span className="px-2 py-0.2 rounded text-[9px] font-bold bg-primary/10 text-primary border border-primary/20">
-                      {selectedTool.executionModeLabel} Execution
+                    <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-primary/10 text-primary border border-primary/20">
+                      {en ? "On-device" : "على الجهاز"}
                     </span>
                   </div>
                 </div>

@@ -47,8 +47,8 @@ export interface VideoInterestScanResult {
   scanDurationMs?: number;
 }
 
-const SMALL_W = 64;
-const SMALL_H = 36;
+const SMALL_W = 48;
+const SMALL_H = 27;
 const SMALL_PIXELS = SMALL_W * SMALL_H;
 
 const SHARP_W = 160;
@@ -62,6 +62,10 @@ const NEUTRAL_MOTION = 0.25;
 const NEUTRAL_BRIGHTNESS = 0.5;
 const NEUTRAL_SHARPNESS = 0.5;
 const NEUTRAL_CUT_SCORE = 0;
+
+// Reused between calls: the Laplacian is computed once per bucket and this
+// avoids a per-call 57KB allocation during long scans.
+let laplacianScratch = new Float32Array(0);
 
 /**
  * Checks whether the current runtime supports either WebCodecs VideoDecoder
@@ -90,7 +94,9 @@ export function computeLaplacianSharpness(
   const totalPixels = width * height;
   if (totalPixels <= 0 || rgba.length < totalPixels * 4) return NEUTRAL_SHARPNESS;
 
-  const luma = new Float32Array(totalPixels);
+  const luma = laplacianScratch.length >= totalPixels
+    ? laplacianScratch.subarray(0, totalPixels)
+    : (laplacianScratch = new Float32Array(totalPixels));
   for (let p = 0, pix = 0; pix < totalPixels; p += 4, pix++) {
     luma[pix] = (0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2]) / 255;
   }

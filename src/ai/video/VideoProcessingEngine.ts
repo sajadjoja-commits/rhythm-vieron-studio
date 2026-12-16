@@ -264,9 +264,11 @@ export class VideoProcessingEngine {
         throw new Error("فشل إنشاء سياق المعالجة ثنائي الأبعاد (Canvas 2D Context).");
       }
 
-      // Pre-warm neural model and calibrate Person mask orientation early if segmentation
+      // Pre-warm the neural model and calibrate the subject-mask orientation.
+      // Calibration is best-effort on purpose: many clips open on a title card,
+      // a wide shot or a fade, so "no subject on frame 0" must not fail the job.
+      // We re-calibrate on later frames and only fail if the whole clip has none.
       let orientationPolicy: MaskOrientationPolicy | null = null;
-      let calibratedAtLaterTimestamp = false;
       if (taskType === "remove-video-background") {
         logStage("MODEL_LOADING", { model: "mediapipe-selfie-segmenter" });
         emitProgress("LOADING", 8, 0, totalFrames, "جاري تحميل محرك الذكاء الاصطناعي للفصل...");
@@ -274,25 +276,27 @@ export class VideoProcessingEngine {
         logStage("MODEL_READY");
 
         emitProgress("PROCESSING", 9, 0, totalFrames, "جاري فحص قناع الشخص وتأكيد اتجاه العزل...");
-        await this.frameExtractor.seekToTimestamp(video, 0);
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(video, 0, 0, width, height);
-        orientationPolicy = await this.segmentationEngine.calibrateOrientation(processCanvas);
 
-        if (!orientationPolicy.stats.isValid || orientationPolicy.stats.foregroundPercentage < 0.5) {
-          const probeRatios = [0.25, 0.5, 0.75];
-          for (const ratio of probeRatios) {
-            const probeTime = Math.max(0, Math.min(durationSeconds - 0.05, durationSeconds * ratio));
-            if (probeTime <= 0) continue;
-            await this.frameExtractor.seekToTimestamp(video, probeTime);
+        const calibrateAt = async (timeSec: number): Promise<MaskOrientationPolicy | null> => {
+          try {
+            await this.frameExtractor.seekToTimestamp(video, timeSec);
             ctx.clearRect(0, 0, width, height);
             ctx.drawImage(video, 0, 0, width, height);
-            const candidatePolicy = await this.segmentationEngine.calibrateOrientation(processCanvas);
-            if (candidatePolicy.stats.isValid && candidatePolicy.stats.foregroundPercentage >= 0.5) {
-              orientationPolicy = candidatePolicy;
-              calibratedAtLaterTimestamp = true;
-              break;
-            }
+            const policy = await this.segmentationEngine.calibrateOrientation(processCanvas);
+            return policy.stats.isValid && policy.stats.foregroundPercentage >= 0.5 ? policy : null;
+          } catch (err) {
+            console.warn("[VideoProcessingEngine] Mask calibration probe failed:", err);
+            return null;
+          }
+        };
+
+        orientationPolicy = await calibrateAt(0);
+        if (!orientationPolicy) {
+          for (const ratio of [0.25, 0.5, 0.75]) {
+            const probeTime = Math.max(0, Math.min(durationSeconds - 0.05, durationSeconds * ratio));
+            if (probeTime <= 0) continue;
+            orientationPolicy = await calibrateAt(probeTime);
+            if (orientationPolicy) break;
           }
           if (!webCodecsDecoder) {
             await this.frameExtractor.seekToTimestamp(video, 0);
@@ -300,18 +304,15 @@ export class VideoProcessingEngine {
         }
 
         logStage("MASK_CALIBRATED", {
-          personMaskIndex: orientationPolicy.personMaskIndex,
-          useCategoryMask: orientationPolicy.useCategoryMask,
-          invertConfidence: orientationPolicy.invertConfidence,
-          foregroundPct: orientationPolicy.stats.foregroundPercentage,
-          centerFgRatio: orientationPolicy.stats.centerForegroundRatio,
-          edgeFgRatio: orientationPolicy.stats.edgeForegroundRatio,
-          isValid: orientationPolicy.stats.isValid,
+          personMaskIndex: orientationPolicy?.personMaskIndex,
+          useCategoryMask: orientationPolicy?.useCategoryMask,
+          invertConfidence: orientationPolicy?.invertConfidence,
+          foregroundPct: orientationPolicy?.stats.foregroundPercentage,
+          centerFgRatio: orientationPolicy?.stats.centerForegroundRatio,
+          edgeFgRatio: orientationPolicy?.stats.edgeForegroundRatio,
+          isValid: orientationPolicy?.stats.isValid ?? false,
+          deferred: orientationPolicy === null,
         });
-
-        if (!orientationPolicy.stats.isValid || orientationPolicy.stats.foregroundPercentage < 0.5) {
-          throw new Error("فشل عزل الفيديو: لم يتم العثور على أي شخص أو عنصر أساسي لعزله في الفيديو (Foreground ≈ 0%). يرجى التأكد من احتواء المقطع على شخص واضح.");
-        }
       }
 
       // 4. Initialize Streaming Encoder
@@ -352,6 +353,7 @@ export class VideoProcessingEngine {
       let totalForegroundPixelsAllFrames = 0;
       let maxForegroundPct = 0;
       const earlyForegroundCheckFrame = Math.min(totalFrames, Math.max(15, Math.ceil(fps)));
+      let silentEmptyMaskWarned = false;
 
       // 5. High-Performance Frame Processing Loop
       let pendingAddFrame: Promise<void> | null = null;
@@ -505,6 +507,19 @@ export class VideoProcessingEngine {
             let outputPixels: Uint8ClampedArray;
             let maskInfo: Awaited<ReturnType<typeof this.segmentationEngine.segmentImageSource>> | null = null;
             try {
+              // Re-calibrate lazily while no subject-orientation is known yet.
+              if (!orientationPolicy && frameIdx % 3 === 0) {
+                try {
+                  const candidate = await this.segmentationEngine.calibrateOrientation(processCanvas);
+                  if (candidate.stats.isValid && candidate.stats.foregroundPercentage >= 0.5) {
+                    orientationPolicy = candidate;
+                    logStage("MASK_CALIBRATED_LATE", {
+                      frame: frameIdx,
+                      foregroundPct: candidate.stats.foregroundPercentage,
+                    });
+                  }
+                } catch {}
+              }
               // 1. High-speed 256x256 segmentation (reuse previous mask if fps > 45 on odd frames)
               const reuseMask = fps > 45 && frameIdx % 2 !== 0 && cachedMaskInfo !== null;
               if (reuseMask) {
@@ -608,11 +623,14 @@ export class VideoProcessingEngine {
             }
 
             if (
-              !calibratedAtLaterTimestamp &&
+              !silentEmptyMaskWarned &&
               frameIdx + 1 >= earlyForegroundCheckFrame &&
               (totalForegroundPixelsAllFrames === 0 || maxForegroundPct < 0.5)
             ) {
-              throw new Error("فشل عزل الفيديو: لم يتم العثور على أي شخص أو عنصر أساسي لعزله في الفيديو (Foreground ≈ 0%). يرجى التأكد من احتواء المقطع على شخص واضح.");
+              silentEmptyMaskWarned = true;
+              console.warn(
+                "[VideoProcessingEngine] No subject mask detected in the first frames; continuing to scan the full clip."
+              );
             }
 
             const outImageData =
@@ -679,7 +697,9 @@ export class VideoProcessingEngine {
         if (taskType === "remove-video-background") {
           const isTransparent = !options?.backgroundColor || options.backgroundColor === "transparent";
           if (totalForegroundPixelsAllFrames === 0 || maxForegroundPct < 0.5) {
-            throw new Error("فشل عزل الفيديو: لم يتم العثور على أي شخص أو عنصر أساسي لعزله في الفيديو (Foreground ≈ 0%). يرجى التأكد من احتواء المقطع على شخص واضح.");
+            throw new Error(
+              "لم يتم العثور على شخص في الفيديو. أداة تفريغ الخلفية تعمل على الأشخاص فقط؛ تأكد أن الشخص ظاهر بوضوح في المقطع."
+            );
           }
           if (isTransparent && minAlphaMean >= 253 && maxTransparentPct < 1.0) {
             throw new Error("PROCESSING_FAILED: فحص إزالة الخلفية فشل - لم يتم رصد أي تفريغ لقناة الشفافية (Alpha ظلت 255 في جميع الإطارات المختبرة).");

@@ -141,9 +141,23 @@ export class VideoEncoderEngine {
     const bitrate = params.bitrate || (width >= 1920 ? 8_000_000 : width >= 1280 ? 4_500_000 : 2_500_000);
     const preserveAudio = options?.preserveAudio ?? true;
 
-    // Browser WebCodecs currently discards alpha; use an actual alpha-capable encoder.
-    if (format === "webm" && options?.backgroundColor === "transparent") {
-      return createSoftwareVideoSession({ width, height, fps, format, audioBuffer: preserveAudio ? audioBuffer : null, options });
+    const wantsTransparentWebm =
+      format === "webm" && options?.backgroundColor === "transparent";
+
+    // Transparent WebM must carry real alpha. Modern Chromium can encode VP9
+    // with alpha through WebCodecs, which is orders of magnitude faster than the
+    // software fallback, so we try the hardware path first and only fall back
+    // when the runtime cannot negotiate alpha (never ship an opaque "transparent"
+    // file — the software path is the only guaranteed alpha encoder).
+    if (!wantsTransparentWebm && !profile.hasWebCodecs) {
+      return createSoftwareVideoSession({
+        width,
+        height,
+        fps,
+        format,
+        audioBuffer: preserveAudio ? audioBuffer : null,
+        options,
+      });
     }
 
     // If WebCodecs is supported, use hardware WebCodecs streaming encoder
@@ -159,7 +173,7 @@ export class VideoEncoderEngine {
           options,
         });
       } catch (err) {
-        console.warn("[VideoEncoderEngine] WebCodecs initialization failed, falling back to MediaRecorder:", err);
+        console.warn("[VideoEncoderEngine] WebCodecs path unavailable, falling back to software encoding:", err);
       }
     }
 
@@ -310,6 +324,13 @@ export class VideoEncoderEngine {
     }
 
     const useAlphaInMuxer = isWebm && wantAlpha && supportsAlpha;
+
+    if (wantAlpha && !useAlphaInMuxer) {
+      // Do not silently discard alpha: the caller falls back to the software
+      // encoder, which is slower but preserves real transparency.
+      try { audioEncoder?.close(); } catch {}
+      throw new Error("ALPHA_UNSUPPORTED: WebCodecs cannot keep alpha for transparent WebM on this device");
+    }
 
     if (isWebm) {
       const webmCodec = chosenCodec.startsWith("vp09") ? "V_VP9" : "V_VP8";

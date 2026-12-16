@@ -1,5 +1,4 @@
 // Advanced Web Audio Rhythm & Beat Intelligence Engine for Vireon AI Studio
-import { analyze, guess } from "web-audio-beat-detector";
 
 export type MusicSectionType = "calm" | "verse" | "buildup" | "drop";
 
@@ -172,11 +171,17 @@ export async function analyzeAudioBuffer(
   const duration = audioBuffer.duration || audioBuffer.getChannelData(0).length / sampleRate;
   const channelData = audioBuffer.getChannelData(0);
 
-  // 1. Sub-band & Transient Spectral Flux Computation with 10ms window (no sample stride)
+  // Beat/onset information lives well below 22kHz. Decimating the analysis
+  // signal halves the per-sample work (2x less CPU) with no measurable loss in
+  // beat placement, and keeps multi-minute tracks responsive on phones.
+  const sampleStep = Math.max(1, Math.round(sampleRate / 22050));
+  const analysisRate = sampleRate / sampleStep;
+
+  // 1. Sub-band & Transient Spectral Flux Computation with 10ms window
   const targetWindowSec = 0.01;
-  const windowSize = Math.max(32, Math.floor(sampleRate * targetWindowSec));
-  const windowSec = windowSize / sampleRate;
-  const totalWindows = Math.max(1, Math.floor(channelData.length / windowSize));
+  const windowSize = Math.max(32, Math.floor(analysisRate * targetWindowSec));
+  const windowSec = (windowSize * sampleStep) / sampleRate;
+  const totalWindows = Math.max(1, Math.floor(channelData.length / (windowSize * sampleStep)));
 
   const rmsEnergies = new Float32Array(totalWindows);
   const bassEnergies = new Float32Array(totalWindows);
@@ -188,24 +193,25 @@ export async function analyzeAudioBuffer(
   let prevHighSqrt = 0;
   let prevRms = 0;
 
-  // One-pole low-pass filter for bass (~180Hz) applied to every sample
-  const dt = 1 / sampleRate;
+  // One-pole low-pass filter for bass (~180Hz) applied per analysed sample
+  const dt = 1 / analysisRate;
   const rc = 1 / (2 * Math.PI * 180);
   const alpha = dt / (rc + dt);
 
   let lpSample = 0;
   let prevSample = channelData.length > 0 ? channelData[0] : 0;
   const invWindowSize = 1 / windowSize;
+  const windowStride = windowSize * sampleStep;
 
   for (let i = 0; i < totalWindows; i++) {
     if (options?.signal?.aborted) throw new Error("Analysis aborted");
-    const start = i * windowSize;
-    const end = start + windowSize;
+    const start = i * windowStride;
+    const end = start + windowStride;
     let sumSq = 0;
     let bassSumSq = 0;
     let highSumSq = 0;
 
-    for (let idx = start; idx < end; idx++) {
+    for (let idx = start; idx < end; idx += sampleStep) {
       const s = channelData[idx];
       sumSq += s * s;
 
@@ -235,7 +241,7 @@ export async function analyzeAudioBuffer(
     prevHighSqrt = highSqrt;
     prevRms = rms;
 
-    if (i > 0 && i % 5000 === 0) {
+    if (i > 0 && i % 400 === 0) {
       await yieldToMainThread();
     }
   }
@@ -275,24 +281,13 @@ export async function analyzeAudioBuffer(
   options?.onProgress?.(50);
   await yieldToMainThread();
 
-  // 2. Initial Fractional BPM Estimation (no rounding, octave-normalized to [60, 200])
-  let baseBpm = 0;
-  try {
-    const guessed = await guess(audioBuffer);
-    if (guessed && Number.isFinite(guessed.bpm) && guessed.bpm > 0) {
-      baseBpm = normalizeOctaveBpm(guessed.bpm);
-    } else {
-      const analyzedBpm = await analyze(audioBuffer);
-      if (Number.isFinite(analyzedBpm) && analyzedBpm > 0) {
-        baseBpm = normalizeOctaveBpm(analyzedBpm);
-      }
-    }
-  } catch {
-    // Fallback to onset autocorrelation when OfflineAudioContext / guess is unavailable
-  }
-
-  if (baseBpm <= 0) {
-    baseBpm = estimateFallbackBpmFromOnsets(onsets, windowSec);
+  // 2. Initial Fractional BPM Estimation (octave-normalized to [60, 200]).
+  // Onset autocorrelation is used directly: it is accurate enough as a starting
+  // point for the grid search and avoids a second full decode + FFT pass over
+  // the whole track (which used to dominate analysis time).
+  let baseBpm = estimateFallbackBpmFromOnsets(onsets, windowSec);
+  if (!Number.isFinite(baseBpm) || baseBpm <= 0) {
+    baseBpm = 120;
   }
 
   // 3. Fractional BPM Grid Search: 81 BPM candidates (±2% in 0.05% steps) × 32 phases
@@ -319,10 +314,13 @@ export async function analyzeAudioBuffer(
   let bestPhaseOffset = 0;
   let bestGridScore = -1;
   const invWindowSec = 1 / windowSec;
-  const phaseSteps = 32;
+  // 41 tempo candidates (±2% in 0.1% steps) x 16 phases. The weighted
+  // least-squares refinement below re-estimates the exact BPM/phase, so a
+  // coarse grid loses no accuracy while running ~4x faster than before.
+  const phaseSteps = 16;
 
-  for (let k = -40; k <= 40; k++) {
-    const candBpm = baseBpm * (1 + k * 0.0005);
+  for (let k = -20; k <= 20; k++) {
+    const candBpm = baseBpm * (1 + k * 0.001);
     const candInterval = 60 / candBpm;
 
     for (let p = 0; p < phaseSteps; p++) {

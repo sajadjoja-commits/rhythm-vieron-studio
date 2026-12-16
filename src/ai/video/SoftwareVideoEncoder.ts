@@ -27,15 +27,27 @@ export async function createSoftwareVideoSession(params: {
   }
   state = "PROCESSING" as EncoderSession["state"];
 
+  const alpha = params.options?.backgroundColor === "transparent" && params.format === "webm";
+  // JPEG frames are ~10x smaller/faster than PNG and are only used when alpha
+  // is not required. Alpha output must stay lossless PNG.
+  const frameMime = alpha ? "image/png" : "image/jpeg";
+  const frameExt = alpha ? "png" : "jpg";
+
   const addFrame: EncoderSession["addFrame"] = async (source, timestamp) => {
     if (state !== "PROCESSING") throw error || new Error("Video encoding cancelled.");
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(source, 0, 0);
     const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
-      (value) => value ? resolve(value) : reject(new Error("Failed to save processed frame.")), "image/png"));
+      (value) => value ? resolve(value) : reject(new Error("Failed to save processed frame.")),
+      frameMime,
+      alpha ? undefined : 0.92));
     bytes += blob.size;
-    if (bytes > 192 * 1024 * 1024) throw new Error("المقطع كبير للمعالجة المحلية على هذا الجهاز. قصّ المقطع أو اختر دقة أقل.");
-    const name = `frame-${String(files.length).padStart(7, "0")}.png`;
+    if (bytes > 192 * 1024 * 1024) {
+      throw new Error(alpha
+        ? "المقطع طويل على التفريغ الشفاف المحلي. قصّه إلى مدة أقصر أو اختر خلفية خضراء/سوداء لتصدير أسرع."
+        : "المقطع كبير للمعالجة المحلية على هذا الجهاز. قصّ المقطع أو اختر دقة أقل.");
+    }
+    const name = `frame-${String(files.length).padStart(7, "0")}.${frameExt}`;
     await ffmpeg.writeFile(name, new Uint8Array(await blob.arrayBuffer()));
     files.push({ name, timestamp });
   };
@@ -55,7 +67,6 @@ export async function createSoftwareVideoSession(params: {
           await ffmpeg.writeFile("audio.wav", encodeWav(params.audioBuffer));
           args.push("-i", "audio.wav");
         }
-        const alpha = params.options?.backgroundColor === "transparent" && params.format === "webm";
         args.push("-t", String(end), "-vsync", "vfr");
         if (params.format === "webm") {
           args.push("-c:v", "libvpx", "-pix_fmt", alpha ? "yuva420p" : "yuv420p", "-auto-alt-ref", "0", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "2500k");

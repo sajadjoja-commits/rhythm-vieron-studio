@@ -439,7 +439,11 @@ export class LocalModelPackManager {
     }
 
     const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
+    // Stream into a single buffer sized from Content-Length when available.
+    // The previous implementation kept every chunk AND then copied them into a
+    // second buffer, i.e. ~2x the model size in RAM — fatal for 300MB-1GB packs
+    // on phones. This keeps one buffer and grows it only if the server is lying.
+    let combined = totalBytes > 0 ? new Uint8Array(totalBytes) : new Uint8Array(0);
     let receivedBytes = 0;
 
     try {
@@ -453,7 +457,14 @@ export class LocalModelPackManager {
         if (done) break;
 
         if (value) {
-          chunks.push(value);
+          if (receivedBytes + value.length > combined.length) {
+            const grown = new Uint8Array(
+              Math.max(combined.length * 2, receivedBytes + value.length, 64 * 1024)
+            );
+            grown.set(combined.subarray(0, receivedBytes));
+            combined = grown;
+          }
+          combined.set(value, receivedBytes);
           hasher.update(value);
           receivedBytes += value.length;
 
@@ -483,14 +494,6 @@ export class LocalModelPackManager {
       throw readErr;
     }
 
-    // Combine chunks
-    const combined = new Uint8Array(receivedBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      combined.set(chunk, offset);
-      offset += chunk.length;
-    }
-
     options?.onProgress?.({
       modelId,
       status: "verifying",
@@ -503,7 +506,11 @@ export class LocalModelPackManager {
     });
 
     const computedHash = hasher.digest("hex");
-    return this.commitVerifiedModel(manifest, combined.buffer, computedHash, receivedBytes, options?.onProgress);
+    const exactBuffer =
+      combined.length === receivedBytes
+        ? combined.buffer
+        : combined.slice(0, receivedBytes).buffer;
+    return this.commitVerifiedModel(manifest, exactBuffer, computedHash, receivedBytes, options?.onProgress);
   }
 
   private async commitVerifiedModel(
