@@ -1,5 +1,7 @@
 // Advanced Web Audio Rhythm & Beat Intelligence Engine for Vireon AI Studio
 
+import { getBeatAnalysisWorker } from "./beatAnalysisWorkerManager";
+
 export type MusicSectionType = "calm" | "verse" | "buildup" | "drop";
 
 export interface BeatPoint {
@@ -157,31 +159,59 @@ function medianOf5(a: number, b: number, c: number, d: number, e: number): numbe
   return arr[2];
 }
 
+export interface PcmAnalysisInput {
+  /** Mono PCM, already decimated to the analysis rate. */
+  pcm: Float32Array;
+  /** Sample rate of `pcm` (the analysis rate, not the source rate). */
+  sampleRate: number;
+  duration: number;
+}
+
 /**
- * Analyzes an already-decoded AudioBuffer for high-precision fractional BPM,
- * phase-aligned beats, meter (3/4 vs 4/4), energy curve, and musical sections.
+ * Decimates a decoded channel down to the <= 22.05 kHz analysis signal.
+ *
+ * Beat/onset information lives far below 22 kHz, so analysing the decimated
+ * signal halves the per-sample work with no measurable loss in beat placement.
+ * Preparing it up front also means the DSP can run verbatim inside a worker
+ * without shipping a needlessly large 48 kHz copy across the thread boundary.
  */
-export async function analyzeAudioBuffer(
-  audioBuffer: AudioBuffer,
+export function preparePcmForAnalysis(
+  channels: Float32Array[],
+  sourceSampleRate: number,
+  duration: number
+): PcmAnalysisInput | null {
+  const source = channels.find((channel) => channel && channel.length > 0);
+  if (!source || !Number.isFinite(sourceSampleRate) || sourceSampleRate <= 0) return null;
+  const step = Math.max(1, Math.round(sourceSampleRate / 22050));
+  const sampleRate = sourceSampleRate / step;
+  if (step === 1) return { pcm: source, sampleRate, duration };
+  const pcm = new Float32Array(Math.ceil(source.length / step));
+  for (let i = 0, s = 0; s < source.length; i++, s += step) pcm[i] = source[s];
+  return { pcm, sampleRate, duration };
+}
+
+/**
+ * Analyzes a prepared PCM signal for high-precision fractional BPM,
+ * phase-aligned beats, meter (3/4 vs 4/4), energy curve, and musical sections.
+ *
+ * Pure DSP: no decoding, no DOM. The main thread and the beat-analysis worker
+ * run this exact code, so both paths produce identical results.
+ */
+export async function analyzePcm(
+  input: PcmAnalysisInput,
   options?: { signal?: AbortSignal; onProgress?: (pct: number) => void }
 ): Promise<BeatAnalysisResult> {
   if (options?.signal?.aborted) throw new Error("Analysis aborted");
 
-  const sampleRate = audioBuffer.sampleRate;
-  const duration = audioBuffer.duration || audioBuffer.getChannelData(0).length / sampleRate;
-  const channelData = audioBuffer.getChannelData(0);
-
-  // Beat/onset information lives well below 22kHz. Decimating the analysis
-  // signal halves the per-sample work (2x less CPU) with no measurable loss in
-  // beat placement, and keeps multi-minute tracks responsive on phones.
-  const sampleStep = Math.max(1, Math.round(sampleRate / 22050));
-  const analysisRate = sampleRate / sampleStep;
+  const sampleRate = input.sampleRate;
+  const duration = input.duration;
+  const channelData = input.pcm;
 
   // 1. Sub-band & Transient Spectral Flux Computation with 10ms window
   const targetWindowSec = 0.01;
-  const windowSize = Math.max(32, Math.floor(analysisRate * targetWindowSec));
-  const windowSec = (windowSize * sampleStep) / sampleRate;
-  const totalWindows = Math.max(1, Math.floor(channelData.length / (windowSize * sampleStep)));
+  const windowSize = Math.max(32, Math.floor(sampleRate * targetWindowSec));
+  const windowSec = windowSize / sampleRate;
+  const totalWindows = Math.max(1, Math.floor(channelData.length / windowSize));
 
   const rmsEnergies = new Float32Array(totalWindows);
   const bassEnergies = new Float32Array(totalWindows);
@@ -194,14 +224,14 @@ export async function analyzeAudioBuffer(
   let prevRms = 0;
 
   // One-pole low-pass filter for bass (~180Hz) applied per analysed sample
-  const dt = 1 / analysisRate;
+  const dt = 1 / sampleRate;
   const rc = 1 / (2 * Math.PI * 180);
   const alpha = dt / (rc + dt);
 
   let lpSample = 0;
   let prevSample = channelData.length > 0 ? channelData[0] : 0;
   const invWindowSize = 1 / windowSize;
-  const windowStride = windowSize * sampleStep;
+  const windowStride = windowSize;
 
   for (let i = 0; i < totalWindows; i++) {
     if (options?.signal?.aborted) throw new Error("Analysis aborted");
@@ -211,7 +241,7 @@ export async function analyzeAudioBuffer(
     let bassSumSq = 0;
     let highSumSq = 0;
 
-    for (let idx = start; idx < end; idx += sampleStep) {
+    for (let idx = start; idx < end; idx++) {
       const s = channelData[idx];
       sumSq += s * s;
 
@@ -699,6 +729,58 @@ export async function analyzeAudioBuffer(
     beatsPerBar,
     gridConfidence,
   };
+}
+
+/**
+ * Analyzes an already-decoded AudioBuffer.
+ *
+ * The heavy DSP runs inside `beatAnalysis.worker.ts` so multi-minute tracks can
+ * never freeze the editor; if workers are unavailable (or the worker dies) it
+ * transparently falls back to the identical main-thread implementation.
+ */
+export async function analyzeAudioBuffer(
+  audioBuffer: AudioBuffer,
+  options?: { signal?: AbortSignal; onProgress?: (pct: number) => void }
+): Promise<BeatAnalysisResult> {
+  if (options?.signal?.aborted) throw new Error("Analysis aborted");
+
+  const sourceSampleRate = audioBuffer.sampleRate;
+  const duration =
+    audioBuffer.duration ||
+    (audioBuffer.getChannelData(0).length || 0) / Math.max(1, sourceSampleRate);
+  const channels: Float32Array[] = [audioBuffer.getChannelData(0)];
+
+  const prepared = preparePcmForAnalysis(channels, sourceSampleRate, duration);
+  if (!prepared) {
+    return {
+      bpm: 0,
+      offset: 0,
+      beatTimes: [],
+      downbeats: [],
+      strongBeats: [],
+      peaks: [],
+      beats: [],
+      energyCurve: [],
+      sections: [],
+      duration,
+    };
+  }
+
+  const manager = getBeatAnalysisWorker();
+  if (manager?.isAvailable()) {
+    try {
+      return await manager.analyze(prepared, options);
+    } catch (error: any) {
+      if (error?.message === "Analysis aborted" || options?.signal?.aborted) throw error;
+      console.warn("[BeatDetector] Worker analysis failed, using main-thread DSP:", error);
+      // The worker may have detached the transferable; rebuild from the source.
+      const retry = preparePcmForAnalysis(channels, sourceSampleRate, duration);
+      if (retry) return analyzePcm(retry, options);
+      throw error;
+    }
+  }
+
+  return analyzePcm(prepared, options);
 }
 
 /**

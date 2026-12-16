@@ -144,6 +144,50 @@ describe("agent planning", () => {
       if (plan.musicTrackId) expect(trackIds.has(plan.musicTrackId)).toBe(true);
     }
   });
+
+  it("does not add transitions, filters or titles that were never requested", () => {
+    const plan = planAgent(library, "سوي مونتاج سينمائي 20 ثانية");
+    expect(plan.steps.find((s) => s.id === "transition")?.enabled).toBe(false);
+    expect(plan.steps.find((s) => s.id === "filter")?.enabled).toBe(false);
+    expect(plan.steps.find((s) => s.id === "title")?.enabled).toBe(false);
+    expect(plan.steps.find((s) => s.id === "speed")?.enabled).toBe(false);
+  });
+
+  it("understands filters, transitions, titles and speed requests", () => {
+    const brief = parseBrief(
+      "ريلز سينمائي مع فلتر ابيض واسود وانتقالات ديسولف وعنوان: رحلتي الي الجبال"
+    );
+    expect(brief.wantColorGrade).toBe(true);
+    expect(brief.filterIntent).toBe("mono");
+    expect(brief.wantTransition).toBe(true);
+    expect(brief.transitionType).toBe("dissolve");
+    expect(brief.wantTitle).toBe(true);
+    expect(brief.titleText).toBe("رحلتي الي الجبال");
+
+    expect(parseBrief("سوي سلو موشن للقطات").speedMode).toBe("slow");
+    expect(parseBrief("سرّع المقاطع").speedMode).toBe("fast");
+    expect(parseBrief("speed ramp on the cut").speedMode).toBe("ramp");
+    expect(parseBrief("فلتر دافي على الفيديو").filterIntent).toBe("warm");
+  });
+
+  it("plans real steps for every parsed request and reports denoise honestly", () => {
+    const plan = planAgent(
+      library,
+      "ريلز سينمائي مع فلتر ابيض واسود وانتقالات ديسولف وسلو موشن وعنوان: رحلتي"
+    );
+    expect(plan.steps.find((s) => s.id === "filter")?.enabled).toBe(true);
+    expect(plan.filterType).toBe("grayscale");
+    expect(plan.steps.find((s) => s.id === "transition")?.enabled).toBe(true);
+    expect(plan.transitionType).toBe("dissolve");
+    expect(plan.steps.find((s) => s.id === "speed")?.enabled).toBe(true);
+    expect(plan.speedMode).toBe("slow");
+    expect(plan.steps.find((s) => s.id === "title")?.enabled).toBe(true);
+    expect(plan.titleText).toBe("رحلتي");
+
+    const denoise = planAgent(library, "نظف الصوت من الضوضاء");
+    expect(denoise.steps.find((s) => s.id === "filter")?.enabled).toBe(false);
+    expect(denoise.warnings.some((w) => /de-nois|تنقية/.test(w))).toBe(true);
+  });
 });
 
 describe("agent timeline surgery", () => {

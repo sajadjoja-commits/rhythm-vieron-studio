@@ -172,6 +172,39 @@ function summarizeMessages(
     en.push(`Added “${music.titleEn}” from the bundled offline library.`);
   }
 
+  if (output.speedApplied > 0) {
+    const mode = brief.speedMode;
+    ar.push(
+      mode === "slow"
+        ? `أبطأت ${output.speedApplied} لقطة مع منحنيات سرعة حقيقية.`
+        : mode === "fast"
+          ? `سرّعت ${output.speedApplied} لقطة مع الحفاظ على التزامن.`
+          : `أضفت منحنى سرعة تدريجي داخل ${output.speedApplied} لقطة.`
+    );
+    en.push(
+      mode === "slow"
+        ? `Slowed ${output.speedApplied} clip(s) with real variable-speed curves.`
+        : mode === "fast"
+          ? `Sped up ${output.speedApplied} clip(s) while keeping sync.`
+          : `Added a real speed ramp inside ${output.speedApplied} clip(s).`
+    );
+  }
+
+  if (output.transitionsApplied > 0) {
+    ar.push(`وضعت انتقال «${plan.transitionType ?? "fade"}» بين ${output.transitionsApplied} لقطة.`);
+    en.push(`Added a “${plan.transitionType ?? "fade"}” transition between ${output.transitionsApplied} shot(s).`);
+  }
+
+  if (output.filtersApplied > 0) {
+    ar.push(`طبّقت تدريجًا لونيًا «${plan.filterType}» على المقطع كله.`);
+    en.push(`Applied the “${plan.filterType}” colour grade across the cut.`);
+  }
+
+  if (output.titlesCreated > 0) {
+    ar.push("أضفت العنوان الذي كتبته على أول ثانيتين.");
+    en.push("Placed your title text over the first two seconds.");
+  }
+
   if (captionsCreated > 0) {
     ar.push(`أنشأت ${captionsCreated} كابشنًا بقوالب قصيرة على غرار CapCut.`);
     en.push(`Created ${captionsCreated} caption(s) with a short CapCut-style template.`);
@@ -219,6 +252,10 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
     silenceRemoved: 0,
     captionsCreated: 0,
     sourcesTranscribed: 0,
+    filtersApplied: 0,
+    transitionsApplied: 0,
+    speedApplied: 0,
+    titlesCreated: 0,
     openExport: brief.wantExport,
     messages: { ar: "", en: "" },
     warnings,
@@ -379,6 +416,166 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
     }
   } else if (silenceStep) {
     emit(callbacks, "silence", "skipped", language === "ar" ? "لم يُطلب حذف الصمت." : "Silence removal not requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- clip speed ---------------- */
+  const totalTimelineLen = () =>
+    workingClips.reduce((acc, clip) => acc + clipTimelineLen(clip), 0);
+
+  const speedStep = plan.steps.find((s) => s.id === "speed");
+  if (speedStep?.enabled) {
+    emit(
+      callbacks,
+      "speed",
+      "running",
+      language === "ar" ? "أطبّق السرعة على اللقطات…" : "Applying clip speed…",
+      40
+    );
+    const mode = plan.speedMode;
+    let changed = 0;
+    workingClips = workingClips.map((clip) => {
+      if (((clip.out ?? 0) - (clip.in ?? 0)) <= 0.2) return clip;
+      changed++;
+      if (mode === "slow") {
+        return { ...clip, speed: 0.55, speedCurve: undefined };
+      }
+      if (mode === "fast") {
+        return { ...clip, speed: 1.7, speedCurve: undefined };
+      }
+      // A real ramp: the renderer, preview and audio all read these points.
+      return {
+        ...clip,
+        speed: undefined,
+        speedCurve: [
+          { id: `${clip.id}_ramp0`, timePct: 0, value: 0.7 },
+          { id: `${clip.id}_ramp1`, timePct: 50, value: 1 },
+          { id: `${clip.id}_ramp2`, timePct: 100, value: 1.4 },
+        ],
+      };
+    });
+    output.speedApplied = changed;
+    emit(
+      callbacks,
+      "speed",
+      "done",
+      language === "ar"
+        ? `طبّقت ${mode === "slow" ? "سلو موشن" : mode === "fast" ? "تسريع" : "منحنى سرعة"} على ${changed} لقطة.`
+        : `Applied ${mode === "slow" ? "slow motion" : mode === "fast" ? "speed-up" : "a speed ramp"} to ${changed} clip(s).`,
+      100
+    );
+  } else if (speedStep) {
+    emit(callbacks, "speed", "skipped", language === "ar" ? "السرعة لم تُطلب." : "Speed was not requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- transitions ---------------- */
+  const transitionStep = plan.steps.find((s) => s.id === "transition");
+  if (transitionStep?.enabled) {
+    const type = plan.transitionType ?? "fade";
+    let applied = 0;
+    workingClips = workingClips.map((clip, index) => {
+      if (index === 0) return clip;
+      applied++;
+      return { ...clip, transitionIn: { type, duration: 0.5 } };
+    });
+    output.transitionsApplied = applied;
+    emit(
+      callbacks,
+      "transition",
+      applied > 0 ? "done" : "skipped",
+      applied > 0
+        ? language === "ar"
+          ? `أضفت انتقال «${type}» بين ${applied} لقطة.`
+          : `Added a real “${type}” transition between ${applied} shot(s).`
+        : language === "ar"
+          ? "لقطة واحدة فقط — لا مجال لانتقال."
+          : "Only one shot, so there is nothing to transition into."
+    );
+  } else if (transitionStep) {
+    emit(callbacks, "transition", "skipped", language === "ar" ? "لم تُطلب انتقالات." : "Transitions not requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- colour filter ---------------- */
+  const filterStep = plan.steps.find((s) => s.id === "filter");
+  if (filterStep?.enabled && plan.filterType) {
+    const span = totalTimelineLen();
+    if (span > 0) {
+      output.filters = [
+        {
+          id: `agent_filter_${Date.now().toString(36)}`,
+          type: plan.filterType,
+          start: 0,
+          end: span,
+          intensity: 1,
+        },
+      ];
+      output.filtersApplied = 1;
+      emit(
+        callbacks,
+        "filter",
+        "done",
+        language === "ar" ? `طبّقت فلتر «${plan.filterType}».` : `Applied the “${plan.filterType}” filter.`,
+        100
+      );
+    } else {
+      emit(callbacks, "filter", "skipped", language === "ar" ? "لا لقطات لتلوينها." : "No clips to grade.");
+    }
+  } else if (filterStep) {
+    emit(callbacks, "filter", "skipped", language === "ar" ? "لم يُطلب فلتر." : "No filter requested.");
+  }
+  throwIfAborted(signal);
+
+  /* ---------------- on-screen title ---------------- */
+  const titleStep = plan.steps.find((s) => s.id === "title");
+  if (titleStep?.enabled) {
+    if (!plan.titleText) {
+      emit(
+        callbacks,
+        "title",
+        "skipped",
+        language === "ar"
+          ? "لم أجد النص المطلوب — ضعه بين علامتي تنصيص."
+          : "No literal text found — put it in quotes."
+      );
+    } else {
+      const template = captionTemplate(plan);
+      const span = totalTimelineLen();
+      const end = Math.max(1.2, Math.min(3, span > 0 ? span : 3));
+      const title: Caption = {
+        id: `agent_title_${Date.now().toString(36)}`,
+        start: 0,
+        end,
+        text: plan.titleText,
+        editable: true,
+        font: template.typography.fontFamily,
+        size: Math.round(template.typography.fontSize * 1.25),
+        color: template.fill.color,
+        bg: template.background?.enabled ? template.background.color : "rgba(0,0,0,0)",
+        animation: template.entrance.animation as Caption["animation"],
+        yPercent: 42,
+        xPercent: 50,
+        strokeColor: template.stroke?.enabled ? template.stroke.color : undefined,
+        strokeWidth: template.stroke?.enabled ? template.stroke.width : 0,
+        shadowColor: template.shadow?.enabled ? template.shadow.color : undefined,
+        shadowBlur: template.shadow?.enabled ? template.shadow.blur : 0,
+        letterSpacing: template.typography.letterSpacing,
+        textTransform: template.typography.textTransform,
+        templateId: template.id,
+      };
+      workingCaptions = [title, ...workingCaptions].sort((a, b) => a.start - b.start);
+      output.titlesCreated = 1;
+      emit(
+        callbacks,
+        "title",
+        "done",
+        language === "ar" ? "أضفت العنوان على أول ثانيتين." : "Added the title over the first two seconds.",
+        100
+      );
+    }
+  } else if (titleStep) {
+    emit(callbacks, "title", "skipped", language === "ar" ? "لم يُطلب عنوان." : "No title requested.");
   }
   throwIfAborted(signal);
 

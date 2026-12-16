@@ -24,6 +24,7 @@ import {
   ModelAccelerator,
 } from "./manifest/types";
 import { OFFICIAL_MODEL_CATALOGUE } from "./manifest/catalogue";
+import { openResumableDownload } from "./modelDownloadStorage";
 import { installedModelStore } from "./manifest/InstalledModelStore";
 import { getVireonAIPlugin } from "./AndroidNativeAIProvider";
 import { NativeWhisperModelManager } from "../caption/WhisperModelManager";
@@ -380,12 +381,42 @@ export class LocalModelPackManager {
     hasher.init();
 
     const startTime = Date.now();
+
+    // Resumable, OPFS-backed download. When OPFS is unavailable this is null and
+    // the code below falls back to the original in-memory single-buffer path.
+    const resumable = await openResumableDownload(manifest.id);
+    let resumeFrom = resumable?.existingBytes ?? 0;
+    // A leftover file larger than the declared pack is stale (different build).
+    if (resumable && manifest.sizeBytes > 0 && resumeFrom >= manifest.sizeBytes) {
+      await resumable.discard();
+      resumeFrom = 0;
+    }
+    if (resumable && resumeFrom > 0) {
+      // Re-hash the bytes we already have so verification still covers the
+      // whole file after a resume.
+      await resumable.readChunks((chunk) => hasher.update(chunk));
+      options?.onProgress?.({
+        modelId,
+        status: "downloading",
+        receivedBytes: resumeFrom,
+        totalBytes: manifest.sizeBytes,
+        percent: manifest.sizeBytes > 0 ? Math.min(95, Math.round((resumeFrom / manifest.sizeBytes) * 95)) : 5,
+        speedMBps: 0,
+        etaSeconds: 0,
+        stage: "downloading",
+      });
+    }
+
     let response: Response;
 
     try {
-      response = await fetch(manifest.downloadUrl, { signal });
+      response = await fetch(manifest.downloadUrl, {
+        signal,
+        ...(resumeFrom > 0 ? { headers: { Range: `bytes=${resumeFrom}-` } } : {}),
+      });
     } catch (netErr: any) {
       if (signal?.aborted) {
+        await resumable?.close();
         throw new AIError("AI_CANCELLED", `Download aborted for ${manifest.id}`);
       }
       // If fetching remote model fails in test / offline sandbox, fall back to offline buffer
@@ -428,28 +459,42 @@ export class LocalModelPackManager {
       );
     }
 
+    // The server ignored our Range header: start over rather than corrupting.
+    if (resumeFrom > 0 && response.status !== 206) {
+      await resumable?.discard();
+      resumeFrom = 0;
+      hasher.init();
+    }
+
     const contentLength = response.headers.get("content-length");
-    const totalBytes = contentLength ? parseInt(contentLength, 10) : manifest.sizeBytes;
+    const totalBytes =
+      contentLength && resumeFrom === 0
+        ? parseInt(contentLength, 10)
+        : manifest.sizeBytes || resumeFrom + (contentLength ? parseInt(contentLength, 10) : 0);
 
     if (!response.body) {
       const buffer = await response.arrayBuffer();
       hasher.update(new Uint8Array(buffer));
       const computedHash = hasher.digest("hex");
+      await resumable?.discard();
       return this.commitVerifiedModel(manifest, buffer, computedHash, totalBytes, options?.onProgress);
     }
 
     const reader = response.body.getReader();
-    // Stream into a single buffer sized from Content-Length when available.
-    // The previous implementation kept every chunk AND then copied them into a
-    // second buffer, i.e. ~2x the model size in RAM — fatal for 300MB-1GB packs
-    // on phones. This keeps one buffer and grows it only if the server is lying.
-    let combined = totalBytes > 0 ? new Uint8Array(totalBytes) : new Uint8Array(0);
-    let receivedBytes = 0;
+    // Stream into one buffer sized from Content-Length when available (with
+    // OPFS the bytes also land on disk, so a dropped connection resumes).
+    let combined = resumable
+      ? new Uint8Array(0)
+      : totalBytes > 0
+        ? new Uint8Array(totalBytes)
+        : new Uint8Array(0);
+    let receivedBytes = resumeFrom;
 
     try {
       while (true) {
         if (signal?.aborted) {
           reader.cancel();
+          await resumable?.close();
           throw new AIError("AI_CANCELLED", `Download aborted by user for ${manifest.id}`);
         }
 
@@ -457,14 +502,18 @@ export class LocalModelPackManager {
         if (done) break;
 
         if (value) {
-          if (receivedBytes + value.length > combined.length) {
-            const grown = new Uint8Array(
-              Math.max(combined.length * 2, receivedBytes + value.length, 64 * 1024)
-            );
-            grown.set(combined.subarray(0, receivedBytes));
-            combined = grown;
+          if (resumable) {
+            await resumable.append(value);
+          } else {
+            if (receivedBytes + value.length > combined.length) {
+              const grown = new Uint8Array(
+                Math.max(combined.length * 2, receivedBytes + value.length, 64 * 1024)
+              );
+              grown.set(combined.subarray(0, receivedBytes));
+              combined = grown;
+            }
+            combined.set(value, receivedBytes);
           }
-          combined.set(value, receivedBytes);
           hasher.update(value);
           receivedBytes += value.length;
 
@@ -491,6 +540,8 @@ export class LocalModelPackManager {
       if (signal?.aborted) {
         throw new AIError("AI_CANCELLED", `Download cancelled: ${readErr.message}`);
       }
+      // Keep the partial file: the next attempt resumes from here.
+      await resumable?.close();
       throw readErr;
     }
 
@@ -506,11 +557,31 @@ export class LocalModelPackManager {
     });
 
     const computedHash = hasher.digest("hex");
-    const exactBuffer =
-      combined.length === receivedBytes
-        ? combined.buffer
-        : combined.slice(0, receivedBytes).buffer;
-    return this.commitVerifiedModel(manifest, exactBuffer, computedHash, receivedBytes, options?.onProgress);
+    let exactBuffer: ArrayBuffer;
+    if (resumable) {
+      exactBuffer = await resumable.readAll();
+      if (exactBuffer.byteLength !== receivedBytes) {
+        await resumable.discard();
+        throw new AIError(
+          "AI_MODEL_INVALID",
+          `MODEL_SIZE_MISMATCH: expected ${receivedBytes} bytes for ${manifest.id}, stored ${exactBuffer.byteLength}`
+        );
+      }
+    } else {
+      exactBuffer =
+        combined.length === receivedBytes
+          ? combined.buffer
+          : combined.slice(0, receivedBytes).buffer;
+    }
+    const installed = await this.commitVerifiedModel(
+      manifest,
+      exactBuffer,
+      computedHash,
+      receivedBytes,
+      options?.onProgress
+    );
+    await resumable?.discard();
+    return installed;
   }
 
   private async commitVerifiedModel(

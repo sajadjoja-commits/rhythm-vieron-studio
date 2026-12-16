@@ -45,9 +45,68 @@ const MUSIC_WORDS = ["موسيقي", "موسيقى", "اغنيه", "اغنيه",
 const BROLL_WORDS = ["b roll", "broll", "b-roll", "برول", "بي رول", "برو رول", "لقطات اضافيه", "مشاهد مسانده", "b roll clips"];
 const SILENCE_WORDS = ["صمت", "سكوت", "صامت", "فراغات", "وقفات", "silence", "silent", "dead air"];
 const DENOISE_WORDS = ["ضوضاء", "ضجيج", "تشويش", "نويز", "تنقيه", "نظف الصوت", "تحسين الصوت", "نقي", "noise", "noisy", "denoise", "clean audio", "hiss"];
-const SPEED_WORDS = ["سلو موشن", "تصوير بطيء", "تسريع", "بطيء", "speed ramp", "slow motion", "slowmo", "speed"];
+const SPEED_WORDS = [
+  "سلو موشن",
+  "تصوير بطيء",
+  "تسريع",
+  "سرع",
+  "بطيء",
+  "speed ramp",
+  "slow motion",
+  "slowmo",
+  "speed",
+];
 const COLOR_WORDS = ["تصحيح الالوان", "تدريج لوني", "تدريج الالوان", "الوان", "color grade", "colour grade", "grading"];
-const EXPORT_WORDS = ["صد ر", "صدر", "تصدير", "احفظ", "نزل", "export", "render", "save video"];
+const EXPORT_WORDS = ["صدر", "تصدير", "احفظ", "نزل", "export", "render", "save video"];
+const TRANSITION_WORDS = [
+  "انتقال",
+  "انتقالات",
+  "بين اللقطات",
+  "كروس",
+  "ديسولف",
+  "تلاشي",
+  "ترانزيشن",
+  "transition",
+  "transitions",
+  "crossfade",
+  "cross fade",
+  "dissolve",
+  "whip pan",
+];
+const FILTER_WORDS = [
+  "فلتر",
+  "فلاتر",
+  "فلتره",
+  "تدريج لوني",
+  "تدريج الالوان",
+  "تصحيح الالوان",
+  "ابيض واسود",
+  "نوار",
+  "دافي",
+  "بارد",
+  "مشبع",
+  "filter",
+  "filters",
+  "lut",
+  "color grade",
+  "colour grade",
+  "black and white",
+  "noir",
+  "film look",
+];
+const TITLE_WORDS = [
+  "عنوان",
+  "تايتل",
+  "نص علي الفيديو",
+  "اكتب",
+  "هوك",
+  "title",
+  "titles",
+  "intro text",
+  "on screen text",
+  "headline",
+  "hook",
+];
 
 const NEGATION_PREFIXES = ["بدون", "بلا", "من غير", "دون", "no", "without", "remove", "احذف", "شيل", "الغ"];
 
@@ -184,6 +243,56 @@ function parseCaptionHint(text: string): AgentBrief["captionStyleHint"] {
   return "auto";
 }
 
+/** Which real colour filter the user asked for (or the style default). */
+export function parseFilterIntent(text: string): AgentBrief["filterIntent"] {
+  if (/(ابيض واسود|بلاك اند وايت|black and white|monochrome|مونوكروم|جراي سكيل|grayscale)/.test(text)) {
+    return "mono";
+  }
+  if (/(نوار|noir|فيلم نوار)/.test(text)) return "noir";
+  if (/(نيون|neon|سايبر|cyber)/.test(text)) return "neon";
+  if (/(سينمائي|سينما|cinematic|film look|فيلمي|هوليوود)/.test(text)) return "cinematic";
+  if (/(قديم|ريترو|فينتاج|vintage|retro|سبعينات|ثمانينات|تسعينات)/.test(text)) return "vintage";
+  if (/(دافي|دافئ|warm|برتقالي)/.test(text)) return "warm";
+  if (/(بارد|cool|ازرق|blue|تلجي)/.test(text)) return "cool";
+  if (/(ساطع|مشرق|bright|واضح)/.test(text)) return "bright";
+  return "auto";
+}
+
+export function parseTransitionType(text: string): AgentBrief["transitionType"] {
+  if (/(ديسولف|dissolve)/.test(text)) return "dissolve";
+  if (/(سحب|انزلاق|slide|دحرجه)/.test(text)) return "slide";
+  if (/(تكبير|زوم|zoom)/.test(text)) return "zoom";
+  if (/(بلور|ضبابي|blur)/.test(text)) return "blur";
+  if (/(مسح|wipe|كنس)/.test(text)) return "wipe";
+  if (/(جليتش|glitch|تشويش)/.test(text)) return "glitch";
+  if (/(whip|خفقان)/.test(text)) return "whip-pan";
+  return "fade";
+}
+
+export function parseSpeedMode(text: string): AgentBrief["speedMode"] {
+  if (/(منحني|منحنى|ramp|تدريج السرعه|تغيير السرعه)/.test(text)) return "ramp";
+  if (/(سلو موشن|slow motion|slowmo|بالسلو|بطيء|بطيئه|بطيئة|slow down)/.test(text)) return "slow";
+  if (/(سرع(?=\s|$)|تسريع|مسرع|سريع|fast forward|timelapse|تايم لابس|speed up|fast)/.test(text)) {
+    return "fast";
+  }
+  if (/(سرعه|speed)/.test(text)) return "ramp";
+  return "none";
+}
+
+/**
+ * The literal on-screen text, when the user quoted it or labelled it
+ * ("عنوان: رحلتي" / title: My Trip). We never invent a headline.
+ */
+export function parseTitleText(raw: string): string | undefined {
+  const quoted = raw.match(/[«"“'‘]([^»"”'’\n]{2,80})[»"”'’]/);
+  if (quoted) return quoted[1].trim();
+  const labelled = raw.match(/(?:عنوان|تايتل|title|headline)\s*[:：]\s*([^\n]{2,80})/i);
+  if (labelled) return labelled[1].trim();
+  const titled = raw.match(/(?:بعنوان|باسم|titled|called)\s+([^\n]{2,60})/i);
+  if (titled) return titled[1].trim();
+  return undefined;
+}
+
 function extractTopicKeywords(text: string): string[] {
   const seen = new Set<string>();
   for (const token of tokenize(text)) {
@@ -206,12 +315,16 @@ export function parseBrief(rawInput: string): AgentBrief {
   const negatedBroll = isNegated(text, BROLL_WORDS);
   const negatedSpeed = isNegated(text, SPEED_WORDS);
   const negatedColor = isNegated(text, COLOR_WORDS);
+  const negatedTransition = isNegated(text, TRANSITION_WORDS);
+  const negatedFilter = isNegated(text, FILTER_WORDS);
   const negations: string[] = [];
   if (negatedCaptions) negations.push(language === "ar" ? "كابشن" : "captions");
   if (negatedMusic) negations.push(language === "ar" ? "موسيقى" : "music");
   if (negatedBroll) negations.push(language === "ar" ? "b-roll" : "b-roll");
   if (negatedSpeed) negations.push(language === "ar" ? "سلو موشن" : "slow motion");
   if (negatedColor) negations.push(language === "ar" ? "تصحيح ألوان" : "colour grade");
+  if (negatedTransition) negations.push(language === "ar" ? "انتقالات" : "transitions");
+  if (negatedFilter) negations.push(language === "ar" ? "فلاتر" : "filters");
 
   const fullRequest = includesAny(text, FULL_REQUEST_VERBS);
   const explicitCaptions = includesAny(text, CAPTION_WORDS) && !negatedCaptions;
@@ -222,10 +335,23 @@ export function parseBrief(rawInput: string): AgentBrief {
   const explicitSpeed = includesAny(text, SPEED_WORDS) && !negatedSpeed;
   const explicitColor = includesAny(text, COLOR_WORDS) && !negatedColor;
   const explicitExport = includesAny(text, EXPORT_WORDS);
+  const explicitTransition = includesAny(text, TRANSITION_WORDS) && !negatedTransition;
+  const explicitFilter = includesAny(text, FILTER_WORDS) && !negatedFilter;
+  const explicitTitle = includesAny(text, TITLE_WORDS);
   const style = parseStyle(text);
 
   const hasAnyExplicitTask =
-    explicitCaptions || explicitMusic || explicitBroll || explicitSilence || explicitDenoise || explicitSpeed || explicitExport;
+    explicitCaptions ||
+    explicitMusic ||
+    explicitBroll ||
+    explicitSilence ||
+    explicitDenoise ||
+    explicitSpeed ||
+    explicitColor ||
+    explicitExport ||
+    explicitTransition ||
+    explicitFilter ||
+    explicitTitle;
 
   // "فيديو كامل" / "سوي مونتاج" / or just a direction like "سينمائي" mean:
   // build me a finished edit with the sensible extras for that style.
@@ -235,6 +361,9 @@ export function parseBrief(rawInput: string): AgentBrief {
   const wantCaptions = explicitCaptions || (fullPipeline && !negatedCaptions);
   const wantMusic = explicitMusic || (fullPipeline && !negatedMusic);
   const wantBroll = explicitBroll || (fullPipeline && !negatedBroll);
+  const speedMode = explicitSpeed ? parseSpeedMode(text) : "none";
+  const transitionType = parseTransitionType(text);
+  const titleText = explicitTitle ? parseTitleText(raw) : undefined;
 
   return {
     raw,
@@ -248,9 +377,15 @@ export function parseBrief(rawInput: string): AgentBrief {
     wantMusic,
     wantSilenceCut: explicitSilence,
     wantDenoise: explicitDenoise,
-    wantSpeedRamp: explicitSpeed,
-    wantColorGrade: explicitColor,
+    wantSpeedRamp: explicitSpeed && speedMode !== "none",
+    wantColorGrade: explicitColor || explicitFilter,
     wantExport: explicitExport,
+    filterIntent: explicitFilter || explicitColor ? parseFilterIntent(text) : "auto",
+    wantTransition: explicitTransition,
+    transitionType,
+    speedMode,
+    wantTitle: explicitTitle,
+    ...(titleText ? { titleText } : {}),
     musicMood: parseMusicMood(text),
     captionStyleHint: parseCaptionHint(text),
     topicKeywords: extractTopicKeywords(text),

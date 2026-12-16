@@ -110,9 +110,15 @@ describe("Phase 10: Local AI Model Pack System & Real Model Runtime", () => {
     expect(mlkitAdapter?.getCapabilities().supportedInputTypes).toBeDefined();
   });
 
-  it("prevents deletion of default offline and native models", async () => {
+  it("prevents deletion of bundled native and algorithmic models, and allows remote pack deletion", async () => {
+    // whisper.cpp GGML is no longer advertised as a bundled offline default: the
+    // app ships a quantized ONNX Whisper inside the APK instead, so the remote
+    // GGML pack is removable.
     const deletedTiny = await modelManager.deleteModel("whisper-tiny");
-    expect(deletedTiny).toBe(false);
+    expect(deletedTiny).toBe(true);
+
+    const deletedUpscaler = await modelManager.deleteModel("vieron-upscaler-2x");
+    expect(deletedUpscaler).toBe(false);
 
     const deletedFace = await modelManager.deleteModel("mlkit-face-detector");
     expect(deletedFace).toBe(false);

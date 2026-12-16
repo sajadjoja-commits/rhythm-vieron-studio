@@ -65,6 +65,17 @@ export interface AgentBrief {
   wantSpeedRamp: boolean;
   wantColorGrade: boolean;
   wantExport: boolean;
+  /** Colour filter the user asked for, or `auto` for the style default. */
+  filterIntent: AgentFilterIntent;
+  /** True when a transition between shots was requested. */
+  wantTransition: boolean;
+  transitionType: AgentTransitionType;
+  /** `none`, `slow`, `fast` or a full `ramp`. */
+  speedMode: AgentSpeedMode;
+  /** True when an on-screen title / hook text was requested. */
+  wantTitle: boolean;
+  /** The literal text to show, when the user quoted it. */
+  titleText?: string;
   musicMood: AgentMusicMood;
   captionStyleHint: "auto" | "karaoke" | "bold" | "minimal" | "neon";
   topicKeywords: string[];
@@ -72,11 +83,38 @@ export interface AgentBrief {
   negations: string[];
 }
 
+export type AgentTransitionType =
+  | "fade"
+  | "dissolve"
+  | "slide"
+  | "zoom"
+  | "blur"
+  | "wipe"
+  | "glitch"
+  | "whip-pan";
+
+export type AgentSpeedMode = "none" | "slow" | "fast" | "ramp";
+
+export type AgentFilterIntent =
+  | "auto"
+  | "warm"
+  | "cool"
+  | "vintage"
+  | "noir"
+  | "mono"
+  | "neon"
+  | "cinematic"
+  | "bright";
+
 export type AgentStepId =
   | "analyze"
   | "montage"
+  | "speed"
+  | "transition"
   | "broll"
   | "silence"
+  | "filter"
+  | "title"
   | "music"
   | "captions"
   | "finish"
@@ -104,6 +142,11 @@ export interface AgentPlan {
   captionTemplateId: string;
   /** Media ids chosen as b-roll cutaways. */
   brollMediaIds: string[];
+  /** Real FilterItem type applied across the final cut, when requested. */
+  filterType?: import("@/context/MediaContext").FilterType;
+  transitionType?: AgentTransitionType;
+  speedMode: AgentSpeedMode;
+  titleText?: string;
   aspect: AgentAspectChoice;
   targetDuration: number;
   language: AgentLanguage;
@@ -147,6 +190,7 @@ export interface AgentOutput {
   captions?: Caption[];
   overlays?: OverlayItem[];
   audioTracks?: AudioTrackItem[];
+  filters?: FilterItem[];
   captionStyle?: Partial<CaptionStyle>;
   music?: AgentMusicResult;
   aspect?: AgentAspect;
@@ -155,6 +199,10 @@ export interface AgentOutput {
   silenceRemoved: number;
   captionsCreated: number;
   sourcesTranscribed: number;
+  filtersApplied: number;
+  transitionsApplied: number;
+  speedApplied: number;
+  titlesCreated: number;
   openExport: boolean;
   /** Honest narration of what really happened, per language. */
   messages: { ar: string; en: string };

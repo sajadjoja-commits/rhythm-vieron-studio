@@ -67,8 +67,9 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
   const applyOutput = useCallback(
     (output: DirectorRunResult["output"], aspect: AgentAspect | undefined) => {
       if (output.clips) setClips(output.clips);
+      if (output.filters) setFilters(output.filters);
       if (output.montage) {
-        setFilters(output.montage.filters ?? []);
+        if (!output.filters) setFilters(output.montage.filters ?? []);
         setVfx(output.montage.vfx ?? []);
       }
       if (output.overlays) setOverlays(output.overlays);

@@ -28,8 +28,9 @@ export const OFFICIAL_MODEL_CATALOGUE: ModelManifest[] = [
     recommendedRamMB: 2048,
     supportedPlatforms: ["android", "web", "all"],
     accelerators: ["CPU", "WASM"],
-    offlineDefault: true,
-    description: "Ultra-fast offline multilingual speech-to-text model for subtitles and captions.",
+    offlineDefault: false,
+    description:
+      "GGML pack for whisper.cpp. The web/WebView caption engine already ships a quantized ONNX Whisper Tiny inside the APK, so this download is only needed for the native whisper.cpp path.",
     isPretrainedAIModel: true,
     engineType: "neural_weights",
   },
@@ -127,24 +128,28 @@ export const OFFICIAL_MODEL_CATALOGUE: ModelManifest[] = [
   },
 
   // 6. RMBG-2.0 (BiRefNet Neural Segmentation - Real ONNX Model)
+  //    Reality check: the published ONNX export is ~1 GB fp32, its licence is
+  //    non-commercial, and it needs a WebGPU-capable device with 4 GB+ free RAM.
+  //    It stays an explicit, opt-in download and is never a default.
   {
     id: "rmbg-2.0",
     name: "RMBG-2.0 (BiRefNet Segmentation)",
     version: "2.0.0",
     format: "onnx",
     task: "segmentation",
-    sizeBytes: 172900000,
+    sizeBytes: 977000000,
     sha256: "966c03623944a302220fbe4a9a08ec9cf7b02bc45009a259c7ff26b71349cd74",
     downloadUrl: "https://huggingface.co/briaai/RMBG-2.0/resolve/main/onnx/model.onnx",
-    license: "bria-license",
+    license: "bria-license (non-commercial)",
     sourceUrl: "https://huggingface.co/briaai/RMBG-2.0",
     runtime: "onnx",
-    minRamMB: 3072,
-    recommendedRamMB: 4096,
+    minRamMB: 4096,
+    recommendedRamMB: 8192,
     supportedPlatforms: ["android", "web", "all"],
     accelerators: ["WebGPU", "NNAPI", "GPU", "WASM"],
     offlineDefault: false,
-    description: "State-of-the-art background removal and subject matte generator.",
+    description:
+      "Highest-quality matte generator, about 1 GB. Non-commercial licence, requires WebGPU and 4 GB+ RAM. The bundled MediaPipe segmenters handle everyday cutouts instantly.",
     isPretrainedAIModel: true,
     engineType: "neural_weights",
   },

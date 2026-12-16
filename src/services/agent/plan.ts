@@ -11,6 +11,7 @@ import { TEXT_TEMPLATES } from "@/lib/textTemplatesLibrary";
 import type {
   AgentAspectChoice,
   AgentBrief,
+  AgentFilterIntent,
   AgentMediaSummary,
   AgentMusicMood,
   AgentPlan,
@@ -77,6 +78,44 @@ const STYLE_CAPTION: Record<AgentStyle, string> = {
   product: "high-hook",
   gaming: "gaming-impact",
 };
+
+/** Real FilterType entries that exist in the renderer, per editing style. */
+const STYLE_FILTER: Record<AgentStyle, import("@/context/MediaContext").FilterType> = {
+  auto: "warm",
+  cinematic: "cinematic-2383",
+  energetic: "dramatic",
+  vlog: "warm",
+  tutorial: "soft-peach-skin",
+  food: "golden-hour",
+  travel: "fuji-velvia",
+  sports: "dramatic",
+  retro: "vintage",
+  luxury: "golden-hour",
+  podcast: "cinematic-2383",
+  product: "brightness",
+  gaming: "cyberpunk-teal-orange",
+};
+
+const INTENT_FILTER: Record<
+  Exclude<AgentFilterIntent, "auto">,
+  import("@/context/MediaContext").FilterType
+> = {
+  warm: "warm",
+  cool: "cool",
+  vintage: "vintage",
+  noir: "noir",
+  mono: "grayscale",
+  neon: "neon",
+  cinematic: "cinematic-2383",
+  bright: "brightness",
+};
+
+/** Which real filter the director will render, or undefined to keep the cut's own look. */
+export function chooseFilterType(brief: AgentBrief): import("@/context/MediaContext").FilterType | undefined {
+  if (!brief.wantColorGrade) return undefined;
+  if (brief.filterIntent !== "auto") return INTENT_FILTER[brief.filterIntent];
+  return STYLE_FILTER[brief.style] ?? STYLE_FILTER.auto;
+}
 
 /** Pick the SMART_TEMPLATES entry that best matches the requested direction. */
 export function chooseTemplateId(brief: AgentBrief): string {
@@ -268,6 +307,23 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
   }
 
   const montageEnabled = brief.wantMontage && summary.mediaCount > 0;
+  const filterType = chooseFilterType(brief);
+  const speedEnabled = brief.speedMode !== "none" && summary.videoCount > 0;
+  if (brief.wantDenoise) {
+    warnings.push(
+      language === "ar"
+        ? "تنقية الصوت (إزالة الضوضاء) غير متاحة داخل المخرج بعد — استخدم «تحسين الصوت» في استوديو الذكاء الاصطناعي."
+        : "Audio de-noising is not part of the director yet — use “Audio Enhance” in AI Studio."
+    );
+  }
+  if (brief.wantTransition && summary.videoCount < 2 && summary.imageCount === 0) {
+    warnings.push(
+      language === "ar"
+        ? "الانتقالات تحتاج أكثر من لقطة واحدة؛ لن تُضاف."
+        : "Transitions need more than one shot, so none were added."
+    );
+  }
+
   const steps: AgentStep[] = [
     step(
       "analyze",
@@ -300,6 +356,46 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
       }
     ),
     step(
+      "speed",
+      speedEnabled,
+      language,
+      {
+        title: "سرعة اللقطات",
+        detail:
+          brief.speedMode === "slow"
+            ? "إبطاء اللقطات فعليًا مع منحنيات سرعة (تشغيل متغير)."
+            : brief.speedMode === "fast"
+              ? "تسريع اللقطات فعليًا مع الحفاظ على تزامن الصوت."
+              : "منحنى سرعة تدريجي (0.6× ← 1.4×) داخل كل لقطة.",
+      },
+      {
+        title: "Clip speed",
+        detail:
+          brief.speedMode === "slow"
+            ? "Real slow motion using per-clip variable-speed curves."
+            : brief.speedMode === "fast"
+              ? "Real speed-up that keeps audio in sync."
+              : "A gradual speed ramp (0.6× → 1.4×) inside each shot.",
+      }
+    ),
+    step(
+      "transition",
+      brief.wantTransition,
+      language,
+      {
+        title: "انتقالات بين اللقطات",
+        detail: brief.wantTransition
+          ? `انتقال «${brief.transitionType}» حقيقي بين كل لقطتين.`
+          : "لن تُضاف انتقالات إلا إذا طلبتها.",
+      },
+      {
+        title: "Shot transitions",
+        detail: brief.wantTransition
+          ? `A real “${brief.transitionType}” transition between every pair of shots.`
+          : "No transitions unless you ask for them.",
+      }
+    ),
+    step(
       "broll",
       montageEnabled && broll.length > 0,
       language,
@@ -329,6 +425,36 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
       {
         title: "Remove silence",
         detail: "Detect silent ranges in clip audio and delete them from the timeline.",
+      }
+    ),
+    step(
+      "filter",
+      Boolean(filterType),
+      language,
+      {
+        title: "التدريج اللوني",
+        detail: filterType ? `فلتر «${filterType}» عبر المقطع كله.` : "لن يُضاف فلتر (لم تطلب ذلك).",
+      },
+      {
+        title: "Colour grade",
+        detail: filterType ? `“${filterType}” filter across the whole cut.` : "No filter added (not requested).",
+      }
+    ),
+    step(
+      "title",
+      brief.wantTitle,
+      language,
+      {
+        title: "عنوان على الشاشة",
+        detail: brief.titleText
+          ? `نص «${brief.titleText}» في أول ثانيتين.`
+          : "أضف النص المقتبس بين علامتي تنصيص لأضعه على الشاشة.",
+      },
+      {
+        title: "On-screen title",
+        detail: brief.titleText
+          ? `“${brief.titleText}” over the first two seconds.`
+          : "Quote the text you want so it can be placed on screen.",
       }
     ),
     step(
@@ -396,6 +522,10 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
     musicTrackId,
     captionTemplateId: chooseCaptionTemplateId(brief),
     brollMediaIds: brollIds,
+    ...(filterType ? { filterType } : {}),
+    transitionType: brief.transitionType,
+    speedMode: brief.speedMode,
+    ...(brief.titleText ? { titleText: brief.titleText } : {}),
     aspect: brief.aspect,
     targetDuration,
     language,
