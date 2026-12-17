@@ -1500,4 +1500,58 @@ describe("Comprehensive Smart Cut & Rhythm Engine Test Suite", () => {
     console.info(`[Benchmark 60s VideoInterestScan] 900 frames / 150 buckets completed in ${elapsedMs.toFixed(1)} ms`);
     expect(elapsedMs).toBeLessThan(5000);
   });
+
+  it("Scenario 32: Smart beat montage completes with monotonic progress when the hardware decoder hangs mid-scan", async () => {
+    const media: MediaItem[] = [
+      {
+        id: "vid-hang",
+        name: "hang.mp4",
+        type: "video",
+        url: "blob:hang-30",
+        duration: 30,
+        width: 1920,
+        height: 1080,
+        size: 0,
+        file: undefined as any,
+      },
+    ];
+
+    let decoderClosed = false;
+    const hangingDecoderFactory = (): InterestScanDecoderLike => ({
+      prepare: async () => ({
+        width: 1280,
+        height: 720,
+        durationSeconds: 30,
+        fps: 10,
+        totalFrames: 300,
+        codec: "avc1.42E01E",
+      }),
+      // Never resolves: simulates a wedged hardware decoder / WebView.
+      getNextFrame: () => new Promise(() => {}),
+      close: () => {
+        decoderClosed = true;
+      },
+    });
+
+    const progressPercents: number[] = [];
+    const startedAt = Date.now();
+    const result = await runSmartBeatMontage({
+      media,
+      beatTimes: [1.0, 2.0, 3.0, 4.0],
+      targetDuration: 4.0,
+      interestScanOptions: { decoderFactory: hangingDecoderFactory, maxScanMs: 250 },
+      onProgress: (p) => {
+        if (typeof p.percent === "number") progressPercents.push(p.percent);
+      },
+    });
+
+    expect(Date.now() - startedAt).toBeLessThan(8000);
+    expect(result.clips.length).toBeGreaterThan(0);
+    expect(decoderClosed).toBe(true);
+    expect(progressPercents.length).toBeGreaterThan(0);
+    for (let i = 1; i < progressPercents.length; i++) {
+      expect(progressPercents[i]).toBeGreaterThanOrEqual(progressPercents[i - 1]);
+    }
+    expect(progressPercents[progressPercents.length - 1]).toBeGreaterThanOrEqual(90);
+  });
 });

@@ -127,6 +127,10 @@ export interface CaptionStyle {
   isMultiLine?: boolean;
   flipH?: boolean;
   flipV?: boolean;
+  /** Global per-word animation when a caption has no own override. */
+  wordAnimation?: WordAnimationConfig;
+  /** Global per-character animation when a caption has no own override. */
+  characterAnimation?: CharacterAnimationConfig;
 }
 
 export type AudioFxType =
@@ -1319,7 +1323,12 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   const addOverlay = useCallback(async (file: File): Promise<string> => {
     const id = uid(); const url = URL.createObjectURL(file);
     const type: "image" | "video" = file.type.startsWith("video/") ? "video" : "image";
-    const item: OverlayItem = { id, url, type, name: file.name, file, start: 0, end: 3, x: 50, y: 50, scale: 0.4, opacity: 1, rotation: 0, blend: "normal", brightness: 1 };
+    // Video overlays are audible by default (muted only when the user explicitly mutes them).
+    const item: OverlayItem = {
+      id, url, type, name: file.name, file, start: 0, end: 3, x: 50, y: 50, scale: 0.4, opacity: 1,
+      rotation: 0, blend: "normal", brightness: 1,
+      ...(type === "video" ? { muted: false, volume: 1 } : {}),
+    };
     setOverlays((prev) => [...prev, item]);
     toast.success(t("toast.overlayAdded"));
     return id;

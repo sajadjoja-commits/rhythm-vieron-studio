@@ -634,7 +634,11 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
       let richAnalysis: BeatAnalysisResult | undefined;
       try {
         setBeatProgressText(en ? "Analyzing music structure..." : "تحليل بنية الموسيقى...");
-        const rich = await analyzeAudioTrack(t.url);
+        const rich = await analyzeAudioTrack(t.url, {
+          onProgress: (p) => {
+            setBeatProgress(Math.max(5, Math.min(35, Math.round(5 + (p / 100) * 30))));
+          },
+        });
         if (rich) {
           const shift = (x: number) => t.start + (x - t.offset);
           const inRange = (x: number) => x >= t.offset && x <= t.offset + t.duration;
@@ -660,8 +664,8 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
         } else {
           setBeatProgressText(en ? "Detecting audio rhythm beats..." : "كشف إيقاع الموسيقى...");
           const info = t.file
-            ? await analyzeBeats(t.file, { threshold: beatThreshold, mode: beatMode }, (p) => setBeatProgress(Math.min(99, Math.round(p))))
-            : await analyzeBeatsFromUrl(t.url, { threshold: beatThreshold, mode: beatMode }, (p) => setBeatProgress(Math.min(99, Math.round(p))));
+            ? await analyzeBeats(t.file, { threshold: beatThreshold, mode: beatMode }, (p) => setBeatProgress(Math.max(35, Math.min(70, Math.round(35 + (p / 100) * 35)))))
+            : await analyzeBeatsFromUrl(t.url, { threshold: beatThreshold, mode: beatMode }, (p) => setBeatProgress(Math.max(35, Math.min(70, Math.round(35 + (p / 100) * 35)))));
           const step = beatDensity;
           targetBeats = info.beats
             .filter((_, i) => i % step === 0)

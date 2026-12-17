@@ -153,6 +153,12 @@ export function chooseCaptionTemplateId(brief: AgentBrief): string {
   const available = new Set(TEXT_TEMPLATES.map((t) => t.id));
   const pick = (id: string) => (available.has(id) ? id : "capcut-karaoke");
   switch (brief.captionStyleHint) {
+    case "words":
+      return pick("capcut-word-by-word");
+    case "keywords":
+      return pick("capcut-smart-keywords");
+    case "big-keywords":
+      return pick("capcut-keyword-power");
     case "karaoke":
       return pick("capcut-karaoke");
     case "bold":

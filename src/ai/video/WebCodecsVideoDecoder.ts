@@ -225,7 +225,7 @@ export class WebCodecsVideoDecoder {
    * Retrieves the next decoded VideoFrame.
    * Call `frame.close()` when finished with the returned frame to avoid memory leaks!
    */
-  public async getNextFrame(): Promise<DecodedFrameItem | null> {
+  public async getNextFrame(timeoutMs?: number): Promise<DecodedFrameItem | null> {
     if (this.decodeError) {
       throw this.decodeError;
     }
@@ -243,13 +243,39 @@ export class WebCodecsVideoDecoder {
       return item;
     }
 
-    if (this.isEnded) {
+    if (this.isEnded || this.isClosed) {
       return null;
     }
 
-    // Await next incoming frame
+    // Await next incoming frame. An optional timeout ensures a stalled decoder
+    // (hardware decoder wedged on some devices) resolves to null instead of
+    // hanging the caller forever.
     return new Promise<DecodedFrameItem | null>((resolve) => {
-      this.pendingResolvers.push(resolve);
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const wrappedResolve = (item: DecodedFrameItem | null) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(item);
+      };
+
+      this.pendingResolvers.push(wrappedResolve);
+
+      if (typeof timeoutMs === "number" && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          timer = null;
+          const idx = this.pendingResolvers.indexOf(wrappedResolve);
+          if (idx >= 0) this.pendingResolvers.splice(idx, 1);
+          resolve(null);
+        }, timeoutMs);
+      }
+
       // Release backpressure if needed
       if (this.isPausedForBackpressure) {
         if (this.resumeBackpressure) {

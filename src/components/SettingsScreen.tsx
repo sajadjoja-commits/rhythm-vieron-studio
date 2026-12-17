@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
-import { User, Globe, Moon, Sun, Monitor, LogOut, Info, Bell, BellOff, HardDrive, Trash2, Shield, Volume2, VolumeX, Smartphone, Download, RefreshCw, CheckCircle2, ExternalLink, Copy, Share2 } from "lucide-react";
+import { User, Globe, Moon, Sun, Monitor, LogOut, Info, Bell, BellOff, HardDrive, Trash2, Shield, Smartphone, Download, RefreshCw, CheckCircle2, ExternalLink, Copy, Share2 } from "lucide-react";
 import { VireonLogo } from "@/components/VireonLogo";
 import { t, setLang as applyLang } from "@/lib/i18n";
-import { isSfxEnabled, setSfxEnabled, playSfx } from "@/lib/soundFx";
 import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 import { getLocalProfile } from "@/lib/localProfile";
 
@@ -24,7 +23,6 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
   const [theme, setTheme] = useState<"dark" | "light" | "auto">(() => (localStorage.getItem("vireon:theme") as any) || "dark");
   const [lang, setLangState] = useState<"ar" | "en">(() => (localStorage.getItem("vireon:lang") as any) || "ar");
   const [notifications, setNotifications] = useState(() => localStorage.getItem("vireon:notifications") !== "0");
-  const [sound, setSound] = useState(() => isSfxEnabled());
   const [storageUsed, setStorageUsed] = useState("...");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
@@ -187,7 +185,6 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
 
   const handleTheme = (th: "dark" | "light" | "auto") => { setTheme(th); localStorage.setItem("vireon:theme", th); applyThemeToDOM(th); };
   const handleLang = (l: "ar" | "en") => { setLangState(l); applyLang(l); };
-  const handleSound = () => { const next = !sound; setSound(next); setSfxEnabled(next); if (next) playSfx("pop"); };
   const handleNotifications = () => { const next = !notifications; setNotifications(next); localStorage.setItem("vireon:notifications", next ? "1" : "0"); if (next && "Notification" in window) Notification.requestPermission(); };
   const handleClearCache = async () => { try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); localStorage.removeItem("vireon:projects"); localStorage.removeItem("vireon:trash"); setStorageUsed("0 MB"); } catch {} };
 
@@ -234,14 +231,6 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
         <button onClick={handleNotifications} className="w-full flex items-center justify-between">
           <div className="flex items-center gap-2">{notifications ? <Bell className="w-4 h-4 text-primary" /> : <BellOff className="w-4 h-4 text-muted-foreground" />}<p className="text-sm font-bold text-foreground">{t("settings.notifications")}</p></div>
           <div className={`w-10 h-6 rounded-full transition-all flex items-center px-0.5 ${notifications ? "bg-primary" : "bg-secondary"}`}><div className={`w-5 h-5 rounded-full bg-card shadow transition-transform ${notifications ? "translate-x-4" : "translate-x-0"}`} /></div>
-        </button>
-      </div>
-      <div className="bg-card border border-border rounded-2xl p-4 mb-4">
-        <button onClick={handleSound} className="w-full flex items-center justify-between">
-          <div className="flex items-center gap-2">{sound ? <Volume2 className="w-4 h-4 text-primary" /> : <VolumeX className="w-4 h-4 text-muted-foreground" />}
-            <div className="text-start"><p className="text-sm font-bold text-foreground">{t("settings.sound")}</p><p className="text-[10px] text-muted-foreground">{t("settings.soundNote")}</p></div>
-          </div>
-          <div className={`w-10 h-6 rounded-full transition-all flex items-center px-0.5 ${sound ? "bg-primary" : "bg-secondary"}`}><div className={`w-5 h-5 rounded-full bg-card shadow transition-transform ${sound ? "translate-x-4" : "translate-x-0"}`} /></div>
         </button>
       </div>
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">

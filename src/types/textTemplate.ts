@@ -29,6 +29,8 @@ export type TextTemplateEasing =
   | "elastic"
   | "bounce";
 
+export type WordEmphasisMode = "none" | "color" | "size" | "size-color";
+
 export interface WordAnimationConfig {
   enabled: boolean;
   animation: "pop" | "rise" | "fade" | "highlight" | "slide" | "bounce" | "scale" | "color-punch";
@@ -38,6 +40,24 @@ export interface WordAnimationConfig {
   activeBg?: string; // pill background highlight
   activeScale?: number; // zoom scale when word is active (e.g. 1.15)
   easing?: TextTemplateEasing;
+  /**
+   * "progressive" (default): words reveal one after another and stay visible.
+   * "active-only": CapCut-style word-by-word, only the current spoken word is shown.
+   */
+  reveal?: "progressive" | "active-only";
+  /** When true, words are spread evenly across the caption's full duration. */
+  syncToDuration?: boolean;
+  /**
+   * Smart local keyword emphasis (Arabic + English heuristics, no network):
+   * "color" colors important words, "size" resizes them, "size-color" does both.
+   */
+  emphasisMode?: WordEmphasisMode;
+  keywordColor?: string;
+  keywordBg?: string;
+  /** Relative font-size multiplier for keywords (e.g. 1.35 = 35% bigger). */
+  keywordScale?: number;
+  /** Relative font-size multiplier for non-keywords (e.g. 0.8 = 20% smaller). */
+  normalScale?: number;
 }
 
 export interface CharacterAnimationConfig {

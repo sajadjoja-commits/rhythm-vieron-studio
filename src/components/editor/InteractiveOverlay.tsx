@@ -205,8 +205,9 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
         } catch {}
       }
 
-      vid.muted = overlay.muted ?? true;
-      vid.volume = overlay.volume ?? 1;
+      // Overlay video audio is on by default; only an explicit muted=true silences it.
+      vid.muted = overlay.muted === true;
+      vid.volume = Math.max(0, Math.min(1, overlay.volume ?? 1));
 
       if (isPlaying) {
         vid.play().catch(() => {});
@@ -307,7 +308,7 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
             ...(masked ? { borderRadius: 0, border: "none" } : {}),
             ...maskStyle,
           }}
-          muted={overlay.muted ?? true}
+          muted={overlay.muted === true}
           playsInline
         />
       )}

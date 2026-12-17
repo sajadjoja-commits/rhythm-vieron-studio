@@ -21,7 +21,9 @@ import {
   loadCustomTemplates,
   saveCustomTemplate,
   deleteCustomTemplate,
+  getWordFontScale,
 } from "@/lib/textTemplatesLibrary";
+import { analyzeCaptionKeywords } from "@/lib/captionKeywords";
 
 
 interface Props {
@@ -853,6 +855,8 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
       end,
       text: editingText.trim(),
       animation: captionStyle.animation,
+      wordAnimation: captionStyle.wordAnimation ? { ...captionStyle.wordAnimation } : undefined,
+      characterAnimation: captionStyle.characterAnimation ? { ...captionStyle.characterAnimation } : undefined,
     };
     setCaptions((prev) => [...prev, cap].sort((a, b) => a.start - b.start));
     setEditingText("");
@@ -919,6 +923,8 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         text: String(c.text || "").trim(),
         confidence: 0.95,
         animation: captionStyle.animation,
+        wordAnimation: captionStyle.wordAnimation ? { ...captionStyle.wordAnimation } : undefined,
+        characterAnimation: captionStyle.characterAnimation ? { ...captionStyle.characterAnimation } : undefined,
       }));
 
       setCaptions((prev) => [...prev, ...newCaps].sort((a, b) => a.start - b.start));
@@ -1182,6 +1188,8 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         textTransform: tpl.typography.textTransform,
         animation: (tpl.entrance?.animation || "fade") as any,
         badgeIcon: tpl.badgeIcon,
+        wordAnimation: tpl.wordAnimation ? { ...tpl.wordAnimation } : undefined,
+        characterAnimation: tpl.characterAnimation ? { ...tpl.characterAnimation } : undefined,
       } as CaptionStyle));
 
       // Apply to all existing captions with keyframes and animations
@@ -1239,6 +1247,10 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         animation: captionStyle.animation || "fade",
         duration: 0.35,
       },
+      wordAnimation: captionStyle.wordAnimation ? { ...captionStyle.wordAnimation } : undefined,
+      characterAnimation: captionStyle.characterAnimation
+        ? { ...captionStyle.characterAnimation }
+        : undefined,
       sampleTextAr: "نص مخصص جميل ⭐",
       sampleTextEn: "Custom Styled Text ⭐",
       isCustom: true,
@@ -1517,9 +1529,50 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
                             ? `${t.stroke.width}px ${t.stroke.color}`
                             : undefined,
                         }}
-                        className="truncate max-w-full font-medium"
+                        className="max-w-full font-medium inline-flex items-center gap-1 whitespace-nowrap overflow-hidden"
                       >
-                        {en ? (t.sampleTextEn || t.nameEn || t.name) : (t.sampleTextAr || t.name)}
+                        {(() => {
+                          const sample = en ? (t.sampleTextEn || t.nameEn || t.name) : (t.sampleTextAr || t.name);
+                          const wa = t.wordAnimation;
+                          if (!wa?.enabled) return <span className="truncate">{sample}</span>;
+                          const basePx = Math.min(18, t.typography.fontSize);
+                          const allWords = sample.split(/\s+/).filter(Boolean);
+                          const activeOnly = wa.reveal === "active-only";
+                          const visibleWords = activeOnly ? allWords.slice(0, 1) : allWords;
+                          const keywordFlags = analyzeCaptionKeywords(visibleWords);
+                          const activeIdx = activeOnly ? 0 : Math.min(1, visibleWords.length - 1);
+                          return visibleWords.map((word, wi) => {
+                            const isKeyword = keywordFlags[wi];
+                            const isActive = wi === activeIdx;
+                            const colorMode = wa.emphasisMode === "color" || wa.emphasisMode === "size-color";
+                            const color = isActive && wa.activeColor
+                              ? wa.activeColor
+                              : isKeyword && colorMode && wa.keywordColor
+                              ? wa.keywordColor
+                              : t.fill.color;
+                            const bg = isActive && wa.activeBg
+                              ? wa.activeBg
+                              : isKeyword && colorMode && wa.keywordBg
+                              ? wa.keywordBg
+                              : undefined;
+                            const scale = getWordFontScale(isKeyword, wa);
+                            return (
+                              <span
+                                key={wi}
+                                style={{
+                                  fontSize: `${basePx * scale}px`,
+                                  color,
+                                  background: bg,
+                                  padding: bg ? "1px 5px" : undefined,
+                                  borderRadius: bg ? "5px" : undefined,
+                                  lineHeight: 1.15,
+                                }}
+                              >
+                                {word}
+                              </span>
+                            );
+                          });
+                        })()}
                       </span>
                     </div>
 
@@ -1538,14 +1591,18 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
                         </div>
                         <div className="flex items-center gap-1.5 text-[9px] text-muted-foreground font-mono truncate">
                           <span>{t.typography.fontFamily}</span>
-                          {t.wordAnimation && (
+                          {t.wordAnimation?.enabled && (
                             <span className="text-cyan-400 bg-cyan-400/10 px-1 rounded">
-                              {(t.wordAnimation as any).type}
+                              {t.wordAnimation.reveal === "active-only"
+                                ? (en ? "word by word" : "كلمة بكلمة")
+                                : t.wordAnimation.emphasisMode && t.wordAnimation.emphasisMode !== "none"
+                                ? (en ? `smart ${t.wordAnimation.emphasisMode}` : `ذكي ${t.wordAnimation.emphasisMode}`)
+                                : t.wordAnimation.animation}
                             </span>
                           )}
-                          {t.characterAnimation && (
+                          {t.characterAnimation?.enabled && (
                             <span className="text-purple-400 bg-purple-400/10 px-1 rounded">
-                              {(t.characterAnimation as any).type}
+                              {t.characterAnimation.animation}
                             </span>
                           )}
                         </div>

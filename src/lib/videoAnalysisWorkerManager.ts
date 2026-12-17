@@ -55,6 +55,11 @@ export class VideoAnalysisWorkerManager {
         this.dispose();
       };
 
+      this.worker.onmessageerror = () => {
+        console.warn("[VideoAnalysisWorkerManager] Worker message error");
+        this.dispose();
+      };
+
       this.isSupported = true;
     } catch (e) {
       console.warn("[VideoAnalysisWorkerManager] Failed to init worker, using fast inline fallback:", e);
@@ -75,7 +80,7 @@ export class VideoAnalysisWorkerManager {
       const transferList = frames.map((f) => f.buffer).filter(Boolean);
 
       return new Promise<WorkerSegmentResult[]>((resolve, reject) => {
-        const timeoutMs = Math.min(30000, 8000 + 400 * frames.length);
+        const timeoutMs = Math.min(20000, 6000 + 300 * frames.length);
         const timeout = setTimeout(() => {
           this.pendingRequests.delete(id);
           reject(new Error("Worker analysis timed out"));

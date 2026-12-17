@@ -1,8 +1,9 @@
 // Beat-analysis worker manager.
 //
 // Keeps the beat DSP off the UI thread and degrades gracefully: if workers are
-// unavailable, the worker crashes, or the transferable is rejected, callers get
-// an exception and fall back to the identical main-thread implementation.
+// unavailable, the worker crashes, times out, or the transferable is rejected,
+// callers get an exception and fall back to the identical main-thread
+// implementation.
 import type { BeatAnalysisResult, PcmAnalysisInput } from "./beatDetector";
 
 interface PendingAnalysis {
@@ -10,6 +11,9 @@ interface PendingAnalysis {
   reject: (error: Error) => void;
   onProgress?: (percent: number) => void;
 }
+
+const MIN_WORKER_TIMEOUT_MS = 6000;
+const MAX_WORKER_TIMEOUT_MS = 20000;
 
 export class BeatAnalysisWorkerManager {
   private static instance: BeatAnalysisWorkerManager | null = null;
@@ -66,6 +70,12 @@ export class BeatAnalysisWorkerManager {
         this.dispose();
       };
 
+      this.worker.onmessageerror = () => {
+        console.warn("[BeatAnalysisWorkerManager] Worker message error");
+        this.failAll(new Error("Beat analysis worker message error"));
+        this.dispose();
+      };
+
       this.supported = true;
     } catch (error) {
       console.warn("[BeatAnalysisWorkerManager] Worker unavailable, using main-thread DSP:", error);
@@ -74,7 +84,7 @@ export class BeatAnalysisWorkerManager {
   }
 
   private failAll(error: Error): void {
-    for (const pending of this.pending.values()) pending.reject(error);
+    for (const pending of Array.from(this.pending.values())) pending.reject(error);
     this.pending.clear();
   }
 
@@ -93,12 +103,18 @@ export class BeatAnalysisWorkerManager {
   }
 
   /**
-   * Transfers the prepared PCM to the worker (zero-copy). The caller's buffer is
-   * detached afterwards, so a failed analysis must be retried from source data.
+   * Transfers a copy of the prepared PCM to the worker. The caller's buffer is
+   * NOT detached, so a failed or timed-out analysis can be retried directly on
+   * the main thread.
+   *
+   * A hung/silent worker (seen on some Android WebViews where module workers
+   * fail to start without firing `error`) must never stall analysis forever, so
+   * every request carries a bounded timeout. On timeout the worker is disposed
+   * and future calls run the main-thread DSP instead of retrying a broken worker.
    */
   public analyze(
     input: PcmAnalysisInput,
-    options?: { signal?: AbortSignal; onProgress?: (pct: number) => void }
+    options?: { signal?: AbortSignal; onProgress?: (pct: number) => void; timeoutMs?: number }
   ): Promise<BeatAnalysisResult> {
     if (!this.isAvailable()) {
       return Promise.reject(new Error("Beat analysis worker unavailable"));
@@ -106,22 +122,45 @@ export class BeatAnalysisWorkerManager {
     if (options?.signal?.aborted) return Promise.reject(new Error("Analysis aborted"));
 
     const id = `beat_${Date.now().toString(36)}_${this.sequence++}`;
+    const computedTimeout = Math.min(
+      MAX_WORKER_TIMEOUT_MS,
+      Math.max(MIN_WORKER_TIMEOUT_MS, input.duration * 500)
+    );
+    const timeoutMs =
+      typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+        ? options.timeoutMs
+        : computedTimeout;
+
     return new Promise<BeatAnalysisResult>((resolve, reject) => {
-      const onAbort = () => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const finish = (error: Error | null, result?: BeatAnalysisResult) => {
+        if (settled) return;
+        settled = true;
         this.pending.delete(id);
-        reject(new Error("Analysis aborted"));
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        options?.signal?.removeEventListener("abort", onAbort);
+        if (error) reject(error);
+        else resolve(result as BeatAnalysisResult);
       };
+
+      const onAbort = () => finish(new Error("Analysis aborted"));
       options?.signal?.addEventListener("abort", onAbort, { once: true });
 
+      timer = setTimeout(() => {
+        finish(new Error("Beat analysis worker timed out"));
+        // Do not keep a wedged worker around: fall back to main-thread DSP on
+        // the next call instead of waiting for the same silence again.
+        if (this.pending.size === 0) this.dispose();
+      }, timeoutMs);
+
       this.pending.set(id, {
-        resolve: (result) => {
-          options?.signal?.removeEventListener("abort", onAbort);
-          resolve(result);
-        },
-        reject: (error) => {
-          options?.signal?.removeEventListener("abort", onAbort);
-          reject(error);
-        },
+        resolve: (result) => finish(null, result),
+        reject: (error) => finish(error),
         ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
       });
 
@@ -141,9 +180,7 @@ export class BeatAnalysisWorkerManager {
           [buffer as ArrayBuffer]
         );
       } catch (error) {
-        this.pending.delete(id);
-        options?.signal?.removeEventListener("abort", onAbort);
-        reject(error instanceof Error ? error : new Error(String(error)));
+        finish(error instanceof Error ? error : new Error(String(error)));
       }
     });
   }

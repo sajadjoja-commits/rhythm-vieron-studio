@@ -140,7 +140,8 @@ describe("Export Performance & Memory Helpers", () => {
       ];
 
       const overlays = [
-        { url: "blob:ov-default-muted", type: "video" as const, volume: 1, start: 0, end: 4 },
+        // Uploaded video overlays are audible by default (muted is optional).
+        { url: "blob:ov-default-audible", type: "video" as const, volume: 1, start: 0, end: 4 },
         { url: "blob:ov-muted", type: "video" as const, muted: true, volume: 1, start: 0, end: 4 },
         { url: "blob:ov-zero", type: "video" as const, muted: false, volume: 0, start: 0, end: 4 },
         { url: "blob:ov-active", type: "video" as const, muted: false, volume: 0.5, start: 0, end: 4 },
@@ -166,6 +167,7 @@ describe("Export Performance & Memory Helpers", () => {
         "blob:track-active",
         "blob:v-audible",
         "blob:v-kf",
+        "blob:ov-default-audible",
         "blob:ov-active",
       ]);
 
@@ -292,11 +294,15 @@ describe("Export Performance & Memory Helpers", () => {
         audioTracks: [],
         overlays: [
           { url: "blob:ov-unmuted", type: "video", muted: false, volume: 0.8, start: 0, end: 3 },
+          // No `muted` key: uploaded video overlays default to audible.
+          { url: "blob:ov-default", type: "video", start: 0, end: 3 },
+          // Explicit mute still silences the overlay.
+          { url: "blob:ov-explicit-muted", type: "video", muted: true, volume: 1, start: 0, end: 3 },
         ],
         videoMuted: true,
         videoVolume: 0,
       });
-      expect(urls).toEqual(["blob:ov-unmuted"]);
+      expect(urls).toEqual(["blob:ov-unmuted", "blob:ov-default"]);
     });
   });
 

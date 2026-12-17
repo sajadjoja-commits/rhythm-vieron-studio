@@ -648,19 +648,19 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
                           type="button"
                           onClick={() => {
                             playSfx("click");
-                            updateOverlay(selectedOverlay.id, { muted: !(selectedOverlay.muted ?? true) });
+                            updateOverlay(selectedOverlay.id, { muted: selectedOverlay.muted !== true });
                           }}
                           className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                            selectedOverlay.muted ?? true
+                            selectedOverlay.muted === true
                               ? "bg-secondary text-muted-foreground border border-border"
                               : "bg-primary text-primary-foreground"
                           }`}
                         >
-                          {selectedOverlay.muted ?? true ? (en ? "Muted" : "مكتوم") : (en ? "Active" : "مفعّل")}
+                          {selectedOverlay.muted === true ? (en ? "Muted" : "مكتوم") : (en ? "Active" : "مفعّل")}
                         </button>
                       </div>
 
-                      {!(selectedOverlay.muted ?? true) && (
+                      {selectedOverlay.muted !== true && (
                         <div className="space-y-1">
                           <div className="flex items-center justify-between text-xs font-bold text-foreground">
                             <span>{en ? "Overlay Volume" : "مستوى صوت التراكب"}</span>

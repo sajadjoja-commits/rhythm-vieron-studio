@@ -18,7 +18,8 @@ import { robustSeekVideo } from "@/lib/videoSeeking";
 import { validateExportedVideo } from "@/lib/videoValidator";
 import { isWebCodecsSupported, exportWithWebCodecs, cleanupStaleExports } from "@/lib/webcodecsEncoder";
 import { computeVfxState } from "@/lib/vfxEngine";
-import { computeWordState, computeCharacterReveal } from "@/lib/textTemplatesLibrary";
+import { computeWordState, computeCharacterReveal, getWordFontScale } from "@/lib/textTemplatesLibrary";
+import { analyzeCaptionKeywords } from "@/lib/captionKeywords";
 import {
   buildPreloadPlan,
   runWithConcurrency,
@@ -987,9 +988,9 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           }
         }
 
-        // Phase D: Render audible video overlay tracks (overlays default to muted unless ov.muted === false)
+        // Phase D: Render audible video overlay tracks (overlay audio is on by default; only explicit muted === true silences it)
         for (const ov of overlays) {
-          if (ov.type === "video" && !(ov.muted ?? true) && (ov.volume === undefined || ov.volume > 0)) {
+          if (ov.type === "video" && ov.muted !== true && (ov.volume === undefined || ov.volume > 0)) {
             const ovMedia = mediaById.get(ov.url);
             const ovAudioUrl = ovMedia ? ovMedia.url : ov.url;
             const buffer = audioBufferCache[ovAudioUrl] || audioBufferCache[ov.url];
@@ -1681,6 +1682,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const lineHeightRatio = activeCap.lineHeight ?? captionStyle.lineHeight ?? 1.3;
         const textTransform = activeCap.textTransform ?? captionStyle.textTransform ?? "none";
         const badgeIcon = activeCap.badgeIcon ?? captionStyle.badgeIcon;
+        const wordAnimation = activeCap.wordAnimation ?? captionStyle.wordAnimation;
+        const characterAnimation = activeCap.characterAnimation ?? captionStyle.characterAnimation;
 
         const scale = interpolateKeyframes(activeCap, "scale", capLocalTime, activeCap.scale ?? 1);
         const rotation = interpolateKeyframes(activeCap, "rotation", capLocalTime, activeCap.rotation ?? 0);
@@ -1737,13 +1740,37 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
           const paddingX = (bgPadding !== undefined ? bgPadding * 2 : 12) * scaleFactor;
           const paddingY = (bgPadding !== undefined ? bgPadding : 4) * scaleFactor;
-          const lineHeightPx = fontSize * lineHeightRatio;
+          const sizeEmphasis = Boolean(
+            wordAnimation?.enabled &&
+              (wordAnimation.emphasisMode === "size" || wordAnimation.emphasisMode === "size-color")
+          );
 
           let maxLineWidth = 0;
+          let maxWordFontSize = fontSize;
           textLines.forEach((line) => {
-            const w = ctx.measureText(line).width;
-            if (w > maxLineWidth) maxLineWidth = w;
+            if (sizeEmphasis && wordAnimation) {
+              // Measure each word at its own smart-keyword font size so the
+              // background pill/box fits big keywords and small filler words.
+              const words = line.split(/\s+/).filter(Boolean);
+              const flags = analyzeCaptionKeywords(words);
+              const spaceWidth = ctx.measureText(" ").width;
+              let lineWidth = Math.max(0, words.length - 1) * spaceWidth;
+              const baseFont = ctx.font;
+              words.forEach((word, wi) => {
+                const wordFontPx = fontSize * getWordFontScale(flags[wi], wordAnimation);
+                if (wordFontPx > maxWordFontSize) maxWordFontSize = wordFontPx;
+                ctx.font = `bold ${wordFontPx}px ${font}, sans-serif`;
+                lineWidth += ctx.measureText(word).width;
+              });
+              ctx.font = baseFont;
+              if (lineWidth > maxLineWidth) maxLineWidth = lineWidth;
+            } else {
+              const w = ctx.measureText(line).width;
+              if (w > maxLineWidth) maxLineWidth = w;
+            }
           });
+
+          const lineHeightPx = Math.max(fontSize, maxWordFontSize) * lineHeightRatio;
 
           const badgeIconPrefix = badgeIcon ? `${badgeIcon} ` : "";
           if (badgeIconPrefix && textLines.length > 0) {
@@ -1816,34 +1843,59 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           const startY = offsetY - ((textLines.length - 1) * lineHeightPx) / 2;
           const capDuration = Math.max(0.1, activeCap.end - activeCap.start);
 
-          textLines.forEach((line, idx) => {
+          const formattedLines = textLines.map((line, idx) => {
             let lineToRender = line;
             if (idx === 0 && badgeIconPrefix) {
               lineToRender = badgeIconPrefix + lineToRender;
             }
-            const formattedLine = textTransform === "uppercase" 
-              ? lineToRender.toUpperCase() 
-              : textTransform === "lowercase" 
-              ? lineToRender.toLowerCase() 
+            return textTransform === "uppercase"
+              ? lineToRender.toUpperCase()
+              : textTransform === "lowercase"
+              ? lineToRender.toLowerCase()
               : lineToRender;
+          });
+          const wordsByLine = formattedLines.map((line) => line.split(/\s+/).filter(Boolean));
+          const allWords = wordsByLine.flat();
+          const totalWords = allWords.length;
+          let wordCursor = 0;
 
+          formattedLines.forEach((formattedLine, idx) => {
             const currentLineY = startY + idx * lineHeightPx;
 
-            if (activeCap.wordAnimation?.enabled) {
-              // Word-level rendering matching CaptionOverlay
-              const words = formattedLine.split(/\s+/).filter(Boolean);
+            if (wordAnimation?.enabled) {
+              // Word-level rendering matching CaptionOverlay (including smart keyword size/color)
+              const words = wordsByLine[idx];
               const spaceW = targetCtx.measureText(" ").width;
-              const wordWidths = words.map((w) => targetCtx.measureText(w).width);
-              const totalLineW = wordWidths.reduce((sum, w) => sum + w, 0) + (words.length - 1) * spaceW;
+              const wordStates = words.map((word, wIdx) =>
+                computeWordState(
+                  wordCursor + wIdx,
+                  Math.max(1, totalWords),
+                  capLocalTime,
+                  capDuration,
+                  wordAnimation,
+                  word,
+                  allWords
+                )
+              );
+              const baseFont = targetCtx.font;
+              const wordWidths = words.map((word, wIdx) => {
+                const scaledFont = fontSize * (wordStates[wIdx].fontScale ?? 1);
+                targetCtx.font = `bold ${scaledFont}px ${font}, sans-serif`;
+                return targetCtx.measureText(word).width;
+              });
+              targetCtx.font = baseFont;
+              const totalLineW = wordWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, words.length - 1) * spaceW;
               let curX = offsetX - totalLineW / 2;
 
               words.forEach((word, wIdx) => {
-                const wState = computeWordState(wIdx, words.length, capLocalTime, capDuration, activeCap.wordAnimation);
+                const wState = wordStates[wIdx];
                 const wW = wordWidths[wIdx];
                 const wordCenterX = curX + wW / 2;
 
                 if (wState.isVisible) {
+                  const wordFontPx = fontSize * (wState.fontScale ?? 1);
                   targetCtx.save();
+                  targetCtx.font = `bold ${wordFontPx}px ${font}, sans-serif`;
                   targetCtx.translate(wordCenterX, currentLineY + (wState.translateY || 0) * scaleFactor);
                   targetCtx.scale(wState.scale, wState.scale);
                   targetCtx.globalAlpha = (targetCtx.globalAlpha || 1) * wState.opacity;
@@ -1851,7 +1903,19 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
                   if (wState.highlightBg) {
                     targetCtx.fillStyle = wState.highlightBg;
                     const bgPad = 4 * scaleFactor;
-                    targetCtx.fillRect(-wW / 2 - bgPad, -fontSize / 2, wW + bgPad * 2, fontSize);
+                    targetCtx.beginPath();
+                    if (targetCtx.roundRect) {
+                      targetCtx.roundRect(
+                        -wW / 2 - bgPad,
+                        -wordFontPx / 2 - bgPad * 0.4,
+                        wW + bgPad * 2,
+                        wordFontPx + bgPad * 0.8,
+                        bgPad * 1.4
+                      );
+                    } else {
+                      targetCtx.rect(-wW / 2 - bgPad, -wordFontPx / 2 - bgPad * 0.4, wW + bgPad * 2, wordFontPx + bgPad * 0.8);
+                    }
+                    targetCtx.fill();
                   }
 
                   targetCtx.fillStyle = wState.highlightColor || color;
@@ -1863,9 +1927,10 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
                 }
                 curX += wW + spaceW;
               });
-            } else if (activeCap.characterAnimation?.enabled) {
+              wordCursor += words.length;
+            } else if (characterAnimation?.enabled) {
               // Character-level reveal
-              const charResult = computeCharacterReveal(formattedLine, capLocalTime, capDuration, activeCap.characterAnimation);
+              const charResult = computeCharacterReveal(formattedLine, capLocalTime, capDuration, characterAnimation);
               if (strokeWidth > 0) {
                 targetCtx.strokeText(charResult.visibleText, offsetX, currentLineY);
               }

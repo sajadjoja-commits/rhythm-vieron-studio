@@ -57,6 +57,32 @@ async function yieldToMainThread(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Rejects with a clear error if `promise` does not settle within `ms`. */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(message));
+    }, ms);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
 export async function getDecodedAudioBuffer(audioUrl: string): Promise<AudioBuffer | null> {
   if (audioBufferCache.has(audioUrl)) {
     return audioBufferCache.get(audioUrl)!;
@@ -233,6 +259,8 @@ export async function analyzePcm(
   const invWindowSize = 1 / windowSize;
   const windowStride = windowSize;
 
+  options?.onProgress?.(1);
+
   for (let i = 0; i < totalWindows; i++) {
     if (options?.signal?.aborted) throw new Error("Analysis aborted");
     const start = i * windowStride;
@@ -272,9 +300,12 @@ export async function analyzePcm(
     prevRms = rms;
 
     if (i > 0 && i % 400 === 0) {
+      // Report real progress during the long per-sample pass (1..45%).
+      options?.onProgress?.(Math.max(1, Math.min(45, Math.round((i / totalWindows) * 45))));
       await yieldToMainThread();
     }
   }
+  options?.onProgress?.(45);
 
   // Subtract local mean (0.5s window) and normalize by 95th percentile
   const onsetPrefix = new Float64Array(totalWindows + 1);
@@ -288,6 +319,7 @@ export async function analyzePcm(
     const localMean = (onsetPrefix[w1 + 1] - onsetPrefix[w0]) / (w1 - w0 + 1);
     onsets[i] = Math.max(0, rawOnsets[i] - localMean);
   }
+  options?.onProgress?.(47);
 
   const sortedOnsets = Float32Array.from(onsets).sort();
   let onsetP95 = sortedOnsets[Math.min(totalWindows - 1, Math.floor(totalWindows * 0.95))] || 0;
@@ -308,8 +340,9 @@ export async function analyzePcm(
   }
 
   if (options?.signal?.aborted) throw new Error("Analysis aborted");
-  options?.onProgress?.(50);
+  options?.onProgress?.(49);
   await yieldToMainThread();
+  options?.onProgress?.(50);
 
   // 2. Initial Fractional BPM Estimation (octave-normalized to [60, 200]).
   // Onset autocorrelation is used directly: it is accurate enough as a starting
@@ -350,6 +383,7 @@ export async function analyzePcm(
   const phaseSteps = 16;
 
   for (let k = -20; k <= 20; k++) {
+    if (options?.signal?.aborted) throw new Error("Analysis aborted");
     const candBpm = baseBpm * (1 + k * 0.001);
     const candInterval = 60 / candBpm;
 
@@ -373,6 +407,9 @@ export async function analyzePcm(
         bestPhaseOffset = phaseOff;
       }
     }
+    // Grid search spans 50..68% and yields periodically so the UI keeps painting.
+    options?.onProgress?.(50 + Math.round(((k + 20) / 40) * 18));
+    if (k % 4 === 0) await yieldToMainThread();
   }
 
   if (options?.signal?.aborted) throw new Error("Analysis aborted");
@@ -432,7 +469,9 @@ export async function analyzePcm(
   const onsetWeights: number[] = [];
   let matchedStrongBeats = 0;
 
+  let alignedProbeCount = 0;
   for (let t = bestPhaseOffset; t < duration; t += baseInterval) {
+    if (options?.signal?.aborted) throw new Error("Analysis aborted");
     gridTimes.push(t);
     const hit = findStrongestOnsetNear(t);
 
@@ -444,7 +483,14 @@ export async function analyzePcm(
       rawOffsets.push(0);
       onsetWeights.push(0.01);
     }
+    alignedProbeCount++;
+    if (alignedProbeCount % 32 === 0) {
+      const expectedBeats = Math.max(1, Math.ceil(duration / Math.max(0.1, baseInterval)));
+      options?.onProgress?.(70 + Math.round(Math.min(1, alignedProbeCount / expectedBeats) * 18));
+      await yieldToMainThread();
+    }
   }
+  options?.onProgress?.(90);
 
   const numBeats = gridTimes.length;
   const alignedBeats = new Array<number>(numBeats);
@@ -713,6 +759,7 @@ export async function analyzePcm(
     }
   }
 
+  options?.onProgress?.(96);
   options?.onProgress?.(100);
 
   return {
@@ -806,14 +853,27 @@ export async function analyzeAudioTrack(
     options?.onProgress?.(10);
     await yieldToMainThread();
 
-    const audioBuffer = await getDecodedAudioBuffer(audioUrl);
+    const audioBuffer = await withTimeout(
+      getDecodedAudioBuffer(audioUrl),
+      15000,
+      "Audio decode timed out"
+    );
     if (!audioBuffer) return null;
     if (options?.signal?.aborted) throw new Error("Analysis aborted");
 
     options?.onProgress?.(30);
     await yieldToMainThread();
 
-    const result = await analyzeAudioBuffer(audioBuffer, options);
+    const result = await withTimeout(
+      analyzeAudioBuffer(audioBuffer, {
+        signal: options?.signal,
+        onProgress: (p) => {
+          options?.onProgress?.(Math.min(100, Math.max(30, Math.round(30 + (p / 100) * 70))));
+        },
+      }),
+      60000,
+      "Beat analysis timed out"
+    );
     cacheAnalysis(audioUrl, result);
     return result;
   } catch (err: any) {

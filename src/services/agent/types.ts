@@ -77,7 +77,7 @@ export interface AgentBrief {
   /** The literal text to show, when the user quoted it. */
   titleText?: string;
   musicMood: AgentMusicMood;
-  captionStyleHint: "auto" | "karaoke" | "bold" | "minimal" | "neon";
+  captionStyleHint: "auto" | "karaoke" | "bold" | "minimal" | "neon" | "words" | "keywords" | "big-keywords";
   topicKeywords: string[];
   /** Human-readable list of things the user explicitly excluded. */
   negations: string[];

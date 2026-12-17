@@ -7,6 +7,7 @@ import {
   WordAnimationConfig,
   CharacterAnimationConfig,
 } from "@/types/textTemplate";
+import { analyzeCaptionKeywords } from "@/lib/captionKeywords";
 
 // UID Generator
 const uid = () => `k_${Math.random().toString(36).slice(2, 8)}_${Date.now().toString(36)}`;
@@ -196,16 +197,33 @@ export function generateKeyframesForTemplate(template: TextTemplate, duration: n
 }
 
 /**
+ * Relative font-size multiplier for a word under smart keyword sizing modes.
+ * Shared by the DOM preview, canvas export and template preview cards.
+ */
+export function getWordFontScale(isKeyword: boolean, config?: WordAnimationConfig): number {
+  if (!config || !config.enabled) return 1;
+  const mode = config.emphasisMode || "none";
+  if (mode !== "size" && mode !== "size-color") return 1;
+  if (isKeyword) return Math.max(0.5, Math.min(2.5, config.keywordScale ?? 1.25));
+  return Math.max(0.5, Math.min(2.5, config.normalScale ?? 1));
+}
+
+/**
  * Word Animation State Calculator
  * Computes individual word visibility, highlight, scale, and opacity at localTime.
  * Works seamlessly in both React DOM (CaptionOverlay) and Canvas (ExportDialog).
+ *
+ * Pass the word text (and optionally the full word list) to enable smart local
+ * keyword emphasis (`emphasisMode`, `keywordColor`, `keywordScale`, ...).
  */
 export function computeWordState(
   wordIndex: number,
   totalWords: number,
   localTime: number,
   totalDuration: number,
-  config?: WordAnimationConfig
+  config?: WordAnimationConfig,
+  word?: string,
+  allWords?: string[]
 ): {
   isVisible: boolean;
   isActive: boolean;
@@ -214,14 +232,101 @@ export function computeWordState(
   translateY: number;
   highlightColor?: string;
   highlightBg?: string;
+  isKeyword: boolean;
+  fontScale: number;
 } {
-  if (!config || !config.enabled || totalWords <= 1) {
-    return { isVisible: true, isActive: true, opacity: 1, scale: 1, translateY: 0 };
+  const emphasisMode = config?.emphasisMode || "none";
+  const emphasisEnabled = Boolean(config?.enabled && config && emphasisMode !== "none");
+
+  let isKeyword = false;
+  if (emphasisEnabled) {
+    const list = allWords && allWords.length > 0 ? allWords : word ? [word] : [];
+    if (list.length > 0) {
+      const flags = analyzeCaptionKeywords(list);
+      if (wordIndex >= 0 && wordIndex < flags.length) {
+        isKeyword = flags[wordIndex];
+      } else if (word) {
+        isKeyword = analyzeCaptionKeywords([word])[0] || false;
+      }
+    }
   }
 
-  const stagger = config.stagger || 0.12;
+  const fontScale = getWordFontScale(isKeyword, config);
+  const colorMode = emphasisMode === "color" || emphasisMode === "size-color";
+  const keywordColor = emphasisEnabled && isKeyword && colorMode ? config?.keywordColor : undefined;
+  const keywordBg = emphasisEnabled && isKeyword && colorMode ? config?.keywordBg : undefined;
+
+  if (!config || !config.enabled || totalWords <= 1) {
+    const isActive = true;
+    const highlightColor = keywordColor || config?.activeColor;
+    const highlightBg = keywordBg || config?.activeBg;
+    return {
+      isVisible: true,
+      isActive,
+      opacity: 1,
+      scale: config?.enabled ? (config.activeScale || 1.1) : 1,
+      translateY: 0,
+      highlightColor,
+      highlightBg,
+      isKeyword,
+      fontScale,
+    };
+  }
+
+  const baseStagger = config.stagger || 0.12;
+  const stagger = config.syncToDuration
+    ? Math.max(0.05, totalDuration / Math.max(1, totalWords))
+    : baseStagger;
   const wordDuration = config.duration || 0.25;
   const wordStart = wordIndex * stagger;
+  const activeOnly = config.reveal === "active-only";
+
+  if (activeOnly) {
+    const activeIndex = Math.min(
+      totalWords - 1,
+      Math.max(0, Math.floor(localTime / Math.max(0.01, stagger)))
+    );
+    if (wordIndex !== activeIndex) {
+      // Only the currently spoken word is visible in word-by-word mode.
+      return {
+        isVisible: false,
+        isActive: false,
+        opacity: 0,
+        scale: 0.85,
+        translateY: 4,
+        highlightColor: keywordColor,
+        highlightBg: keywordBg,
+        isKeyword,
+        fontScale,
+      };
+    }
+    const elapsedSinceStart = Math.max(0, localTime - wordStart);
+    const entering = elapsedSinceStart < wordDuration;
+    let opacity = 1;
+    let scale = (config.activeScale || 1.1) * 1;
+    let translateY = 0;
+    if (entering) {
+      const progress = Math.min(1, elapsedSinceStart / wordDuration);
+      const eased = evaluateEasing(config.easing || "easeOut", progress);
+      opacity = Math.max(0, Math.min(1, eased));
+      if (config.animation === "pop" || config.animation === "bounce" || config.animation === "scale") {
+        scale = (config.activeScale || 1.1) * (0.6 + eased * 0.4);
+      } else if (config.animation === "rise" || config.animation === "slide") {
+        translateY = (1 - eased) * 10;
+      }
+    }
+    return {
+      isVisible: true,
+      isActive: true,
+      opacity,
+      scale,
+      translateY,
+      highlightColor: config.activeColor || keywordColor,
+      highlightBg: config.activeBg || keywordBg,
+      isKeyword,
+      fontScale,
+    };
+  }
 
   // Has the word entered yet?
   if (localTime < wordStart) {
@@ -231,6 +336,10 @@ export function computeWordState(
       opacity: 0,
       scale: 0.8,
       translateY: 6,
+      highlightColor: keywordColor,
+      highlightBg: keywordBg,
+      isKeyword,
+      fontScale,
     };
   }
 
@@ -249,7 +358,7 @@ export function computeWordState(
   if (isEntering) {
     const progress = Math.min(1, elapsedSinceStart / wordDuration);
     const eased = evaluateEasing(config.easing || "easeOut", progress);
-    opacity = eased;
+    opacity = Math.max(0, Math.min(1, eased));
 
     if (config.animation === "pop" || config.animation === "bounce" || config.animation === "scale") {
       scale = 0.5 + eased * 0.5;
@@ -268,8 +377,10 @@ export function computeWordState(
     opacity,
     scale,
     translateY,
-    highlightColor: isCurrentlyActive ? config.activeColor : undefined,
-    highlightBg: isCurrentlyActive ? config.activeBg : undefined,
+    highlightColor: (isCurrentlyActive ? config.activeColor : undefined) || keywordColor,
+    highlightBg: (isCurrentlyActive ? config.activeBg : undefined) || keywordBg,
+    isKeyword,
+    fontScale,
   };
 }
 
@@ -493,6 +604,154 @@ export const TEXT_TEMPLATES: TextTemplate[] = [
     },
     sampleTextAr: "الكلمات تضيء كلمة بكلمة تلقائياً 🎤",
     sampleTextEn: "Word by word karaoke highlighting 🎤",
+  },
+  {
+    id: "capcut-word-by-word",
+    name: "كلمة بكلمة (كاب كات) 🔤",
+    nameEn: "CapCut Word by Word 🔤",
+    category: "reels",
+    version: 1,
+    typography: {
+      fontFamily: "Cairo",
+      fontSize: 26,
+      fontWeight: 800,
+      textAlign: "center",
+      lineHeight: 1.2,
+    },
+    fill: { color: "#ffffff" },
+    stroke: { enabled: true, color: "#000000", width: 2 },
+    shadow: { enabled: true, color: "rgba(0,0,0,0.85)", blur: 10, offsetX: 0, offsetY: 3 },
+    background: { enabled: true, color: "rgba(0,0,0,0.72)", radius: 18, padding: 12 },
+    layout: { position: "center", yPercent: 62 },
+    entrance: { animation: "fade", duration: 0.2 },
+    emphasis: { enabled: true, animation: "beat", duration: 0.45 },
+    exit: { animation: "fade", duration: 0.15 },
+    wordAnimation: {
+      enabled: true,
+      animation: "pop",
+      stagger: 0.3,
+      duration: 0.18,
+      activeColor: "#fde047",
+      activeBg: "rgba(250,204,21,0.2)",
+      activeScale: 1.12,
+      easing: "back",
+      reveal: "active-only",
+      syncToDuration: true,
+    },
+    sampleTextAr: "تظهر كل كلمة لوحدها بإيقاع حديث 🔤",
+    sampleTextEn: "Every single word pops on its own 🔤",
+  },
+  {
+    id: "capcut-smart-keywords",
+    name: "تلوين الكلمات المهمة ✨",
+    nameEn: "Smart Keyword Color ✨",
+    category: "reels",
+    version: 1,
+    typography: {
+      fontFamily: "Cairo",
+      fontSize: 24,
+      fontWeight: 800,
+      textAlign: "center",
+      lineHeight: 1.25,
+    },
+    fill: { color: "#f8fafc" },
+    stroke: { enabled: true, color: "#000000", width: 1.5 },
+    shadow: { enabled: true, color: "rgba(0,0,0,0.8)", blur: 8, offsetX: 0, offsetY: 2 },
+    background: { enabled: true, color: "rgba(2,6,23,0.78)", radius: 18, padding: 12 },
+    layout: { position: "bottom", yPercent: 82 },
+    entrance: { animation: "fade", duration: 0.25 },
+    wordAnimation: {
+      enabled: true,
+      animation: "highlight",
+      stagger: 0.1,
+      duration: 0.22,
+      activeColor: "#38bdf8",
+      activeBg: "rgba(56,189,248,0.2)",
+      activeScale: 1.08,
+      easing: "easeOut",
+      syncToDuration: true,
+      emphasisMode: "color",
+      keywordColor: "#facc15",
+      keywordBg: "rgba(250,204,21,0.16)",
+    },
+    sampleTextAr: "هذا السر الصغير سيغير حياتك للأبد ✨",
+    sampleTextEn: "This tiny secret changes your life forever ✨",
+  },
+  {
+    id: "capcut-keyword-power",
+    name: "كلمات مهمة كبيرة 💥",
+    nameEn: "Big Keyword Power 💥",
+    category: "viral",
+    version: 1,
+    typography: {
+      fontFamily: "Changa",
+      fontSize: 24,
+      fontWeight: 800,
+      textAlign: "center",
+      lineHeight: 1.2,
+    },
+    fill: { color: "#e2e8f0" },
+    stroke: { enabled: true, color: "#000000", width: 1.8 },
+    shadow: { enabled: true, color: "rgba(0,0,0,0.85)", blur: 10, offsetX: 0, offsetY: 3 },
+    background: { enabled: true, color: "rgba(15,23,42,0.82)", radius: 16, padding: 12 },
+    layout: { position: "bottom", yPercent: 80 },
+    entrance: { animation: "pop", duration: 0.3, easing: "back" },
+    emphasis: { enabled: true, animation: "scale", duration: 0.4 },
+    exit: { animation: "zoom", duration: 0.2 },
+    wordAnimation: {
+      enabled: true,
+      animation: "pop",
+      stagger: 0.1,
+      duration: 0.22,
+      activeColor: "#fde047",
+      activeScale: 1.04,
+      easing: "back",
+      syncToDuration: true,
+      emphasisMode: "size-color",
+      keywordColor: "#22d3ee",
+      keywordScale: 1.38,
+      normalScale: 0.78,
+    },
+    sampleTextAr: "النجاح يحتاج صبراً وخطة واضحة 💥",
+    sampleTextEn: "Success needs patience and a clear plan 💥",
+  },
+  {
+    id: "capcut-keyword-pop",
+    name: "بوب الكلمات المفتاحية 🔥",
+    nameEn: "Keyword Pop 🔥",
+    category: "viral",
+    version: 1,
+    typography: {
+      fontFamily: "Archivo Black",
+      fontSize: 23,
+      letterSpacing: 0.4,
+      textAlign: "center",
+      lineHeight: 1.2,
+    },
+    fill: { color: "#ffffff" },
+    stroke: { enabled: true, color: "#000000", width: 2 },
+    shadow: { enabled: true, color: "rgba(239,68,68,0.55)", blur: 12, offsetX: 0, offsetY: 3 },
+    background: { enabled: true, color: "rgba(0,0,0,0.82)", radius: 14, padding: 10 },
+    layout: { position: "center", yPercent: 55 },
+    entrance: { animation: "pop", duration: 0.28, easing: "back" },
+    exit: { animation: "fade", duration: 0.18 },
+    wordAnimation: {
+      enabled: true,
+      animation: "bounce",
+      stagger: 0.09,
+      duration: 0.2,
+      activeColor: "#fef08a",
+      activeScale: 1.06,
+      easing: "back",
+      syncToDuration: true,
+      emphasisMode: "size-color",
+      keywordColor: "#ffffff",
+      keywordBg: "rgba(239,68,68,0.9)",
+      keywordScale: 1.3,
+      normalScale: 0.84,
+    },
+    sampleTextAr: "عرض خاص لفترة محدودة اليوم فقط 🔥",
+    sampleTextEn: "LIMITED OFFER TODAY ONLY 🔥",
   },
 
   // ===================== MINIMAL & SUBTITLES =====================
@@ -1303,8 +1562,8 @@ export function applyTemplateToCaption(
     badgePosition: template.badgePosition,
     presetCategory: template.category,
     templateId: template.id,
-    wordAnimation: template.wordAnimation,
-    characterAnimation: template.characterAnimation,
+    wordAnimation: template.wordAnimation ? { ...template.wordAnimation } : undefined,
+    characterAnimation: template.characterAnimation ? { ...template.characterAnimation } : undefined,
     keyframes: undefined,
     yPercent: caption.yPercent ?? template.layout.yPercent,
     xPercent: caption.xPercent ?? template.layout.xPercent,

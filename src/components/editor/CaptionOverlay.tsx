@@ -469,6 +469,9 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
         const flipV = active.flipV ?? false;
         
         const animation = active.animation ?? captionStyle.animation;
+        // Captions without their own word/character animation inherit the global style.
+        const wordAnimation = active.wordAnimation ?? captionStyle.wordAnimation;
+        const characterAnimation = active.characterAnimation ?? captionStyle.characterAnimation;
         const isSelected = selectedId === active.id;
 
         const masked = hasMask(active);
@@ -581,7 +584,7 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                     className={`ring-0 transition-shadow flex items-center justify-center gap-1.5 active:cursor-grabbing ${isSelected ? "ring-2 ring-primary" : "group-hover:ring-2 group-hover:ring-primary/60"}`}
                   >
                   {renderBadgeIcon(badgeIcon)}
-                  {active.wordAnimation?.enabled ? (
+                  {wordAnimation?.enabled ? (
                     <span className="inline-flex flex-nowrap items-center justify-center gap-x-1 gap-y-0.5" style={{ width: "max-content", minWidth: "max-content" }}>
                       {active.text.split(/\s+/).filter(Boolean).map((word, wIdx, arr) => {
                         const wState = computeWordState(
@@ -589,7 +592,9 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                           arr.length,
                           localTime,
                           Math.max(0.1, active.end - active.start),
-                          active.wordAnimation
+                          wordAnimation,
+                          word,
+                          arr
                         );
                         return (
                           <span
@@ -598,11 +603,14 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                               display: "inline-block",
                               opacity: wState.opacity,
                               transform: `scale(${wState.scale}) translateY(${wState.translateY}px)`,
+                              transformOrigin: "center center",
                               color: wState.highlightColor || color,
                               backgroundColor: wState.highlightBg || undefined,
                               padding: wState.highlightBg ? "2px 6px" : undefined,
                               borderRadius: wState.highlightBg ? "6px" : undefined,
-                              transition: "transform 0.08s ease-out, opacity 0.08s ease-out, color 0.08s ease-out",
+                              fontSize: `${wState.fontScale ?? 1}em`,
+                              lineHeight: 1.1,
+                              transition: "transform 0.08s ease-out, opacity 0.08s ease-out, color 0.08s ease-out, font-size 0.08s ease-out",
                               whiteSpace: "pre",
                             }}
                           >
@@ -611,14 +619,14 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                         );
                       })}
                     </span>
-                  ) : active.characterAnimation?.enabled ? (
+                  ) : characterAnimation?.enabled ? (
                     <span>
                       {
                         computeCharacterReveal(
                           active.text,
                           localTime,
                           Math.max(0.1, active.end - active.start),
-                          active.characterAnimation
+                          characterAnimation
                         ).visibleText
                       }
                     </span>

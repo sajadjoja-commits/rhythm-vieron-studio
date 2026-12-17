@@ -68,9 +68,9 @@ export function collectRequiredAudioUrls(input: AudioUrlCollectionInput): string
     }
   }
 
-  // 3. Audible video overlays (muted by default unless explicitly unmuted with muted: false)
+  // 3. Audible video overlays (audio is on by default; only explicit muted === true silences it)
   for (const ov of overlays) {
-    if (!ov || ov.type !== "video" || (ov.muted ?? true)) continue;
+    if (!ov || ov.type !== "video" || ov.muted === true) continue;
     const ovVol = ov.volume !== undefined ? ov.volume : 1;
     if (ovVol <= 0) continue;
     if (ov.end !== undefined && ov.start !== undefined && ov.end <= ov.start) continue;

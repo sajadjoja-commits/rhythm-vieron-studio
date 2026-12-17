@@ -15,12 +15,40 @@ async function yieldToMainThread(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+const DECODE_TIMEOUT_MS = 20000;
+
+/** Bounds fetch/decode so a stalled AudioContext can never hang beat detection. */
+function withDecodeTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`${label} timed out`));
+    }, DECODE_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
 async function decodeFile(file: File): Promise<AudioBuffer> {
   const ab = await file.arrayBuffer();
   const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
   const ctx = new Ctx();
   try {
-    const buf: AudioBuffer = await ctx.decodeAudioData(ab.slice(0));
+    const buf: AudioBuffer = await withDecodeTimeout(ctx.decodeAudioData(ab.slice(0)), "Audio decode");
     return buf;
   } finally {
     await ctx.close().catch(() => {});
@@ -48,8 +76,10 @@ export async function analyzeBeatsFromUrl(
 ): Promise<BeatInfo> {
   onProgress?.(10);
   await yieldToMainThread();
-  const res = await fetch(url);
-  const ab = await res.arrayBuffer();
+  const ab = await withDecodeTimeout(
+    fetch(url).then((res) => res.arrayBuffer()),
+    "Audio fetch"
+  );
   onProgress?.(25);
   await yieldToMainThread();
 
@@ -57,7 +87,7 @@ export async function analyzeBeatsFromUrl(
   const ctx = new Ctx();
   let buffer: AudioBuffer;
   try {
-    buffer = await ctx.decodeAudioData(ab.slice(0));
+    buffer = await withDecodeTimeout(ctx.decodeAudioData(ab.slice(0)), "Audio decode");
   } finally {
     await ctx.close().catch(() => {});
   }

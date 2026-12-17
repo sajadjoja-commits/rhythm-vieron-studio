@@ -23,7 +23,7 @@ export interface InterestScanDecoderLike {
     totalFrames: number;
     codec?: string;
   }>;
-  getNextFrame(): Promise<DecodedScanFrame | null>;
+  getNextFrame(timeoutMs?: number): Promise<DecodedScanFrame | null>;
   close(): void;
 }
 
@@ -66,6 +66,38 @@ const NEUTRAL_CUT_SCORE = 0;
 // Reused between calls: the Laplacian is computed once per bucket and this
 // avoids a per-call 57KB allocation during long scans.
 let laplacianScratch = new Float32Array(0);
+
+/**
+ * Races a promise against a timeout without leaking rejections from the losing
+ * branch. `timedOut: true` means the operation never settled in time.
+ */
+function settleWithTimeout<T>(
+  promise: Promise<T>,
+  ms: number
+): Promise<{ timedOut: boolean; value: T | null }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ timedOut: true, value: null });
+    }, Math.max(1, ms));
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ timedOut: false, value });
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ timedOut: false, value: null });
+      }
+    );
+  });
+}
 
 /**
  * Checks whether the current runtime supports either WebCodecs VideoDecoder
@@ -197,7 +229,8 @@ export async function scanVideoInterest(
 
     const bucketSec = Math.max(0.1, rawBucketSec);
     const numBuckets = Math.max(1, Math.ceil(durationSec / bucketSec));
-    const maxScanMs = customMaxScanMs ?? Math.max(8000, durationSec * 250);
+    const maxScanMs =
+      customMaxScanMs ?? Math.min(18000, Math.max(6000, durationSec * 180));
     const scanStartMs = performance.now();
 
     const times = new Array<number>(numBuckets);
@@ -335,22 +368,45 @@ export async function scanVideoInterest(
         let decoder: InterestScanDecoderLike | null = null;
         try {
           decoder = decoderFactory ? decoderFactory() : new WebCodecsVideoDecoder();
-          const meta = await decoder.prepare(source);
+          const prepareRemaining = Math.max(200, maxScanMs - (performance.now() - scanStartMs));
+          const prepared = await settleWithTimeout(
+            decoder.prepare(source),
+            Math.min(prepareRemaining, 12000)
+          );
           if (signal?.aborted) {
             return null;
           }
+          if (prepared.timedOut || !prepared.value) {
+            // Demux/prepare stalled (e.g. hung MP4 parse or fetch): let path 2
+            // take over with the remaining budget.
+            partial = true;
+            throw new Error("Decoder prepare timed out");
+          }
+          const meta = prepared.value;
 
           const effectiveDur = meta.durationSeconds > 0 ? meta.durationSeconds : durationSec;
           while (true) {
             if (signal?.aborted) {
               return null;
             }
-            if (performance.now() - scanStartMs > maxScanMs) {
+            const remainingMs = maxScanMs - (performance.now() - scanStartMs);
+            if (remainingMs <= 0) {
               partial = true;
               break;
             }
 
-            const item = await decoder.getNextFrame();
+            const perFrameTimeout = Math.max(50, Math.min(remainingMs, 4000));
+            const next = await settleWithTimeout(
+              decoder.getNextFrame(perFrameTimeout),
+              perFrameTimeout + 50
+            );
+            if (next.timedOut) {
+              // A single frame never arrived: stop decoding and keep whatever
+              // partial buckets were collected instead of hanging the montage.
+              partial = true;
+              break;
+            }
+            const item = next.value;
             if (!item) break;
 
             try {

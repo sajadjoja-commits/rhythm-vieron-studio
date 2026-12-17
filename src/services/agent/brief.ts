@@ -236,6 +236,25 @@ export function parseMusicMood(text: string): AgentMusicMood {
 }
 
 function parseCaptionHint(text: string): AgentBrief["captionStyleHint"] {
+  if (
+    /(كلم(?:ه|ة)\s*بكلم(?:ه|ة)|كلم(?:ه|ة)\s*كلم(?:ه|ة)|كلم(?:ه|ة)\s*واحده|word\s*by\s*word|one\s+word\s+at\s+a\s+time)/.test(text)
+  ) {
+    return "words";
+  }
+  if (
+    /(كلم(?:ه|ة|ات)?\s*(?:ال)?مهم(?:ه|ة|ات)?\s*(?:ال)?كب(?:ي|ى)?ر(?:ه|ة)?|كلم(?:ه|ة|ات)?\s*(?:ال)?كب(?:ي|ى)?ر(?:ه|ة)?|(?:خلي|اجعل|كبر|كبّر)\s+(?:ال)?كلمات.*كب|كب(?:ي|ى)?ر(?:ه|ة)?\s*(?:و|مع)\s*صغ(?:ي|ى)?ر|big\s+key\s*words?|bigger\s+key\s*words?|large\s+key\s*words?|big\s+words?|key\s*words?\s+big|important\s+words?\s+(?:big|large)|(?:big|large)\s+important\s+words?)/.test(
+      text
+    )
+  ) {
+    return "big-keywords";
+  }
+  if (
+    /(كلم(?:ه|ة|ات)?\s*(?:ال)?مهم(?:ه|ة|ات)?|تلوين\s*(?:ال)?كلمات|كلم(?:ه|ة|ات)?\s*مفتاح(?:ي|يه|ية|ه|ة)?|تلوين\s*ذكي|key\s*words?|important\s+words?|highlight\s+words?|smart\s+(?:key\s*words?|captions?|subtitles?))/.test(
+      text
+    )
+  ) {
+    return "keywords";
+  }
   if (/(كاريوكي|karaoke)/.test(text)) return "karaoke";
   if (/(عريض|خط عريض|bold|thick)/.test(text)) return "bold";
   if (/(بسيط|نظيف|minimal|clean|subtle)/.test(text)) return "minimal";

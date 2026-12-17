@@ -205,6 +205,52 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   });
 }
 
+/**
+ * Deterministic coarse fallback segments covering a media duration. Used when
+ * analysis exceeds its hard time budget so the montage still has candidate
+ * windows instead of stalling or producing an empty cut.
+ */
+function buildFallbackSegmentsForMedia(mediaId: string, duration: number, segStep: number = 1.6): Segment[] {
+  const dur = Math.max(0.1, Number.isFinite(duration) ? duration : 0.1);
+  const step = Math.max(1.2, segStep);
+  const count = Math.max(1, Math.floor(dur / step));
+  const segments: Segment[] = [];
+  for (let i = 0; i < count; i++) {
+    const sIn = i * step;
+    const sOut = Math.min(dur, sIn + Math.max(1.5, step));
+    segments.push({
+      mediaId,
+      in: sIn,
+      out: sOut,
+      score: 0.12,
+      motion: 0.25,
+      sharpness: 0.3,
+      blurPenalty: 0.6,
+      exposureQuality: 0.7,
+      actionIntensity: 0.25,
+      temporalStability: 0.5,
+      audioEnergy: 0.2,
+      faceScore: 0,
+      handScore: 0,
+      handVelocityScore: 0,
+      brightness: 0.5,
+      colorfulness: 0.3,
+      containsTransition: false,
+      overallQuality: 0.15,
+      fallback: true,
+    });
+  }
+  const last = segments[segments.length - 1];
+  if (last && last.out < dur - 0.5) {
+    segments.push({
+      ...last,
+      in: Math.max(0, dur - Math.max(1.5, step)),
+      out: dur,
+    });
+  }
+  return segments;
+}
+
 export function computeVisionSampleIndices(frameCount: number, maxCalls: number = 8): number[] {
   if (frameCount <= 0 || maxCalls <= 0) return [];
   const stride = Math.max(1, Math.ceil(frameCount / maxCalls));
@@ -332,6 +378,11 @@ async function analyzeVideoAdvanced(
       reduceSparseForScan
     );
 
+    // Hard overall budget in addition to the idle watchdog: repeated slow
+    // seeks must never keep the montage stuck at the same percentage.
+    const hardBudgetMs = Math.min(22000, 5000 + sampleTimes.length * 550);
+    const hardDeadlineMs = analysisStartMs + hardBudgetMs;
+
     // Candidate segment windows across the video
     const segStep = coarseSampling ? 3.0 : Math.max(1.2, segmentSec);
     const candidateCount = Math.max(1, Math.floor(duration / segStep));
@@ -351,6 +402,7 @@ async function analyzeVideoAdvanced(
     const visionPromises: Promise<{ time: number; analysis: VisionFrameAnalysis } | null>[] = [];
     let isCleanedUp = false;
     let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
     let stepTimer: ReturnType<typeof setTimeout> | null = null;
     const WATCHDOG_IDLE_MS = 12000;
 
@@ -359,6 +411,7 @@ async function analyzeVideoAdvanced(
       if (safetyTimer) {
         clearTimeout(safetyTimer);
       }
+      const remainingHardMs = Math.max(200, hardDeadlineMs - performance.now());
       safetyTimer = setTimeout(() => {
         if (!isCleanedUp) {
           cleanup();
@@ -366,7 +419,7 @@ async function analyzeVideoAdvanced(
           visionPromises.length = 0;
           resolve(buildFallbackSegments());
         }
-      }, timeoutMs);
+      }, Math.min(timeoutMs, remainingHardMs));
     };
 
     const cleanup = () => {
@@ -375,6 +428,10 @@ async function analyzeVideoAdvanced(
       if (safetyTimer) {
         clearTimeout(safetyTimer);
         safetyTimer = null;
+      }
+      if (hardTimer) {
+        clearTimeout(hardTimer);
+        hardTimer = null;
       }
       if (stepTimer) {
         clearTimeout(stepTimer);
@@ -462,13 +519,26 @@ async function analyzeVideoAdvanced(
             // Concurrently calculate batch audio energies, worker results & vision detections
             const neutralAudio = segmentTimes.map(() => 0.5);
             const [workerResults, audioEnergies, visionResults] = await Promise.all([
-              workerMgr.analyzeFrames(extractedFrames, segmentTimes),
+              withTimeout<WorkerSegmentResult[] | null>(
+                workerMgr.analyzeFrames(extractedFrames, segmentTimes),
+                Math.min(18000, 6000 + 300 * extractedFrames.length),
+                null
+              ).then((res) => {
+                if (!res) throw new Error("Video frame analysis timed out");
+                return res;
+              }),
               // Decoding a full video through AudioContext is expensive and can
               // stall for seconds (or fail on unsupported audio codecs). Per-clip
               // audio energy carries only a 0.10 score weight, so it is bounded
               // and falls back to neutral instead of blocking the montage.
               withTimeout(calculateSegmentAudioEnergiesBatch(url, segmentTimes), 2500, neutralAudio),
-              Promise.all(visionPromises)
+              // MediaPipe face/hand detection is optional weighting; never let a
+              // stalled native call hold the whole analysis hostage.
+              withTimeout(
+                Promise.all(visionPromises),
+                6000,
+                [] as Array<{ time: number; analysis: VisionFrameAnalysis } | null>
+              )
             ]);
 
             const isMediaPipeEngine = getVisionAnalysisStatus().lastEngineUsed === "mediapipe";
@@ -653,6 +723,14 @@ async function analyzeVideoAdvanced(
     v.addEventListener("loadedmetadata", onLoadedMetadata);
     v.addEventListener("seeked", onSeeked);
     v.addEventListener("error", onError);
+
+    hardTimer = setTimeout(() => {
+      if (isCleanedUp) return;
+      cleanup();
+      extractedFrames.length = 0;
+      visionPromises.length = 0;
+      resolve(buildFallbackSegments());
+    }, hardBudgetMs);
 
     resetWatchdog();
 
@@ -1340,12 +1418,37 @@ export async function runSmartBeatMontage({
       ? audioAnalysis
       : null;
   if (!computedAudioAnalysis && audioTrackUrl) {
+    onProgress?.({
+      clipIndex: 0,
+      totalClips: validMedia.length,
+      percent: 6,
+      messageAr: "تحليل إيقاع الموسيقى...",
+      messageEn: "Analyzing the music beat...",
+    });
     try {
-      const analyzed = await analyzeAudioTrack(audioTrackUrl, { signal: activeSignal });
+      const analyzed = await withTimeout(
+        analyzeAudioTrack(audioTrackUrl, {
+          signal: activeSignal,
+          onProgress: (p) => {
+            const percent = Math.min(9, 5 + Math.round((Math.max(0, Math.min(100, p)) / 100) * 4));
+            onProgress?.({
+              clipIndex: 0,
+              totalClips: validMedia.length,
+              percent,
+              messageAr: `تحليل إيقاع الموسيقى (${Math.round(p)}%)...`,
+              messageEn: `Analyzing the music beat (${Math.round(p)}%)...`,
+            });
+          },
+        }),
+        25000,
+        null
+      );
+      if (activeSignal.aborted) throw new Error("Smart cut aborted");
       if (analyzed && analyzed.beats && analyzed.beats.length > 0) {
         computedAudioAnalysis = analyzed;
       }
-    } catch {
+    } catch (err) {
+      if ((err as Error)?.message === "Smart cut aborted") throw err;
       computedAudioAnalysis = null;
     }
   }
@@ -1395,37 +1498,17 @@ export async function runSmartBeatMontage({
           shouldRunDenseScan && canRunVideoInterestScan(interestScanOptions?.decoderFactory);
         const sparseProgressScale = shouldRunDenseScan ? 0.55 : 1.0;
 
-        let segs = await analyzeVideoAdvanced(
-          m.url, 
-          segLen, 
-          m.duration, 
-          fastMode,
-          isLongFootage,
-          activeSignal,
-          (fraction) => {
-            const currentP =
-              baseProgress + Math.round(fraction * sparseProgressScale * (65 / totalCount));
-            onProgress?.({
-              clipIndex: mIdx + 1,
-              totalClips: totalCount,
-              percent: Math.min(80, currentP),
-              messageAr: `تحليل المقطع ${mIdx + 1} من ${totalCount} (${Math.round(currentP)}%)...`,
-              messageEn: `Analyzing clip ${mIdx + 1} of ${totalCount} (${Math.round(currentP)}%)...`,
-            });
-          },
-          willReduceSparse
-        );
-
-        let scanResult: VideoInterestScanResult | null = null;
-        if (shouldRunDenseScan) {
-          scanResult = await scanVideoInterest(m.file || m.url, m.duration, {
-            bucketSec: 0.4,
-            ...interestScanOptions,
-            signal: activeSignal,
-            onProgress: (scanFraction) => {
-              const combinedFrac =
-                sparseProgressScale + (1 - sparseProgressScale) * scanFraction;
-              const currentP = baseProgress + Math.round(combinedFrac * (65 / totalCount));
+        let segs = await withTimeout(
+          analyzeVideoAdvanced(
+            m.url, 
+            segLen, 
+            m.duration, 
+            fastMode,
+            isLongFootage,
+            activeSignal,
+            (fraction) => {
+              const currentP =
+                baseProgress + Math.round(fraction * sparseProgressScale * (65 / totalCount));
               onProgress?.({
                 clipIndex: mIdx + 1,
                 totalClips: totalCount,
@@ -1434,7 +1517,43 @@ export async function runSmartBeatMontage({
                 messageEn: `Analyzing clip ${mIdx + 1} of ${totalCount} (${Math.round(currentP)}%)...`,
               });
             },
-          });
+            willReduceSparse
+          ),
+          // analyzeVideoAdvanced caps itself at ~22s; this outer guard catches a
+          // wedged decoder/seek path and hands back coarse fallback segments.
+          25000,
+          buildFallbackSegmentsForMedia(m.id, m.duration, segLen)
+        );
+
+        if (activeSignal.aborted) throw new Error("Smart cut aborted");
+
+        let scanResult: VideoInterestScanResult | null = null;
+        if (shouldRunDenseScan) {
+          const scanBudgetMs =
+            interestScanOptions?.maxScanMs ??
+            Math.min(18000, Math.max(6000, m.duration * 180));
+          scanResult = await withTimeout(
+            scanVideoInterest(m.file || m.url, m.duration, {
+              bucketSec: 0.4,
+              ...interestScanOptions,
+              maxScanMs: scanBudgetMs,
+              signal: activeSignal,
+              onProgress: (scanFraction) => {
+                const combinedFrac =
+                  sparseProgressScale + (1 - sparseProgressScale) * scanFraction;
+                const currentP = baseProgress + Math.round(combinedFrac * (65 / totalCount));
+                onProgress?.({
+                  clipIndex: mIdx + 1,
+                  totalClips: totalCount,
+                  percent: Math.min(80, currentP),
+                  messageAr: `تحليل المقطع ${mIdx + 1} من ${totalCount} (${Math.round(currentP)}%)...`,
+                  messageEn: `Analyzing clip ${mIdx + 1} of ${totalCount} (${Math.round(currentP)}%)...`,
+                });
+              },
+            }),
+            scanBudgetMs + 2500,
+            null
+          );
 
           if (activeSignal.aborted) throw new Error("Smart cut aborted");
 
