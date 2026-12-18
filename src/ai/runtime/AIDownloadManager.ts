@@ -36,21 +36,31 @@ export class AIDownloadManager {
 
     if (info.status === "verified") return true;
 
+    if (typeof downloaderFn !== "function") {
+      info.status = "error";
+      info.error = "No local loader was provided for this model";
+      this.notify(modelId);
+      return false;
+    }
+
     info.status = "downloading";
     info.percentage = 0;
+    info.error = undefined;
     this.notify(modelId);
 
     try {
-      if (downloaderFn) {
-        await downloaderFn((percent) => {
-          if (info) {
-            info.percentage = Math.round(percent);
-            this.notify(modelId);
-          }
-        });
-      } else {
-        // Simulated verified load for registered local assets
-        info.percentage = 100;
+      const ok = await downloaderFn((percent) => {
+        if (info) {
+          info.percentage = Math.max(0, Math.min(100, Math.round(percent)));
+          this.notify(modelId);
+        }
+      });
+
+      if (ok !== true) {
+        info.status = "error";
+        info.error = "The local model loader reported failure";
+        this.notify(modelId);
+        return false;
       }
 
       info.status = "verified";

@@ -7,16 +7,7 @@
  * Initialize performance monitoring and optimizations
  */
 export const initializePerformanceOptimizations = () => {
-  // 1. Enable Resource Hints
-  if (typeof document !== 'undefined') {
-    // Preconnect to CDN for faster resource loading
-    const link = document.createElement('link');
-    link.rel = 'preconnect';
-    link.href = 'https://fonts.googleapis.com';
-    document.head.appendChild(link);
-  }
-
-  // 2. Service Worker Caching Strategy
+  // 1. Service Worker Caching Strategy
   try {
     if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
       navigator.serviceWorker.ready.then((registration) => {

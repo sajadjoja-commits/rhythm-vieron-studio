@@ -105,7 +105,7 @@ export class AIService {
       description: "Classical algorithmic sub-pixel edge synthesis and directional Laplacian filter (Non-neural)",
     });
 
-    // TIER 2: Optional (Large, downloaded on-demand and cached in app storage)
+    // TIER 2: Optional (Large, bundled or cached in app storage)
     this.modelCatalog.set("whisper-base-ggml", {
       id: "whisper-base-ggml",
       name: "Whisper Base (whisper.cpp GGML)",
@@ -127,22 +127,7 @@ export class AIService {
       sizeBytes: 176200000, // ~176MB
       quantized: true,
       quantizationType: "INT8",
-      remoteUrls: [
-        "https://huggingface.co/kn4666/bria-rmbg-2.0-web/resolve/main/onnx/model_quantized.onnx",
-      ],
       description: "Full resolution alpha matting with edge refinement",
-    });
-
-    // TIER 3: Experimental / Remote Cloud
-    this.modelCatalog.set("whisper-large-v3-remote", {
-      id: "whisper-large-v3-remote",
-      name: "Whisper Large v3 (Cloud Accelerated)",
-      version: "3.0.0",
-      tier: "TIER_3_EXPERIMENTAL",
-      framework: "whisper.cpp",
-      sizeBytes: 0,
-      quantized: false,
-      description: "Remote cloud speech recognition for complex multilingual media",
     });
   }
 

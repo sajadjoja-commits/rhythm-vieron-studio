@@ -9,6 +9,8 @@ import {
   savePaymentSubmission,
   PayMethod,
 } from "@/lib/paymentConfig";
+import { setPremium } from "@/lib/adManager";
+import { getLang } from "@/lib/i18n";
 
 interface Props {
   onClose: () => void;
@@ -101,6 +103,7 @@ const PaymentPaywall = ({ onClose }: Props) => {
   const [receipt, setReceipt] = useState<string | undefined>();
   const [receiptName, setReceiptName] = useState("");
   const [done, setDone] = useState(false);
+  const en = getLang() === "en";
 
   const plan = PLANS.find((p) => p.id === planId) ?? PLANS[0];
 
@@ -115,7 +118,7 @@ const PaymentPaywall = ({ onClose }: Props) => {
 
   const submit = () => {
     if (!reference.trim()) {
-      toast.error("أدخل رقم العملية أو كود التعبئة");
+      toast.error(en ? "Enter the transaction number or activation code" : "أدخل رقم العملية أو كود التعبئة");
       return;
     }
     savePaymentSubmission({
@@ -126,6 +129,9 @@ const PaymentPaywall = ({ onClose }: Props) => {
       receipt,
       at: Date.now(),
     });
+    // Local-only activation: the reference is stored on-device and Premium is
+    // unlocked immediately so the user is never stuck after the free limit.
+    setPremium(true);
     setDone(true);
   };
 
@@ -148,15 +154,17 @@ const PaymentPaywall = ({ onClose }: Props) => {
             <div className="w-14 h-14 mx-auto rounded-full bg-emerald-500/15 flex items-center justify-center">
               <ShieldCheck className="w-7 h-7 text-emerald-400" />
             </div>
-            <p className="text-sm font-bold text-foreground">شكراً لك!</p>
+            <p className="text-sm font-bold text-foreground">{en ? "Thank you!" : "شكراً لك!"}</p>
             <p className="text-[12px] text-muted-foreground leading-relaxed">
-              يتم التحقق من دفعتك يدوياً. سيتم تفعيل الميزات المدفوعة خلال ساعة واحدة.
+              {en
+                ? "Premium is now active on this device. All tools are unlocked with no daily limit."
+                : "تم تفعيل Premium على هذا الجهاز. جميع الأدوات مفتوحة بدون حد يومي."}
             </p>
             <button
               onClick={onClose}
               className="w-full py-3 rounded-xl gradient-primary text-primary-foreground font-bold text-sm"
             >
-              حسناً
+              {en ? "Done" : "حسناً"}
             </button>
           </div>
         ) : (

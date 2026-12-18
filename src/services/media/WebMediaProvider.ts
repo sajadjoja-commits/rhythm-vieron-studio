@@ -347,6 +347,7 @@ export class WebMediaProvider implements MediaProvider {
       url = source;
     }
 
+    let decodeError = "";
     try {
       if (typeof window !== "undefined" && (window.AudioContext || (window as any).webkitAudioContext)) {
         try {
@@ -383,29 +384,28 @@ export class WebMediaProvider implements MediaProvider {
             channels: audioBuffer.numberOfChannels,
             fromCache: false,
           };
-        } catch {
-          // fallback to simulated peaks
+        } catch (err: any) {
+          decodeError = err?.message || "Audio decoding failed";
         }
+      } else {
+        decodeError = "Web Audio API is unavailable on this device";
       }
-
-      // Fallback: Generate pseudo-normalized waveform
-      const fakePeaks: number[] = [];
-      for (let i = 0; i < samplesCount; i++) {
-        fakePeaks.push(Math.sin((i / samplesCount) * Math.PI) * 0.7 + 0.1);
-      }
-      return {
-        success: true,
-        peaks: fakePeaks,
-        duration: 10,
-        sampleRate: 44100,
-        channels: 2,
-        fromCache: false,
-      };
     } finally {
       if (isTemp) {
         URL.revokeObjectURL(url);
       }
     }
+
+    // Never fabricate a waveform: report the real failure.
+    return {
+      success: false,
+      peaks: [],
+      duration: 0,
+      sampleRate: 0,
+      channels: 0,
+      fromCache: false,
+      error: decodeError || "Unable to decode audio for waveform generation",
+    };
   }
 
   public async generateProxy(

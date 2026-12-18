@@ -135,7 +135,7 @@ async function getLocalTranscriber(
 
   // Candidates for local model bundled inside the application
   const candidateModels = Array.from(
-    new Set([preferredModel, "whisper-tiny", "whisper-base"])
+    new Set([preferredModel, "whisper-tiny"])
   ).filter(Boolean) as string[];
 
   let loadedTranscriber: any = null;

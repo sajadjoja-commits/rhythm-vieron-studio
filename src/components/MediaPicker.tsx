@@ -4,8 +4,11 @@ import { getNativeMediaPlugin } from "@/services/nativeMediaPlugin";
 import { useMedia } from "@/context/MediaContext";
 import { toast } from "sonner";
 import { getLang } from "@/lib/i18n";
+import { matchesAccept } from "@/lib/mediaValidation";
 
 const VireonMedia = getNativeMediaPlugin();
+
+const L = (ar: string, en: string) => (getLang() === "en" ? en : ar);
 
 export interface MediaPickerProps {
   accept?: "video" | "image" | "both";
@@ -32,6 +35,7 @@ export const MediaPicker = ({
 }: MediaPickerProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const pickingRef = useRef(false);
   const { addFiles, createNewProjectWithFiles } = useMedia();
   const inputId = useId();
 
@@ -47,23 +51,36 @@ export const MediaPicker = ({
     accept === "video" ? "video/*" : accept === "image" ? "image/*" : "image/*,video/*";
 
   const handleFiles = async (files: FileList | File[]) => {
+    const valid = Array.from(files).filter((f) => matchesAccept(f, accept));
+    if (valid.length === 0) {
+      toast.error(L("الرجاء اختيار ملفات فيديو أو صور صالحة", "Please select valid video or image files"));
+      return;
+    }
     try {
       let items;
       if (isNewProject) {
-        items = await createNewProjectWithFiles(files);
+        items = await createNewProjectWithFiles(valid);
       } else {
-        items = await addFiles(files);
+        items = await addFiles(valid);
       }
       if (items && items.length > 0) {
         onPicked?.();
       }
     } catch (err) {
       console.error("[MediaPicker] Error handling media files:", err);
+      toast.error(L("تعذر إضافة الملفات المختارة، حاول مرة أخرى", "Could not add the selected files. Please try again."));
     }
+  };
+
+  const openHiddenInput = () => {
+    if (!inputRef.current) return;
+    inputRef.current.value = "";
+    inputRef.current.click();
   };
 
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (pickingRef.current) return;
 
     try {
       onBeforePick?.();
@@ -71,73 +88,95 @@ export const MediaPicker = ({
       console.warn("onBeforePick error:", err);
     }
 
-    let isHandled = false;
-    const fallback = () => {
-      if (isHandled) return;
-      isHandled = true;
-      if (inputRef.current) {
-        inputRef.current.value = "";
-        inputRef.current.click();
-      }
-    };
+    if (!Capacitor.isNativePlatform()) {
+      openHiddenInput();
+      return;
+    }
 
-    if (Capacitor.isNativePlatform()) {
-      const timeoutId = setTimeout(fallback, 1500);
+    pickingRef.current = true;
+    try {
+      let method = "pickImage";
+      if (accept === "video") method = "pickVideo";
+      else if (accept === "both") method = "pickMedia";
+
+      let result: any = null;
       try {
-        let method = "pickImage";
-        if (accept === "video") method = "pickVideo";
-        else if (accept === "both") method = "pickMedia";
-
-        const result = await VireonMedia[method]({ multiple }).catch((e: any) => {
-          console.warn("[MediaPicker] Native call failed:", e);
-          return null;
-        });
-
-        clearTimeout(timeoutId);
-        if (isHandled) return;
-
-        if (result && result.success && result.files && result.files.length > 0) {
-          isHandled = true;
-          const pickedFiles: File[] = [];
-          for (const fileInfo of result.files) {
-            try {
-              if (process.env.NODE_ENV !== "production") {
-                if (import.meta.env.DEV) console.debug("[MEDIA INPUT]: NATIVE_URI", {
-                  path: fileInfo.path,
-                  webPath: fileInfo.webPath,
-                  name: fileInfo.name,
-                  size: fileInfo.size,
-                });
-              }
-
-              // Zero-RAM handle: avoid loading huge video binary into JS heap
-              const emptyBlob = new Blob([], { type: fileInfo.mimeType || "video/mp4" });
-              const fileObj = new File([emptyBlob], fileInfo.name || "media", {
-                type: fileInfo.mimeType || "video/mp4",
-              });
-              Object.defineProperty(fileObj, "size", { value: fileInfo.size || 0, writable: false });
-              Object.defineProperty(fileObj, "nativePath", { value: fileInfo.path, writable: false });
-              Object.defineProperty(fileObj, "nativeUri", { value: fileInfo.webPath, writable: false });
-              pickedFiles.push(fileObj);
-            } catch (e) {
-              console.warn("[MediaPicker] File handle creation error:", e);
-            }
-          }
-
-          if (pickedFiles.length > 0) {
-            await handleFiles(pickedFiles);
-            return;
-          }
-        } else if (result && result.success === false && result.message === "CANCELLED") {
-           isHandled = true;
-           return;
-        }
+        result = await VireonMedia[method]({ multiple });
       } catch (err) {
-        console.error("[MediaPicker] Native error:", err);
+        console.warn("[MediaPicker] Native call failed:", err);
+        toast.error(L("تعذر فتح منتقي الوسائط، جرب مرة أخرى", "Could not open the media picker. Please try again."));
+        openHiddenInput();
+        return;
       }
-      fallback();
-    } else {
-      fallback();
+
+      if (!result) {
+        toast.error(L("تعذر فتح منتقي الوسائط، جرب مرة أخرى", "Could not open the media picker. Please try again."));
+        openHiddenInput();
+        return;
+      }
+
+      if (result.success === false) {
+        const msg = String(result.message || "");
+        if (msg === "CANCELLED" || msg === "CANCELED" || msg.toUpperCase().includes("CANCEL")) {
+          return;
+        }
+        toast.error(
+          msg
+            ? L(`تعذر اختيار الملفات: ${msg}`, `Could not pick files: ${msg}`)
+            : L("تعذر اختيار الملفات، جرب مرة أخرى", "Could not pick files. Please try again.")
+        );
+        return;
+      }
+
+      const resultFiles: any[] = Array.isArray(result.files) ? result.files : [];
+      if (resultFiles.length === 0) {
+        toast.error(L("لم يتم اختيار أي ملفات", "No files were selected"));
+        return;
+      }
+
+      const pickedFiles: File[] = [];
+      for (const fileInfo of resultFiles) {
+        try {
+          if (import.meta.env.DEV) {
+            console.debug("[MEDIA INPUT]: NATIVE_URI", {
+              path: fileInfo.path,
+              webPath: fileInfo.webPath,
+              name: fileInfo.name,
+              size: fileInfo.size,
+            });
+          }
+
+          // Zero-RAM handle: avoid loading huge video binary into JS heap
+          const emptyBlob = new Blob([], { type: fileInfo.mimeType || "" });
+          const fileObj = new File([emptyBlob], fileInfo.name || "media", {
+            type: fileInfo.mimeType || "",
+          });
+          Object.defineProperty(fileObj, "size", { value: fileInfo.size || 0, writable: false });
+          Object.defineProperty(fileObj, "nativePath", { value: fileInfo.path, writable: false });
+          Object.defineProperty(fileObj, "nativeUri", { value: fileInfo.webPath, writable: false });
+          pickedFiles.push(fileObj);
+        } catch (err) {
+          console.warn("[MediaPicker] File handle creation error:", err);
+        }
+      }
+
+      const validFiles = pickedFiles.filter((f) => matchesAccept(f, accept));
+      if (validFiles.length === 0) {
+        toast.error(
+          L(
+            "الملفات المختارة غير مدعومة. اختر صوراً أو فيديوهات فقط",
+            "The selected files are not supported. Choose photos or videos only"
+          )
+        );
+        return;
+      }
+      if (validFiles.length < pickedFiles.length) {
+        toast.error(L("تم تجاهل الملفات غير المدعومة", "Unsupported files were ignored"));
+      }
+
+      await handleFiles(validFiles);
+    } finally {
+      pickingRef.current = false;
     }
   };
 

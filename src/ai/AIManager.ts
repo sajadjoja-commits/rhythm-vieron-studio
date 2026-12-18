@@ -18,9 +18,7 @@ import {
   TranslationResult,
 } from "./types/ai";
 
-// Providers
-import { GroqProvider } from "./providers/remote/GroqProvider";
-import { GeminiProvider } from "./providers/remote/GeminiProvider";
+// Providers (100% local/offline)
 import { LocalAudioFilter } from "./providers/local/LocalAudioFilter";
 import { LocalImageProcessor } from "./providers/local/LocalImageProcessor";
 import { LocalVideoProcessor } from "./providers/local/LocalVideoProcessor";
@@ -68,14 +66,10 @@ export class AIManager {
     if (this.defaultProvidersRegistered) return;
     this.defaultProvidersRegistered = true;
 
-    const groq = new GroqProvider(this.keyManager);
-    const gemini = new GeminiProvider(this.keyManager);
     const localAudio = new LocalAudioFilter(this.modelLoader);
     const localImage = new LocalImageProcessor(this.modelLoader);
     const localVideo = new LocalVideoProcessor(this.modelLoader);
 
-    this.registerProvider(groq);
-    this.registerProvider(gemini);
     this.registerProvider(localAudio);
     this.registerProvider(localImage);
     this.registerProvider(localVideo);

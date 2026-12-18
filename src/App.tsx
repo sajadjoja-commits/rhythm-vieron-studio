@@ -10,34 +10,8 @@ import { AdGateProvider } from "./context/AdGateContext";
 import InstallPrompt from "./components/InstallPrompt";
 import NativeChrome from "./components/NativeChrome";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { useEffect } from "react";
-import { webUpdateService } from "@/services/ota";
-import buildInfo from "@/build_info.json";
 
 const queryClient = new QueryClient();
-
-function OtaLifecycleManager() {
-  useEffect(() => {
-    // For deterministic APK packaging, OTA is strictly disabled while the app
-    // ships a self-contained web bundle (no native VireonOTA engine is wired).
-    const packaging = String((buildInfo as any).packaging || "");
-    if (packaging.endsWith("_BUNDLED") && (buildInfo as any).ota === false) {
-      return;
-    }
-
-    // 1. Notify native engine that React has mounted and hydrated successfully
-    webUpdateService.notifyStartupSuccess();
-
-    // 2. Non-blocking asynchronous update check after app startup
-    const timer = setTimeout(() => {
-      webUpdateService.checkForUpdate().catch(() => {});
-    }, 4000);
-
-    return () => clearTimeout(timer);
-  }, []);
-
-  return null;
-}
 
 const App = () => (
   <ErrorBoundary>
@@ -46,7 +20,6 @@ const App = () => (
         <Toaster />
         <Sonner />
         <NativeChrome />
-        <OtaLifecycleManager />
         <MediaProvider>
           <AdGateProvider>
             <BrowserRouter>

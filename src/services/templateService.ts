@@ -232,9 +232,6 @@ export async function publishTemplate(
   return { ...template, template, saved: true };
 }
 
-/** @deprecated kept as an alias so older imports keep working. */
-export const publishTemplateToSupabase = publishTemplate;
-
 export async function fetchPublishedTemplates(): Promise<PublishedTemplate[]> {
   await migrateLegacyTemplates();
   try {

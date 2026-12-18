@@ -87,19 +87,14 @@ export class VideoSegmentationEngine {
     if (this.inferenceCtx) {
       this.inferenceCtx.drawImage(source, 0, 0, this.INFERENCE_WIDTH, this.INFERENCE_HEIGHT);
     }
-    const result = segmenter.segment(canvas as any);
 
-    const activePolicy = policy || this.cachedOrientationPolicy || {
-      personMaskIndex: 1,
-      useCategoryMask: false,
-      invertConfidence: false,
-      stats: {
-        min: 0, max: 1, mean: 0.5, foregroundPercentage: 30, backgroundPercentage: 70,
-        transparentPercentage: 70, centerForegroundRatio: 0.7, edgeForegroundRatio: 0.1,
-        detectionConfidence: 0.9, foregroundPixelCount: 19660, backgroundPixelCount: 45876,
-        alphaRatio: 0.3, isValid: true,
-      }
-    };
+    // Require an explicit or calibrated orientation policy; never invent stats.
+    const activePolicy =
+      policy ||
+      this.cachedOrientationPolicy ||
+      (await this.calibrateOrientation(canvas as HTMLCanvasElement | OffscreenCanvas));
+
+    const result = segmenter.segment(canvas as any);
 
     const maskInfo = this.extractPersonMaskData(
       result,

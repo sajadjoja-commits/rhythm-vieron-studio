@@ -36,7 +36,6 @@ export interface AudioModelManifest {
   description: string;
   capabilities: AudioAITaskType[];
   isLocal: boolean;
-  requiredApi?: "groq" | "elevenlabs";
 }
 
 export type AudioJobStatus =

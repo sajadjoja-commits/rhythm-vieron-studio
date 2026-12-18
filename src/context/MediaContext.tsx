@@ -8,6 +8,16 @@ import { mediaService } from "@/services/media";
 import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryService";
 import { buildSmartTemplateStyle } from "@/lib/smartTemplates";
 import { STORE_PROJECTS, STORE_FILES, idbPut, idbGet, idbAll, idbDel } from "@/lib/idbStore";
+import { isValidMediaFile } from "@/lib/mediaValidation";
+import {
+  deleteProjectForever,
+  duplicateProjectRecord,
+  listTrashRecords,
+  moveProjectToTrash,
+  purgeExpiredTrash,
+  renameProjectRecord,
+  restoreProjectFromTrash,
+} from "@/lib/projectTrash";
 import { selectProjectOriginals } from "@/lib/projectOriginals";
 import type { WordAnimationConfig, CharacterAnimationConfig } from "@/types/textTemplate";
 import { clearLaunchParams, readLaunchRequest } from "@/lib/native/launchProject";
@@ -34,6 +44,9 @@ export type {
   TransitionType,
 } from "@/core/media/types";
 export type { ExportPreset, ProjectMeta } from "@/core/projects/types";
+export interface TrashedProject extends ProjectMeta {
+  trashedAt: number;
+}
 export { clipTimelineLen, clipSpeedAtTimeline, clipSourceOffsetAtTimeline, hasSpeedCurve, interpolateKeyframes } from "@/core/media/timeline";
 
 export type CaptionAnimation = "none" | "fade" | "slide-up" | "slide-down" | "pop" | "typewriter" | "bounce" | "glitch" | "zoom-fade" | "scale-up" | "rotate-in" | "blur-in" | "elastic-drop" | "swing-in" | "reveal-left" | "reveal-right" | "heartbeat" | "neon-flicker" | "3d-flip" | "wave-bounce" | "curtain-reveal" | "shatter-pop";
@@ -309,6 +322,12 @@ interface MediaContextType {
   createNewProjectWithFiles: (files: FileList | File[]) => Promise<MediaItem[]>;
   loadProject: (id: string) => Promise<boolean>;
   listProjects: () => Promise<ProjectMeta[]>; deleteProject: (id: string) => Promise<void>;
+  trashProject: (id: string) => Promise<boolean>;
+  listTrash: () => Promise<TrashedProject[]>;
+  restoreTrash: (id: string) => Promise<boolean>;
+  deleteTrashForever: (id: string) => Promise<boolean>;
+  duplicateProject: (id: string) => Promise<string | null>;
+  renameProject: (id: string, name: string) => Promise<boolean>;
   totalDuration: number; getMediaById: (id: string) => MediaItem | undefined;
   resolveTimelineTime: (t: number) => { clip: Clip; clipIndex: number; mediaTime: number; clipStart: number } | null;
   splitClipsAtBeats: (beats: number[]) => void;
@@ -480,6 +499,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const hydratedRef = useRef(false);
   const storedFileKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    void purgeExpiredTrash();
+  }, []);
 
   const mediaRef = useRef<MediaItem[]>(media);
   mediaRef.current = media;
@@ -710,13 +733,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
     const arr = Array.from(files);
-    const isValidMediaFile = (f: File) => {
-      if (f.type && (f.type.startsWith("video/") || f.type.startsWith("image/"))) return true;
-      const name = (f.name || "").toLowerCase();
-      return /\.(mp4|mov|avi|m4v|webm|mkv|3gp|jpg|jpeg|png|gif|webp|heic|bmp|tiff)$/i.test(name);
-    };
-
-    const valid = arr.filter(isValidMediaFile);
+    const valid = arr.filter((f) => isValidMediaFile(f));
     if (valid.length === 0) { toast.error(t("toast.selectValidFiles")); return []; }
 
     const items: MediaItem[] = valid.map((file) => {
@@ -1130,8 +1147,13 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   }, [resetHistory]);
 
   const createNewProjectWithFiles = useCallback(async (files: FileList | File[]) => {
+    const valid = Array.from(files).filter((f) => isValidMediaFile(f));
+    if (valid.length === 0) {
+      toast.error(t("toast.selectValidFiles"));
+      return [];
+    }
     newProject();
-    return await addFiles(files);
+    return await addFiles(valid);
   }, [newProject, addFiles]);
 
   const loadProject = useCallback(async (id: string) => {
@@ -1251,6 +1273,124 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     toast.success(t("toast.projectDeleted"));
   }, []);
 
+  const trashProject = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const isActive = id === projectId;
+      const ok = await moveProjectToTrash(id);
+      if (!ok) {
+        toast.error(getLang() === "en" ? "Project not found" : "لم يتم العثور على المشروع");
+        return false;
+      }
+      await removeNativeProject(id);
+      if (isActive) newProject();
+      toast.success(getLang() === "en" ? "Moved to trash" : "تم النقل إلى سلة المهملات");
+      return true;
+    } catch (err) {
+      console.error("[MediaContext] trashProject failed:", err);
+      toast.error(getLang() === "en" ? "Could not move project to trash" : "تعذر نقل المشروع إلى سلة المهملات");
+      return false;
+    }
+  }, [projectId, newProject]);
+
+  const listTrash = useCallback(async (): Promise<TrashedProject[]> => {
+    const records = await listTrashRecords();
+    return records.map((rec) => {
+      const raw = rec.project || {};
+      const meta = projectMetaFromRecord(raw);
+      const clipsDuration = (raw.clips || []).reduce(
+        (acc: number, c: any) => acc + clipTimelineLen(c),
+        0
+      );
+      return {
+        id: rec.id,
+        name: raw.name || meta?.name || "Untitled",
+        updatedAt: raw.updatedAt || rec.trashedAt,
+        duration: meta?.duration ?? clipsDuration,
+        preset: (raw.exportPreset as ExportPreset) || meta?.preset || "full",
+        coverImage: sanitizeCoverUrl(raw.coverImage || raw.cover_image),
+        trashedAt: rec.trashedAt,
+      };
+    });
+  }, []);
+
+  const restoreTrash = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const project = await restoreProjectFromTrash(id);
+      if (!project) {
+        toast.error(getLang() === "en" ? "Could not restore project" : "تعذر استعادة المشروع");
+        return false;
+      }
+      if (Capacitor.isNativePlatform()) {
+        const meta = projectMetaFromRecord(project);
+        if (meta) void upsertNativeProject(meta);
+      }
+      toast.success(getLang() === "en" ? "Project restored" : "تمت استعادة المشروع");
+      return true;
+    } catch (err) {
+      console.error("[MediaContext] restoreTrash failed:", err);
+      toast.error(getLang() === "en" ? "Could not restore project" : "تعذر استعادة المشروع");
+      return false;
+    }
+  }, []);
+
+  const deleteTrashForever = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const ok = await deleteProjectForever(id);
+      if (!ok) {
+        toast.error(getLang() === "en" ? "Could not delete project" : "تعذر حذف المشروع");
+        return false;
+      }
+      toast.success(getLang() === "en" ? "Deleted forever" : "تم الحذف نهائياً");
+      return true;
+    } catch (err) {
+      console.error("[MediaContext] deleteTrashForever failed:", err);
+      toast.error(getLang() === "en" ? "Could not delete project" : "تعذر حذف المشروع");
+      return false;
+    }
+  }, []);
+
+  const duplicateProject = useCallback(async (id: string): Promise<string | null> => {
+    try {
+      const copy = await duplicateProjectRecord(id, getLang() === "en" ? "Copy" : "نسخة");
+      if (!copy) {
+        toast.error(getLang() === "en" ? "Failed to duplicate project" : "تعذر تكرار المشروع");
+        return null;
+      }
+      if (Capacitor.isNativePlatform()) {
+        const meta = projectMetaFromRecord(copy);
+        if (meta) void upsertNativeProject(meta);
+      }
+      toast.success(getLang() === "en" ? "Project duplicated successfully" : "تم نسخ وتكرار المشروع بنجاح");
+      return copy.id as string;
+    } catch (err) {
+      console.error("[MediaContext] duplicateProject failed:", err);
+      toast.error(getLang() === "en" ? "Failed to duplicate project" : "فشل تكرار المشروع");
+      return null;
+    }
+  }, []);
+
+  const renameProject = useCallback(async (id: string, name: string): Promise<boolean> => {
+    const trimmed = String(name || "").trim();
+    if (!trimmed) return false;
+    try {
+      const updated = await renameProjectRecord(id, trimmed);
+      if (!updated) {
+        toast.error(getLang() === "en" ? "Failed to rename project" : "تعذر إعادة تسمية المشروع");
+        return false;
+      }
+      if (id === projectId) setProjectName(updated.name);
+      if (Capacitor.isNativePlatform()) {
+        const meta = projectMetaFromRecord(updated);
+        if (meta) void upsertNativeProject(meta);
+      }
+      return true;
+    } catch (err) {
+      console.error("[MediaContext] renameProject failed:", err);
+      toast.error(getLang() === "en" ? "Failed to rename project" : "تعذر إعادة تسمية المشروع");
+      return false;
+    }
+  }, [projectId]);
+
   const getMediaById = useCallback((id: string) => mediaRef.current.find((m) => m.id === id), []);
 
   const splitClipsAtBeats = useCallback((beats: number[]) => {
@@ -1362,6 +1502,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     addVfx, updateVfx, removeVfx,
     addOverlay, updateOverlay, removeOverlay,
     setExportPreset, setProjectName, newProject, createNewProjectWithFiles, loadProject, listProjects, deleteProject,
+    trashProject, listTrash, restoreTrash, deleteTrashForever, duplicateProject, renameProject,
     totalDuration, getMediaById, resolveTimelineTime, splitClipsAtBeats,
     applySmartTemplate, addFreezeFrameAt,
     undo, redo, canUndo, canRedo,
@@ -1378,6 +1519,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     addVfx, updateVfx, removeVfx,
     addOverlay, updateOverlay, removeOverlay,
     newProject, createNewProjectWithFiles, loadProject, listProjects, deleteProject,
+    trashProject, listTrash, restoreTrash, deleteTrashForever, duplicateProject, renameProject,
     totalDuration, getMediaById, resolveTimelineTime, splitClipsAtBeats,
     applySmartTemplate, addFreezeFrameAt,
     undo, redo, canUndo, canRedo, histVersion,

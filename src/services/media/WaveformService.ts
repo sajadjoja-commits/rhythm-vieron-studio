@@ -58,12 +58,14 @@ export class WaveformService {
       ...options,
     });
 
-    // 3. Store in memory cache
-    if (this.memoryCache.size >= this.maxCacheEntries) {
-      const oldest = this.memoryCache.keys().next().value;
-      if (oldest) this.memoryCache.delete(oldest);
+    // 3. Store only real, successful waveforms in memory cache
+    if (result?.success && result.peaks.length > 0) {
+      if (this.memoryCache.size >= this.maxCacheEntries) {
+        const oldest = this.memoryCache.keys().next().value;
+        if (oldest) this.memoryCache.delete(oldest);
+      }
+      this.memoryCache.set(cacheKey, result);
     }
-    this.memoryCache.set(cacheKey, result);
 
     return result;
   }

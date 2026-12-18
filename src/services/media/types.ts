@@ -79,6 +79,7 @@ export interface WaveformResult {
   sampleRate: number;
   channels: number;
   fromCache: boolean;
+  error?: string;
 }
 
 export interface ProxyOptions {

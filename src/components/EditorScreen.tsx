@@ -120,7 +120,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     };
   }, [isFullscreen]);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
-  const [mediaReady, setMediaReady] = useState(true);
+  const [mediaReady, setMediaReady] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   const overlayDragRef = useRef<{ id: string; startX: number; startY: number; ox: number; oy: number } | null>(null);
 
@@ -274,10 +274,6 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   const hasMedia = media.length > 0 && clips.length > 0;
   const resolved = resolveTimelineTime(currentTime);
   const activeMedia = resolved ? getMediaById(resolved.clip.mediaId) : null;
-
-  useEffect(() => {
-    setMediaError(false);
-  }, [activeMedia?.id]);
 
   const clipLocalTime = resolved ? currentTime - resolved.clipStart : 0;
 
@@ -746,6 +742,34 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
 
     return originalUrl;
   }, [clips, getMediaById, compareRaw]);
+
+  const activeClipId = resolved?.clip?.id;
+  const activePreviewUrl = activeMedia
+    ? activeMedia.type === "video"
+      ? resolvePreviewSource(activeClipId) || activeMedia.processedUrl || activeMedia.url
+      : activeMedia.url
+    : "";
+
+  // Reset preview readiness whenever the active clip/media/source changes so a
+  // new slot can never be revealed with a blank gray frame before it decodes.
+  useEffect(() => {
+    setMediaError(false);
+    if (!activeMedia) {
+      setMediaReady(false);
+      return;
+    }
+    setMediaReady(false);
+    if (activeMedia.type === "video" && activePreviewUrl) {
+      const el = activeSlotRef.current === 0 ? videoRefA.current : videoRefB.current;
+      const sameSource =
+        !!el &&
+        (el.src === activePreviewUrl ||
+          (!!el.currentSrc && el.currentSrc.includes(activePreviewUrl)));
+      if (el && sameSource && el.readyState >= 2) {
+        setMediaReady(true);
+      }
+    }
+  }, [activeClipId, activeMedia?.id, activeMedia?.type, activePreviewUrl]);
 
   // Preview background mode and custom color
   const [editorBgMode, setEditorBgMode] = useState<"checkerboard" | "black" | "green" | "white" | "custom">("checkerboard");
@@ -1255,7 +1279,6 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     const nextMedia = nextClip ? getMediaById(nextClip.mediaId) : null;
 
     if (activeMedia.type !== "video") {
-      setMediaReady(true);
       setMediaError(false);
       if (videoRefA.current) { try { videoRefA.current.pause(); } catch {} }
       if (videoRefB.current) { try { videoRefB.current.pause(); } catch {} }
@@ -1283,6 +1306,10 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
 
       setActiveSlot(newSlot);
       videoRef.current = standbyEl;
+      // The preloaded standby already holds a decoded frame in most cases;
+      // reveal it only when it really has current frame data.
+      setMediaError(false);
+      setMediaReady(standbyEl.readyState >= 2);
 
       // Active element audio setup
       standbyEl.muted = videoMuted;
@@ -1321,6 +1348,16 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         if (activeEl.src !== currentVideoUrl && currentVideoUrl) {
           activeEl.src = currentVideoUrl;
           activeEl.preload = "auto";
+        }
+        if (
+          currentVideoUrl &&
+          activeEl.readyState >= 2 &&
+          activeEl.videoWidth > 0 &&
+          (activeEl.src === currentVideoUrl ||
+            (!!activeEl.currentSrc && activeEl.currentSrc.includes(currentVideoUrl)))
+        ) {
+          setMediaReady(true);
+          setMediaError(false);
         }
         activeEl.muted = videoMuted;
         const targetVol = (videoVolume ?? 1) * (activeVolume ?? 1);
@@ -2205,10 +2242,10 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
                     onWheel={onPreviewWheel}
                   >
               {/* Blurred Mirror Background Layer for Social Media / YouTube framing */}
-              {fitMode === "blur" && activeMedia && (
+              {fitMode === "blur" && activeMedia && mediaReady && (
                 <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-50 scale-125 blur-xl select-none">
                   {activeMedia.type === "video" ? (
-                    <video src={activeMedia.url} className="w-full h-full object-cover" muted playsInline />
+                    <video src={activePreviewUrl || activeMedia.url} className="w-full h-full object-cover" muted playsInline />
                   ) : (
                     <img src={activeMedia.url} className="w-full h-full object-cover" alt="" />
                   )}
@@ -2256,15 +2293,13 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
                   }}
                   onLoadedMetadata={(e) => {
                     if (activeMedia?.type === "video" && activeSlot === 0) {
-                      setMediaReady(true);
-                      setMediaError(false);
                       autoDetectRatio(e.currentTarget.videoWidth, e.currentTarget.videoHeight);
                     }
                   }}
                   style={{
                     ...transitionStyle,
                     ...cropStyle,
-                    opacity: activeSlot === 0 && activeMedia?.type === "video" ? activeOpacity : 0,
+                    opacity: activeSlot === 0 && activeMedia?.type === "video" && mediaReady ? activeOpacity : 0,
                     pointerEvents: activeSlot === 0 ? "auto" : "none",
                     zIndex: activeSlot === 0 ? 2 : 1,
                     filter: [activeFilterStyle, activeVfxStyle.filter].filter(Boolean).join(" ") || undefined,
@@ -2308,15 +2343,13 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
                   }}
                   onLoadedMetadata={(e) => {
                     if (activeMedia?.type === "video" && activeSlot === 1) {
-                      setMediaReady(true);
-                      setMediaError(false);
                       autoDetectRatio(e.currentTarget.videoWidth, e.currentTarget.videoHeight);
                     }
                   }}
                   style={{
                     ...transitionStyle,
                     ...cropStyle,
-                    opacity: activeSlot === 1 && activeMedia?.type === "video" ? activeOpacity : 0,
+                    opacity: activeSlot === 1 && activeMedia?.type === "video" && mediaReady ? activeOpacity : 0,
                     pointerEvents: activeSlot === 1 ? "auto" : "none",
                     zIndex: activeSlot === 1 ? 2 : 1,
                     filter: [activeFilterStyle, activeVfxStyle.filter].filter(Boolean).join(" ") || undefined,
@@ -2328,7 +2361,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
                 />
 
                 {activeMedia?.type === "image" ? (
-                  <img src={activeMedia.url} alt={activeMedia.name} className={`absolute inset-0 w-full h-full ${fitMode === "cover" ? "object-cover" : "object-contain"} ${transitionClass}`}
+                  <img key={`${activeMedia.id}-${resolved?.clip.id ?? "clip"}`} src={activeMedia.url} alt={activeMedia.name} className={`absolute inset-0 w-full h-full ${fitMode === "cover" ? "object-cover" : "object-contain"} ${transitionClass}`}
                     onLoad={(e) => {
                       setMediaReady(true);
                       setMediaError(false);
@@ -2342,7 +2375,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
                     style={{
                       ...transitionStyle,
                       ...cropStyle,
-                      opacity: activeOpacity,
+                      opacity: mediaReady ? activeOpacity : 0,
                       zIndex: 3,
                       filter: [activeFilterStyle, activeVfxStyle.filter].filter(Boolean).join(" ") || undefined,
                       transform: `${activeVfxStyle.transform || ""} scaleX(${activeFlipH ? -1 : 1}) scaleY(${activeFlipV ? -1 : 1})`,
@@ -2407,7 +2440,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
                 </div>
               )}
 
-              {!mediaReady && !mediaError && (
+              {hasMedia && activeMedia && !mediaReady && !mediaError && (
                 <div className="absolute inset-0 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center z-30 animate-in fade-in duration-200">
                   <Loader2 className="w-8 h-8 text-primary animate-spin" />
                 </div>

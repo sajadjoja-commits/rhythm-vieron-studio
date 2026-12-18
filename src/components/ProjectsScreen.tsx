@@ -19,9 +19,10 @@ import {
   Share2,
   Copy,
 } from "lucide-react";
-import { useMedia, ProjectMeta } from "@/context/MediaContext";
+import { useMedia, ProjectMeta, TrashedProject } from "@/context/MediaContext";
 import { toast } from "sonner";
 import { t, getLang } from "@/lib/i18n";
+import { WEB_APP_URL, copyText } from "@/lib/appLinks";
 
 import templateUrban from "@/assets/template-urban.jpg";
 import templateTravel from "@/assets/template-travel.jpg";
@@ -32,30 +33,8 @@ import MediaPicker from "@/components/MediaPicker";
 interface ProjectsScreenProps {
   onStartEditor: () => void;
 }
-interface TrashedProject extends ProjectMeta {
-  trashedAt: number;
-}
-
-const TRASH_KEY = "vireon:trash";
-const TRASH_DAYS = 7;
 
 const COVER_TEMPLATES = [templateUrban, templateTravel, templateRomantic, templateSport];
-
-const getTrash = (): TrashedProject[] => {
-  try {
-    const raw = localStorage.getItem(TRASH_KEY);
-    if (!raw) return [];
-    const items: TrashedProject[] = JSON.parse(raw);
-    const cutoff = Date.now() - TRASH_DAYS * 86400000;
-    return items.filter((t) => t.trashedAt > cutoff);
-  } catch {
-    return [];
-  }
-};
-
-const setTrash = (items: TrashedProject[]) => {
-  localStorage.setItem(TRASH_KEY, JSON.stringify(items));
-};
 
 // Deterministic helper to get a rich artwork/collage cover for projects without custom coverImage
 const getProjectCover = (project: ProjectMeta) => {
@@ -80,7 +59,20 @@ const getProjectCover = (project: ProjectMeta) => {
 
 const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
   const en = getLang() === "en";
-  const { listProjects, loadProject, newProject, deleteProject, projectId, media, clips } = useMedia();
+  const {
+    listProjects,
+    loadProject,
+    newProject,
+    projectId,
+    media,
+    clips,
+    listTrash,
+    trashProject,
+    restoreTrash,
+    deleteTrashForever,
+    duplicateProject,
+    renameProject,
+  } = useMedia();
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [trash, setTrashState] = useState<TrashedProject[]>([]);
   const [showTrash, setShowTrash] = useState(false);
@@ -93,7 +85,7 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
   const refresh = async () => {
     setLoading(true);
     setProjects(await listProjects());
-    setTrashState(getTrash());
+    setTrashState(await listTrash());
     setLoading(false);
   };
 
@@ -133,26 +125,18 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
   const onMoveToTrash = async (p: ProjectMeta, e: React.MouseEvent) => {
     e.stopPropagation();
     setMenuOpenId(null);
-    const trashItems = getTrash();
-    trashItems.push({ ...p, trashedAt: Date.now() });
-    setTrash(trashItems);
-    await deleteProject(p.id);
-    toast.success(en ? "Moved to trash" : "تم النقل إلى سلة المهملات");
-    refresh();
+    const ok = await trashProject(p.id);
+    if (ok) await refresh();
   };
 
-  const onRestoreFromTrash = (p: TrashedProject) => {
-    const trashItems = getTrash().filter((t) => t.id !== p.id);
-    setTrash(trashItems);
-    setTrashState(trashItems);
-    toast.success(en ? "Restored" : "تم الاستعادة");
+  const onRestoreFromTrash = async (p: TrashedProject) => {
+    const ok = await restoreTrash(p.id);
+    if (ok) await refresh();
   };
 
-  const onDeleteForever = (p: TrashedProject) => {
-    const trashItems = getTrash().filter((t) => t.id !== p.id);
-    setTrash(trashItems);
-    setTrashState(trashItems);
-    toast.success(en ? "Deleted forever" : "تم الحذف نهائياً");
+  const onDeleteForever = async (p: TrashedProject) => {
+    const ok = await deleteTrashForever(p.id);
+    if (ok) await refresh();
   };
 
   const onStartRename = (p: ProjectMeta, e: React.MouseEvent) => {
@@ -162,10 +146,16 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
     setEditName(p.name);
   };
 
-  const onFinishRename = () => {
+  const onFinishRename = async () => {
+    const id = editingId;
+    const nextName = editName;
     setEditingId(null);
-    toast.success(en ? "Renamed successfully" : "تم تغيير الاسم بنجاح");
-    refresh();
+    if (!id) return;
+    const ok = await renameProject(id, nextName);
+    if (ok) {
+      toast.success(en ? "Renamed successfully" : "تم تغيير الاسم بنجاح");
+      await refresh();
+    }
   };
 
   const onShareProject = async (p: ProjectMeta, e: React.MouseEvent) => {
@@ -175,54 +165,28 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
       try {
         await navigator.share({
           title: p.name,
-          text: `Vireon AI Video Project: ${p.name}`,
-          url: window.location.href,
+          text: en ? `Vireon AI Video Project: ${p.name}` : `مشروع فيديو في Vireon: ${p.name}`,
+          url: WEB_APP_URL,
         });
         toast.success(en ? "Shared successfully" : "تمت المشاركة بنجاح");
         return;
       } catch {
-        /* fallback */
+        /* user dismissed or sharing failed — fall back to copying */
       }
     }
-    await navigator.clipboard?.writeText(window.location.href);
-    toast.success(en ? "Project link copied to clipboard" : "تم نسخ رابط المشروع بنجاح");
+    const copied = await copyText(WEB_APP_URL);
+    if (copied) {
+      toast.success(en ? "Project link copied to clipboard" : "تم نسخ رابط المشروع بنجاح");
+    } else {
+      toast.error(en ? "Could not copy the link" : "تعذر نسخ الرابط");
+    }
   };
 
   const onDuplicateProject = async (p: ProjectMeta, e: React.MouseEvent) => {
     e.stopPropagation();
     setMenuOpenId(null);
-    try {
-      const DB_NAME = "vireon-ai-db";
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onsuccess = () => {
-        const db = req.result;
-        const tx = db.transaction("projects", "readwrite");
-        const store = tx.objectStore("projects");
-        const getReq = store.get(p.id);
-        getReq.onsuccess = () => {
-          const orig = getReq.result;
-          if (orig) {
-            const newId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-            const copy = {
-              ...orig,
-              id: newId,
-              name: `${orig.name} (${en ? "Copy" : "نسخة"})`,
-              updatedAt: Date.now(),
-            };
-            const putTx = db.transaction("projects", "readwrite");
-            putTx.objectStore("projects").put(copy);
-            putTx.oncomplete = () => {
-              toast.success(en ? "Project duplicated successfully" : "تم نسخ وتكرار المشروع بنجاح");
-              refresh();
-            };
-          } else {
-            toast.error(en ? "Failed to duplicate project" : "لم يتم العثور على بيانات المشروع");
-          }
-        };
-      };
-    } catch {
-      toast.error(en ? "Failed to duplicate project" : "فشل تكرار المشروع");
-    }
+    const newId = await duplicateProject(p.id);
+    if (newId) await refresh();
   };
 
   const formatDuration = (s: number) => {
@@ -321,13 +285,13 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
               <span>{t("projects.trashEmpty")}</span>
             </p>
             <p className="text-xs text-muted-foreground">
-              <span>{t("projects.trashNote", { n: String(TRASH_DAYS) })}</span>
+              <span>{t("projects.trashNote", { n: "7" })}</span>
             </p>
           </div>
         ) : (
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground mb-3">
-              <span>{t("projects.trashNote", { n: String(TRASH_DAYS) })}</span>
+              <span>{t("projects.trashNote", { n: "7" })}</span>
             </p>
             {trash.map((p, i) => (
               <div

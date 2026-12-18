@@ -74,10 +74,10 @@ export type ImageActionType =
   | "upscale"
   | "composite-enhance";
 
-export type ImageBgEngine = "RMBG-2.0" | "Bria-RMBG" | "Gemini-Vision";
-export type ImageUpscaleEngine = "Real-ESRGAN" | "Gemini-SuperRes";
-export type ImageFaceEngine = "GFPGAN-v1.4" | "Gemini-FaceRestore";
-export type ImageInpaintEngine = "LaMa-Inpaint" | "Gemini-Inpaint";
+export type ImageBgEngine = "RMBG-2.0" | "Bria-RMBG";
+export type ImageUpscaleEngine = "Real-ESRGAN";
+export type ImageFaceEngine = "GFPGAN-v1.4";
+export type ImageInpaintEngine = "LaMa-Inpaint";
 export type ImageDenoiseEngine = "SCUNet" | "NAFNet" | "Canvas-DSP";
 
 export interface AIImagePayload {

@@ -34,7 +34,9 @@ export const AdGateProvider = ({ children }: { children: ReactNode }) => {
 
   const close = () => {
     setOpen(false);
-    resolverRef.current?.(false);
+    // If the user activated Premium inside the paywall, the pending gated
+    // action is now allowed instead of failing and dropping their work.
+    resolverRef.current?.(isPremium());
     resolverRef.current = null;
   };
 

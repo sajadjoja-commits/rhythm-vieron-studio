@@ -177,9 +177,7 @@ export default defineConfig(({ mode }) => ({
           /^\/wasm\//,
           /^\/src\//,
           /^\/@/,
-          /\.(js|ts|tsx|jsx|json|css|wasm|onnx|bin|safetensors|pt)$/i,
-          /^https:\/\/huggingface\.co/,
-          /^https:\/\/hf-mirror\.com/
+          /\.(js|ts|tsx|jsx|json|css|wasm|onnx|bin|safetensors|pt)$/i
         ],
         runtimeCaching: [
           {
@@ -217,24 +215,6 @@ export default defineConfig(({ mode }) => ({
               expiration: { maxEntries: 40, maxAgeSeconds: 30 * 24 * 60 * 60 },
               cacheableResponse: { statuses: [0, 200] },
               rangeRequests: true
-            }
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "google-fonts-cache",
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [0, 200] }
-            }
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "gstatic-fonts-cache",
-              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [0, 200] }
             }
           },
           {
@@ -351,9 +331,6 @@ export default defineConfig(({ mode }) => ({
               normalized.includes("/node_modules/react-router-dom/")
             ) {
               return "react";
-            }
-            if (normalized.includes("/node_modules/@supabase/")) {
-              return "supabase";
             }
             if (normalized.includes("/node_modules/@radix-ui/")) {
               return "radix";

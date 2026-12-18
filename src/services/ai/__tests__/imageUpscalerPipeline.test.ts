@@ -1,6 +1,32 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { ImageUpscalerService } from "../ImageUpscalerService";
 import { ImageUpscalerAdapter } from "../runtime/adapters/ImageUpscalerAdapter";
+
+const originalGetContext = HTMLCanvasElement.prototype.getContext;
+const originalToDataURL = HTMLCanvasElement.prototype.toDataURL;
+const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+
+beforeAll(() => {
+  // jsdom has no 2D canvas backend; stub only the encoding calls so the
+  // service's real encoding path can be verified without a native canvas.
+  HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+    putImageData: vi.fn(),
+  }) as any;
+  HTMLCanvasElement.prototype.toDataURL = vi.fn().mockReturnValue("data:image/png;base64,iVBORw0KGgo=");
+  HTMLCanvasElement.prototype.toBlob = vi.fn(function (
+    this: HTMLCanvasElement,
+    cb: BlobCallback,
+    type?: string
+  ) {
+    cb(new Blob(["png"], { type: type || "image/png" }));
+  }) as any;
+});
+
+afterAll(() => {
+  HTMLCanvasElement.prototype.getContext = originalGetContext;
+  HTMLCanvasElement.prototype.toDataURL = originalToDataURL;
+  HTMLCanvasElement.prototype.toBlob = originalToBlob;
+});
 
 function makeImageData(pixels: Uint8ClampedArray, width: number, height: number): ImageData {
   if (typeof ImageData !== "undefined") {

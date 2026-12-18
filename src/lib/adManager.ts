@@ -35,6 +35,13 @@ export function isPremium(): boolean {
 
 export function setPremium(on: boolean): void {
   localStorage.setItem(PREMIUM_KEY, on ? "1" : "0");
+  try {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("vireon:premium-changed", { detail: { premium: on } }));
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 /** Total actions used today (across every feature). */

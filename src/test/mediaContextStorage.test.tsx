@@ -10,9 +10,11 @@ import {
   resetIdbConnection,
   STORE_PROJECTS,
   STORE_FILES,
+  STORE_TRASH,
 } from "@/lib/idbStore";
 import { MediaProvider, useMedia } from "@/context/MediaContext";
 import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryService";
+import { purgeExpiredTrash } from "@/lib/projectTrash";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -632,5 +634,200 @@ describe("Project State Performance & Storage Integrity Suite", () => {
     const countAfter5s = setItemSpy.mock.calls.filter(([k]) => k.startsWith("vieron_recovery_snapshot_")).length;
     expect(countAfter5s).toBe(2);
     expect(projectRecoveryService.getRecoveryData("p-1")?.projectName).toBe("Project 6");
+  });
+
+  // --------------------------------------------------------------------------
+  // (ز) Trash lifecycle: move to trash keeps blobs, restore brings project back,
+  // delete forever removes blobs and the trash record.
+  // --------------------------------------------------------------------------
+  it("(ز) should move projects to IndexedDB trash without deleting media, restore them, then delete forever with blobs", async () => {
+    const projId = "proj-trash-lifecycle";
+    const project = {
+      id: projId,
+      name: "Trash Test",
+      updatedAt: 123456,
+      exportPreset: "full",
+      media: [{ id: "m1", fileKey: "media:m1", name: "clip.mp4", mime: "video/mp4", type: "video", size: 3, duration: 5 }],
+      audioTracks: [{ id: "a1", fileKey: "audio:a1", name: "voice.wav", mime: "audio/wav" }],
+      overlays: [{ id: "o1", fileKey: "overlay:o1", name: "sticker.png", type: "image" }],
+      clips: [{ id: "c1", mediaId: "m1", in: 0, out: 5 }],
+    };
+    idbEnv.stores.get(STORE_PROJECTS)!.set(projId, project);
+    const files = idbEnv.stores.get(STORE_FILES)!;
+    files.set("media:m1", new Blob(["vid"], { type: "video/mp4" }));
+    files.set("audio:a1", new Blob(["aud"], { type: "audio/wav" }));
+    files.set("overlay:o1", new Blob(["img"], { type: "image/png" }));
+    localStorage.setItem("vireon:trash", JSON.stringify([{ id: "legacy", trashedAt: Date.now() }]));
+
+    let ctxRef: ReturnType<typeof useMedia> | null = null;
+    function Harness() {
+      ctxRef = useMedia();
+      return null;
+    }
+    render(
+      <MediaProvider>
+        <Harness />
+      </MediaProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Move to trash: project record removed, trash record stored, blobs preserved.
+    let ok = false;
+    await act(async () => {
+      ok = await ctxRef!.trashProject(projId);
+    });
+    expect(ok).toBe(true);
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.has(projId)).toBe(false);
+    expect(idbEnv.stores.get(STORE_TRASH)!.get(projId)?.project?.name).toBe("Trash Test");
+    expect(files.size).toBe(3);
+    expect(files.has("media:m1")).toBe(true);
+    expect(localStorage.getItem("vireon:trash")).toBeNull();
+
+    let listed: any[] = [];
+    let trash: any[] = [];
+    await act(async () => {
+      listed = await ctxRef!.listProjects();
+      trash = await ctxRef!.listTrash();
+    });
+    expect(listed.some((p) => p.id === projId)).toBe(false);
+    expect(trash.some((p) => p.id === projId && p.name === "Trash Test")).toBe(true);
+
+    // Restore: project back in projects store, trash record gone, blobs untouched.
+    await act(async () => {
+      ok = await ctxRef!.restoreTrash(projId);
+    });
+    expect(ok).toBe(true);
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(projId)?.name).toBe("Trash Test");
+    expect(idbEnv.stores.get(STORE_TRASH)!.has(projId)).toBe(false);
+    expect(files.size).toBe(3);
+
+    // Trash again then delete forever: all blobs and both records are removed.
+    await act(async () => {
+      await ctxRef!.trashProject(projId);
+    });
+    await act(async () => {
+      ok = await ctxRef!.deleteTrashForever(projId);
+    });
+    expect(ok).toBe(true);
+    expect(idbEnv.stores.get(STORE_TRASH)!.has(projId)).toBe(false);
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.has(projId)).toBe(false);
+    expect(files.size).toBe(0);
+  });
+
+  // --------------------------------------------------------------------------
+  // (ح) Duplicate project clones the record and its blobs under new IDs/keys.
+  // --------------------------------------------------------------------------
+  it("(ح) should duplicate a project with new IDs and independent cloned media blobs, and persist renames", async () => {
+    const sourceId = "proj-dup-source";
+    const original = {
+      id: sourceId,
+      name: "My Project",
+      updatedAt: 111,
+      exportPreset: "full",
+      media: [{ id: "m1", fileKey: "media:m1", name: "clip.mp4", mime: "video/mp4", type: "video", size: 3, duration: 5 }],
+      audioTracks: [{ id: "a1", fileKey: "audio:a1", name: "voice.wav", mime: "audio/wav" }],
+      overlays: [{ id: "o1", fileKey: "overlay:o1", name: "sticker.png", type: "image" }],
+      clips: [{ id: "c1", mediaId: "m1", in: 0, out: 5 }],
+    };
+    idbEnv.stores.get(STORE_PROJECTS)!.set(sourceId, original);
+    const files = idbEnv.stores.get(STORE_FILES)!;
+    files.set("media:m1", new Blob(["vid"], { type: "video/mp4" }));
+    files.set("audio:a1", new Blob(["aud"], { type: "audio/wav" }));
+    files.set("overlay:o1", new Blob(["img"], { type: "image/png" }));
+
+    let ctxRef: ReturnType<typeof useMedia> | null = null;
+    function Harness() {
+      ctxRef = useMedia();
+      return null;
+    }
+    render(
+      <MediaProvider>
+        <Harness />
+      </MediaProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    let newId: string | null = null;
+    await act(async () => {
+      newId = await ctxRef!.duplicateProject(sourceId);
+    });
+    expect(newId).toBeTruthy();
+    expect(newId).not.toBe(sourceId);
+
+    const copy = idbEnv.stores.get(STORE_PROJECTS)!.get(newId!);
+    expect(copy).toBeDefined();
+    expect(copy.name).toContain("My Project");
+    expect(copy.name).not.toBe("My Project");
+    expect(copy.media[0].id).not.toBe("m1");
+    expect(copy.media[0].fileKey).not.toBe("media:m1");
+    expect(copy.clips[0].mediaId).toBe(copy.media[0].id);
+    expect(copy.audioTracks[0].fileKey).not.toBe("audio:a1");
+    expect(copy.overlays[0].fileKey).not.toBe("overlay:o1");
+    // Both original and copied blobs exist independently.
+    expect(files.has("media:m1")).toBe(true);
+    expect(files.has(copy.media[0].fileKey)).toBe(true);
+    expect(files.has(copy.audioTracks[0].fileKey)).toBe(true);
+    expect(files.has(copy.overlays[0].fileKey)).toBe(true);
+    // Source record is untouched.
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(sourceId)?.media[0].id).toBe("m1");
+
+    // Rename persists to IndexedDB; blank names are rejected.
+    let renamed = false;
+    await act(async () => {
+      renamed = await ctxRef!.renameProject(sourceId, "  Renamed Project  ");
+    });
+    expect(renamed).toBe(true);
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(sourceId)?.name).toBe("Renamed Project");
+    await act(async () => {
+      renamed = await ctxRef!.renameProject(sourceId, "   ");
+    });
+    expect(renamed).toBe(false);
+    expect(idbEnv.stores.get(STORE_PROJECTS)!.get(sourceId)?.name).toBe("Renamed Project");
+
+    let missing: string | null = "x";
+    await act(async () => {
+      missing = await ctxRef!.duplicateProject("does-not-exist");
+    });
+    expect(missing).toBeNull();
+  });
+
+  // --------------------------------------------------------------------------
+  // (ط) Expired trash is purged together with its blobs after 7 days.
+  // --------------------------------------------------------------------------
+  it("(ط) should purge trash entries older than 7 days and keep fresh ones", async () => {
+    const now = 2_000_000_000_000;
+    const oldId = "old-trash";
+    const freshId = "fresh-trash";
+    await idbPut(STORE_TRASH, undefined, {
+      id: oldId,
+      trashedAt: now - 8 * 24 * 60 * 60 * 1000,
+      project: { id: oldId, name: "Old", media: [{ id: "om", fileKey: "media:old" }] },
+    });
+    await idbPut(STORE_TRASH, undefined, {
+      id: freshId,
+      trashedAt: now - 1 * 24 * 60 * 60 * 1000,
+      project: { id: freshId, name: "Fresh", media: [{ id: "fm", fileKey: "media:fresh" }] },
+    });
+    await idbPut(STORE_FILES, "media:old", new Blob(["old"]));
+    await idbPut(STORE_FILES, "media:fresh", new Blob(["fresh"]));
+
+    let purged = 0;
+    await act(async () => {
+      purged = await purgeExpiredTrash(now);
+    });
+    expect(purged).toBe(1);
+    const trash = idbEnv.stores.get(STORE_TRASH)!;
+    expect(trash.has(oldId)).toBe(false);
+    expect(trash.has(freshId)).toBe(true);
+    const files = idbEnv.stores.get(STORE_FILES)!;
+    expect(files.has("media:old")).toBe(false);
+    expect(files.has("media:fresh")).toBe(true);
   });
 });

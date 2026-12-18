@@ -17,22 +17,7 @@ export class AICapabilityRegistry {
   }
 
   private registerDefaults(): void {
-    // 1. Speech-to-Text via Groq Cloud
-    this.register({
-      id: "stt-groq-whisper",
-      name: "Groq Whisper Large v3 (Cloud)",
-      taskType: "speech-to-text",
-      domain: "audio",
-      executionMode: "remote",
-      providerId: "groq",
-      supportedInputFormats: ["wav", "mp3", "m4a", "webm", "ogg"],
-      supportedOutputFormats: ["json", "vtt", "srt"],
-      webSupported: true,
-      androidSupported: true,
-      description: "High-accuracy fast cloud speech recognition",
-    });
-
-    // 2. Local Audio DSP Filter (VAD & Noise Reduction)
+    // 1. Local Audio DSP Filter (VAD & Noise Reduction)
     this.register({
       id: "audio-local-dsp",
       name: "Local Spectral Audio DSP Filter",
@@ -115,20 +100,6 @@ export class AICapabilityRegistry {
       description: "Real-time AI video background matting and alpha cutout with temporal stabilization",
     });
 
-    // 8. Translation
-    this.register({
-      id: "translation-gemini",
-      name: "Gemini Translation Engine",
-      taskType: "translation",
-      domain: "text",
-      executionMode: "remote",
-      providerId: "gemini",
-      supportedInputFormats: ["text"],
-      supportedOutputFormats: ["text"],
-      webSupported: true,
-      androidSupported: true,
-      description: "Translates captions and text via Google Gemini API",
-    });
   }
 
   public register(capability: AICapability): void {

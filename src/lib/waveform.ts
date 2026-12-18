@@ -47,9 +47,8 @@ export async function getWaveformPeaks(url: string, buckets = 240): Promise<numb
     cache.set(key, norm);
     return norm;
   } catch {
-    const fallbackPeaks = new Array(buckets).fill(0.05);
-    cache.set(key, fallbackPeaks);
-    return fallbackPeaks;
+    // Do not invent a flat waveform; the timeline simply renders no peaks.
+    return [];
   }
 }
 

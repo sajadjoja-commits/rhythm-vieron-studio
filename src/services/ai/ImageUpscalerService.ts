@@ -254,65 +254,64 @@ export class ImageUpscalerService {
     format: string,
     quality: number
   ): Promise<{ canvas: HTMLCanvasElement; blob: Blob; dataUrl: string }> {
-    let canvas: HTMLCanvasElement;
-    if (typeof document !== "undefined") {
-      canvas = document.createElement("canvas");
-    } else {
-      canvas = {
-        width: imageData.width,
-        height: imageData.height,
-        toDataURL: () => "data:image/png;base64,",
-      } as any;
+    if (typeof document === "undefined") {
+      throw new AIError("AI_INFERENCE_FAILED", "Canvas encoding is unavailable on this platform");
     }
 
+    const canvas = document.createElement("canvas");
     canvas.width = imageData.width;
     canvas.height = imageData.height;
 
-    try {
-      const ctx = canvas.getContext?.("2d");
-      if (ctx) {
-        ctx.putImageData(imageData, 0, 0);
-      }
-    } catch {}
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new AIError("AI_INFERENCE_FAILED", "Canvas 2D context is unavailable for output encoding");
+    }
+    ctx.putImageData(imageData, 0, 0);
 
     let dataUrl = "";
     try {
-      dataUrl = canvas.toDataURL ? canvas.toDataURL(format, quality) : "";
-    } catch {
-      dataUrl = "data:image/png;base64,mock";
+      dataUrl = canvas.toDataURL(format, quality);
+    } catch (err: any) {
+      throw new AIError(
+        "AI_INFERENCE_FAILED",
+        `Failed to encode enhanced image: ${err?.message || "unknown canvas error"}`
+      );
+    }
+    if (!dataUrl || !dataUrl.startsWith("data:image/")) {
+      throw new AIError("AI_INFERENCE_FAILED", "Canvas produced an invalid image data URL");
     }
 
-    const blob = await new Promise<Blob>((resolve) => {
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      let resolved = false;
       try {
-        if (canvas.toBlob) {
-          let resolved = false;
-          try {
-            canvas.toBlob(
-              (b) => {
-                if (!resolved) {
-                  resolved = true;
-                  resolve(b || new Blob([imageData.data], { type: format }));
-                }
-              },
-              format,
-              quality
-            );
-          } catch {
-            resolved = true;
-            resolve(new Blob([imageData.data], { type: format }));
-            return;
-          }
-          setTimeout(() => {
-            if (!resolved) {
-              resolved = true;
-              resolve(new Blob([imageData.data], { type: format }));
-            }
-          }, 30);
-        } else {
-          resolve(new Blob([imageData.data], { type: format }));
+        if (typeof canvas.toBlob !== "function") {
+          reject(new AIError("AI_INFERENCE_FAILED", "Canvas blob encoding is unavailable"));
+          return;
         }
-      } catch {
-        resolve(new Blob([imageData.data], { type: format }));
+        canvas.toBlob(
+          (b) => {
+            if (resolved) return;
+            resolved = true;
+            if (!b) {
+              reject(new AIError("AI_INFERENCE_FAILED", "Canvas returned an empty image blob"));
+            } else {
+              resolve(b);
+            }
+          },
+          format,
+          quality
+        );
+        setTimeout(() => {
+          if (!resolved) {
+            resolved = true;
+            reject(new AIError("AI_INFERENCE_FAILED", "Image encoding timed out"));
+          }
+        }, 5000);
+      } catch (err: any) {
+        if (!resolved) {
+          resolved = true;
+          reject(new AIError("AI_INFERENCE_FAILED", `Image encoding failed: ${err?.message || "unknown error"}`));
+        }
       }
     });
 

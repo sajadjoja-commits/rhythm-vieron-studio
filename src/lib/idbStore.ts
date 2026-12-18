@@ -8,12 +8,13 @@
  */
 
 export const DB_NAME = "vireon-ai-db";
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const STORE_PROJECTS = "projects";
 export const STORE_FILES = "files";
 export const STORE_TEMPLATES = "templates";
 export const STORE_SETTINGS = "settings";
 export const STORE_COUNTERS = "counters";
+export const STORE_TRASH = "trash";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -50,6 +51,9 @@ export const openDB = (): Promise<IDBDatabase> => {
       }
       if (!db.objectStoreNames.contains(STORE_COUNTERS)) {
         db.createObjectStore(STORE_COUNTERS, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STORE_TRASH)) {
+        db.createObjectStore(STORE_TRASH, { keyPath: "id" });
       }
     };
 

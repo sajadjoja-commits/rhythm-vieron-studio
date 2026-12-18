@@ -4,15 +4,17 @@
 - **الإصدار المفحوص:** 1.1.8 (commit `b5a6069`، APK `VIERON-1.1.8.apk` بحجم 196,048,112 بايت)
 - **المنهجية:** فحص الشيفرة الفعلية في `src/` و`android/` و`public/`، تشغيل `npx tsc -p tsconfig.app.json --noEmit` (نظيف) و`npx vitest run` (57 ملف اختبار / 423 اختبار ناجح)، فحص بصمات SHA-256 للأصول المرفقة، وتتبّع كل استدعاء شبكي أو واجهة برمجية خارجية.
 - **حدّ التدقيق:** لا يوجد جهاز/محاكي أندرويد في بيئة العمل؛ مسارات MediaPipe الأصلية وFFmpeg/MediaMuxer وNative Bridge مُتحقَّق منها بالشيفرة والاختبارات فقط، وتحتاج اختبار جهاز حقيقي (قسم 8).
-- **ملاحظة:** هذا التدقيق **لا يعدّل أي شيفرة تطبيق**؛ التغييرات المقترحة مرتبة في قسم 7 لتنفيذها في 1.1.9 مع إعادة بناء APK واحد جديد وحذف القديم حسب قاعدة الإصدار.
+- **ملاحظة:** هذا التدقيق الأصلي يصف 1.1.8؛ **تم تنفيذ بنود P0 كاملة في 1.1.9** (commit التالي) ومحدَّث في المصفوفات + الملحق (قسم 10).
 
 ---
 
 ## 1. الملخص التنفيذي
 
+> **تحديث 1.1.9:** المشاكل الحرجة الخمس أدناه أُصلحت كلها، إضافة إلى إصلاحين أبلغ عنهما المستخدم (اختيار الملفات لا يدخل المحرر، وميضة العنصر الرمادي في معاينة أندرويد) وتنظيف السحابة/الـ OTA/الخطوط. التفاصيل في قسم 10.
+
 واجهة التطبيق تعمل فعلياً محلياً بالكامل في أغلب المسارات: المحرر، التصدير، القص الذكي، الكابشن المحلي (Whisper ONNX داخل Web Worker)، الفلاتر/المؤثرات/الانتقالات، القوالب الذكية، والمخرج المحلي (Local Director). كل النماذج الأساسية مرفقة داخل التطبيق (`public/models`, `public/wasm`, `public/ffmpeg`, `public/audio`).
 
-لكن التدقيق كشف **5 مشاكل حرجة يجب إصلاحها فوراً**:
+لكن التدقيق كشف **5 مشاكل حرجة (أُصلحت في 1.1.9)**:
 
 1. **سلة المحذوفات في المشاريع تُتلف البيانات**: النقل إلى السلة يستدعي `deleteProject` الذي يحذف المشروع وملفاته الأصلية من IndexedDB نهائياً، و«الاستعادة» مجرد رسالة نجاح وهمية.
 2. **نسخ المشروع (Duplicate) يفشل بصمت**: يفتح قاعدة البيانات بإصدار `1` بينما الإصدار الفعلي `2` (`DB_VERSION = 2`)، فيرمي `VersionError` دون معالجة.
@@ -22,15 +24,17 @@
 
 كما تبقى **بقايا سحابية** في المستودع (مزوّدا Groq/Gemini مسجلان في `AIManager`، دوال Supabase Edge، Drizzle/Postgres، `@lovable.dev/cloud-auth-js`، خدمة OTA ميتة تشير إلى روابط Lovable غير موجودة)، وصور مصغّرة كثيرة من Unsplash تنكسر دون إنترنت.
 
-### عدّ الحالات (58 صفاً في المصفوفات)
+### عدّ الحالات (58 صفاً في المصفوفات) — بعد إصلاحات 1.1.9
 
-| الحالة | العدد | النسبة |
+| الحالة | قبل (1.1.8) | بعد (1.1.9) |
 |---|---:|---:|
-| REAL — حقيقي ويعمل محلياً | 36 | 62% |
-| PARTIAL — يعمل مع قصور/ادعاء يحتاج تصحيحاً | 12 | 21% |
-| STUB / DEAD — وهمي أو غير موصول أو ميت | 5 | 9% |
-| MISSING — مُعلن/مطلوب وغير موجود | 5 | 9% |
-| DISABLED — معطّل | 0 | 0% |
+| REAL — حقيقي ويعمل محلياً | 36 | 40 |
+| PARTIAL — يعمل مع قصور/ادعاء يحتاج تصحيحاً | 12 | 9 |
+| STUB / DEAD — وهمي أو غير موصول أو ميت | 5 | 1 |
+| MISSING — مُعلن/مطلوب وغير موجود | 5 | 5 |
+| REMOVED — أُزيل أو أُصلح (بقايا سحابية/OTA) | 0 | 3 |
+
+> المتبقي STUB: `EffectsScreen.tsx` (شيفرة ميتة غير موصولة). المتبقي MISSING: B12 (Whisper.cpp أصلي)، B13 (RMBG-2.0)، B14 (DeepFilterNet)، B18 (ترجمة محلية)، D3 (نسخة `.vieron`).
 
 ---
 
@@ -47,10 +51,10 @@
 | A7 | `TemplateUseScreen.tsx` | فتح قالب منشور، استبدال مقاطع، تعديل كابشن، تصدير | REAL | تحميل القالب إلى `MediaContext` + استبدال وسائط + `ExportDialog` | — |
 | A8 | `SmartTemplateQuickEditor.tsx` | مونتاج تلقائي سريع: تحليل، قالب، موسيقى، تصدير | REAL | `runAutoMontage` مع Worker تحليل الفيديو وMediaPipe الوجهي + تصدير | يعتمد على تحليل فيديو محلي فقط عند توفر الموديلات المرفقة |
 | A9 | `MusicScreen.tsx` | 9 أغاني مرفقة، رفع محلي، مكتبة محفوظة، تصفية/بحث/معاينة | REAL | ملفات MP3 مرفقة (`public/audio/music`) + `localStorage` للمكتبة + أغلفة SVG بديلة | أيقونة `Link` مستوردة بلا وظيفة (لا استيراد روابط — مقبول لأن التطبيق أوفلاين) |
-| A10 | `ProjectsScreen.tsx` | إدارة المشاريع، سلة محذوفات 7 أيام، نسخ، مشاركة، إعادة تسمية | PARTIAL | قراءة/تحميل/إعادة تسمية/حذف عبر IndexedDB | **P0:** النقل للسلة يحذف المشروع وملفاته نهائياً (`ProjectsScreen.tsx:135-141` + `MediaContext.tsx:1231-1257`)، والاستعادة وهمية (`ProjectsScreen.tsx:144-149`). **P0:** النسخ `indexedDB.open(DB_NAME, 1)` بينما `DB_VERSION=2` (`ProjectsScreen.tsx:196`، `idbStore.ts:9-10`) ⇒ `VersionError` بلا معالجة. المشاركة تنسخ `window.location.href` وهو رابط التطبيق لا المشروع (`ProjectsScreen.tsx:174-186`) |
+| A10 | `ProjectsScreen.tsx` | إدارة المشاريع، سلة محذوفات 7 أيام، نسخ، مشاركة، إعادة تسمية | REAL | `projectTrash.ts` + `idbStore.ts` v3 (`STORE_TRASH`): نقل للسلة يحفظ Blob ويحذف سجل المشروع فقط، استعادة فعلية، حذف نهائي يزيل الملفات، تنقية أقدم من 7 أيام، نسخ يستعمل `idbStore` مع استنساخ Blobs وإعادة تعيين المقاطع | أُصلح في 1.1.9 + اختبارات `(ز)(ح)(ط)` |
 | A11 | `SettingsScreen.tsx` | لغة/ثيم، بروفايل محلي، تخزين، تنظيف كاش، رابط الويب، تحديث APK/الويب | REAL | `ApkUpdateService` (فحص GitHub + SHA-256 أصلي) وWeb SW update، رابط `WEB_APP_URL` نسخ/مشاركة/فتح | «تنظيف الكاش» يمسح Cache Storage فقط لا IndexedDB؛ تحديث APK يتطلب إنترنت عند الفحص (مقبول) |
 | A12 | `EffectsScreen.tsx` | مكتبة معاينات حية للفلاتر والمؤثرات | STUB | معاينات Canvas فقط | غير موصول بأي مسار في `App.tsx`/`Index.tsx` — شيفرة ميتة |
-| A13 | `PaymentPaywall.tsx` | دفع يدوي محلي (Qi Card) ثم تفعيل Premium | STUB | حفظ الإثبات في `localStorage` (`paymentConfig.ts:93`) | **P0:** لا يستدعي `setPremium(true)` ولا توجد شاشة مراجعة/تفعيل؛ المستخدم يرى «تم الاستلام» ثم يبقى مقفلاً |
+| A13 | `PaymentPaywall.tsx` | دفع يدوي محلي (Qi Card) ثم تفعيل Premium | REAL | بعد إرسال الرقم المرجعي/رمز التفعيل المحلي يُستدعى `setPremium(true)` فوراً؛ `AdGateContext` يحل الطلب المعلّق عند التفعيل أو الرفض عند الإغلاق بلا تفعيل؛ حالة Premium تظهر في الإعدادات | أُصلح في 1.1.9 + `premiumActivation.test.tsx` (5 اختبارات) |
 
 ---
 
@@ -60,7 +64,7 @@
 |---|---|---|---|---|---|
 | B1 | إزالة خلفية الصور (`img-bg-removal` / `remove-background`) | MediaPipe Selfie + DeepLab | REAL | MediaPipe Tasks WASM على الويب + MediaPipe Android أصلي في `NativeVision.kt`؛ فشل النموذج = خطأ صريح/نتيجة محايدة | رجوع إلى CDN إن غاب WASM المحلي (`ImageInferenceEngine.ts:29-34,63-79`, `ONNXModelLoader.ts:61`) |
 | B2 | تحسين الصور (`img-enhance` / `enhance`) | تقليل ضوضاء + تباين + تفاصيل | REAL | Bilateral/DSP + كشف BlazeFace | ليس نموذجاً عصبياً للتحسين — موضّح في بطاقة AI Studio |
-| B3 | تكبير الدقة (`img-super-res` / `upscale`) | 2x/4x Sub-Pixel | REAL | عينات Sub-pixel + Laplacian كلاسيكي، ملاحظة صريحة «not a neural model» | `data:image/png;base64,mock` عند فشل `toDataURL` (`ImageUpscalerService.ts:282`) — **P0** |
+| B3 | تكبير الدقة (`img-super-res` / `upscale`) | 2x/4x Sub-Pixel | REAL | عينات Sub-pixel + Laplacian كلاسيكي، ملاحظة صريحة «not a neural model» | أُصلح 1.1.9: `encodeOutput` يتطلب Canvas حقيقياً ويُطلق `AIError("AI_INFERENCE_FAILED")` بدل `base64,mock` |
 | B4 | تحسين الوجه (`face-enhance`) | Portrait & Face Detail Restore | PARTIAL | كشف BlazeFace (عصبي) + تحسين تفاصيل DSP | الاسم يوحي بنموذج وجه كامل؛ التحسين كلاسيكي |
 | B5 | إزالة العناصر/العلامات (`object-remove`) | Object & Watermark Inpaint | PARTIAL | Harmonic diffusion inpainting كلاسيكي | ليس نموذج inpainting عصبي |
 | B6 | تحسين الفيديو (`vid-enhance`, `video-autocolor`, `video-denoise`, `composite-enhance`) | Video Clarity / Auto Color / Denoise | REAL | CLAHE + bilateral + تصحيح ألوان عبر Workers / `VideoJobManager` | كلها DSP/كلاسيكية؛ شارة `READY (DSP)` صريحة في `AIToolsPanel` |
@@ -68,13 +72,13 @@
 | B8 | تحسين الصوت (`aud-enhance` / `audio-denoise`) | STFT Spectral Denoise | REAL | STFT + Wiener/طيفي في `audioProcessing.worker.ts` | ملاحظة صريحة بأنه DSP وليس نموذجاً عصبياً |
 | B9 | فصل الصوت (`separate-vocals`, `vocals-only`, `music-only`) | Vocal & Music Isolation | REAL | قناع القناة الوسطى/Formant الطيفي (DSP) | تقديري وليس فصل مصادر عصبي — معلن في AI Studio (`AIStudioScreen.tsx:1128-1129`) |
 | B10 | المدير المحلي (`AgentPanel` + `services/agent/*`) | فهم أوامر عربي/إنجليزي وتنفيذ خطة مونتاج | REAL | محلّل حتمي + مخطط + منفّذ خطوات حقيقية (تحليل/مونتاج/سرعة/انتقال/إزالة صمت/فلاتر/نص/موسيقى/كابشن/تصدير) مع تخطيات صريحة وUndo | ليس LLM؛ صيغ مغلقة نسبياً وليست محادثة حرة |
-| B11 | تفريغ الكابشن المحلي (Whisper ONNX في Worker) | 100% أوفلاين | REAL | `@huggingface/transformers` + ONNX مرفق في `public/models/whisper-tiny`، `allowRemoteModels=false` (`whisper-worker.ts:153-168`) + كاش IndexedDB | **P0:** `whisper-base` نسخة مطابقة تماماً لـ `whisper-tiny` (نفس SHA-256) ⇒ ادعاء نموذج أكبر غير صحيح + هدر ~42MB |
+| B11 | تفريغ الكابشن المحلي (Whisper ONNX في Worker) | 100% أوفلاين | REAL | `@huggingface/transformers` + ONNX مرفق في `public/models/whisper-tiny`، `allowRemoteModels=false` (`whisper-worker.ts:153-168`) + كاش IndexedDB | أُصلح 1.1.9: أُزيل `public/models/whisper-base` المكرر (~42MB) من الـ APK ومن قائمة المرشحات |
 | B12 | Whisper.cpp الأصلي (`VireonSTT`) | `NativeWhisperModelManager` + قدرة `native_whisper` | MISSING | — | لا يوجد أي كود Kotlin/Java لـ `VireonSTT` في `android/`؛ `AndroidCaptionProvider` يرجع تلقائياً للويب (`AndroidCaptionProvider.ts:59-80`) |
 | B13 | إزالة الخلفية RMBG-2.0 العصبية | «Bria RMBG-2.0» في الفهرس | MISSING | — | يوجد `public/models/rmbg/rmbg-2.0.json` فقط (0MB أوزان) يشير إلى `/models/rmbg/rmbg-2.0.onnx` غير الموجود + روابط HuggingFace؛ الترخيص غير تجاري؛ الحجم المعلن ~977MB/176MB متضارب |
 | B14 | DeepFilterNet للضوضاء العصبية | فهرس النماذج | MISSING | — | `catalogue.ts`: sha256 فارغ، تحميل من الشبكة فقط، غير مضمّن |
-| B15 | مدير حزم النماذج (`LocalModelPackManager`, `LocalAILabModal`) | تنزيل متدرّج مع تحقق SHA-256 | PARTIAL | تنزيل حقيقي + تحقق SHA-256 + تجزئة/استئناف OPFS للموديلات المتاحة | `AIDownloadManager.ts:52-55` يعيد نجاحاً وهمياً 100% بلا تنزيل عند غياب callback؛ فهرس `AIService` يضم `whisper-large-v3-remote` وروابط HF (`AIService.ts:137-145`) |
-| B16 | مزوّدو AI السحابيون (Groq STT / Gemini ترجمة/تحليل) | قدرات `stt-groq-whisper` و`translation-gemini` | STUB | — | مُسجَّلان في `AIManager.ts:71-78` مع نقاط `api.groq.com` و`generativelanguage.googleapis.com`؛ غير مستخدمين في واجهة المستخدم لكنهم شيفرة محزومة محتملة وتناقض «لا سحابة» |
-| B17 | معايرة تقطيع الفيديو (`VideoSegmentationEngine`) | معايرة تلقائية لأول إطار | PARTIAL | MediaPipe ImageSegmenter حقيقي للأشخاص | عند غياب سياسة مخزّنة يستخدم إحصاءات ثابتة مفبركة (`detectionConfidence: 0.9`, `centerForegroundRatio: 0.7`...) (`VideoSegmentationEngine.ts:95-105`) |
+| B15 | مدير حزم النماذج (`LocalModelPackManager`, `LocalAILabModal`) | تنزيل متدرّج مع تحقق SHA-256 | REAL | تنزيل حقيقي + تحقق SHA-256 + تجزئة/استئناف OPFS | أُصلح 1.1.9: `ensureModelDownloaded` يتطلب منزّلًا حقيقياً يُعيد نجاحاً وإلا خطأ صريح؛ أُزيل `whisper-large-v3-remote` وروابط HF من فهرس `AIService` |
+| B16 | مزوّدو AI السحابيون (Groq STT / Gemini ترجمة/تحليل) | قدرات `stt-groq-whisper` و`translation-gemini` | REMOVED | — | أُزيل في 1.1.9: حُذف `GroqProvider.ts` و`GeminiProvider.ts` و`RemoteProvider.ts` وتسجيلاتهما في `AIManager` وقدراتهما في `AICapabilityRegistry` |
+| B17 | معايرة تقطيع الفيديو (`VideoSegmentationEngine`) | معايرة تلقائية لأول إطار | REAL | MediaPipe ImageSegmenter حقيقي للأشخاص | أُصلح في 1.1.9: لا إحصاءات افتراضية مفبركة؛ يستخدم سياسة صريحة/مخزّنة أو يعاير من الإطار الحقيقي |
 | B18 | ترجمة الكابشن محلياً | أيقونة/قدرة ترجمة | MISSING | — | `translation` task يعتمد Gemini البعيد فقط (`AICapabilityRegistry.ts:118-130`)؛ لا مترجم محلي |
 
 ---
@@ -107,16 +111,16 @@
 
 | # | المكوّن | الحالة | التفاصيل |
 |---|---|---|---|
-| D1 | التخزين المحلي الدائم: `idbStore.ts` (`vireon-ai-db` v2: `projects`, `files`, `templates`, `settings`, `counters`) + OPFS لملفات التصدير المؤقتة (`webcodecsEncoder.ts`) | REAL | المشاريع + ملفات الوسائط الأصلية Blob تُحفظ في IndexedDB؛ `MediaContext` serialize/restore كامل؛ `deleteProject` ينظف ملفات الوسائط |
+| D1 | التخزين المحلي الدائم: `idbStore.ts` (`vireon-ai-db` v3: `projects`, `files`, `templates`, `settings`, `counters`, `trash`) + OPFS لملفات التصدير المؤقتة (`webcodecsEncoder.ts`) | REAL | المشاريع + ملفات الوسائط الأصلية Blob تُحفظ في IndexedDB؛ `MediaContext` serialize/restore كامل؛ `deleteProject` ينظف ملفات الوسائط؛ سلة المحذوفات الحقيقية في `trash` (v3) |
 | D2 | استعادة الأعطال `ProjectRecoveryService` | REAL | لقطات حالة مختصرة في `localStorage` بحد أدنى 5 ثوانٍ بين الكتابات |
 | D3 | نسخة احتياطية للمشروع (`.vieron`) | MISSING | لا يوجد تصدير/استيراد مشروع كامل بملفاته؛ الاعتماد على IndexedDB فقط يعني ضياع كل المشاريع بمسح بيانات التطبيق |
 | D4 | مرآة فهرس المشاريع الأصلية `NativeProjectIndex` + `ProjectIndexStore.kt` | REAL | تعكس `ProjectMeta` فقط لمشغّل أندرويد دون نقل بيانات المشروع |
 | D5 | تحديث APK `ApkUpdateService` + `ApkUpdateManager.kt` | REAL | Manifest من GitHub Releases، HTTPS فقط، تحقق SHA-256 أثناء التنزيل، فحص package/signature قبل التثبيت، حفظ في MediaStore/مثبّت النظام |
-| D6 | تحديث Web OTA (`WebUpdateService`, `CapgoOtaProvider`, `public/ota-manifest*.json`) | STUB/DEAD | غير موصولة بالواجهة (`SettingsScreen` يستخدم SW فقط)؛ إضافة `VireonOTA` غير موجودة في `android/`; المانيفستات تشير إلى `https://rhythm-vieron-studio.lovable.app/bundles/web-1.0.0.zip` غير موجود؛ `verifySignature` يقبل أي نص طوله > 10 حرفاً (`checksum.ts:104-113`) |
+| D6 | تحديث Web OTA (`WebUpdateService`, `CapgoOtaProvider`, `public/ota-manifest*.json`) | REMOVED | أُزيلت في 1.1.9 بالكامل (`WebUpdateService`/`OtaProvider`/`compatibility`/`checksum`/`types`/`index`، `otaEngine.test.ts`، `ota-manifest*.json`، دورة OTA في `App.tsx`)، مع الإبقاء على `ApkUpdateService` لتحديث APK فقط |
 | D7 | PWA / Service Worker | REAL | Workbox + ترويسات تخزين محلي (`public/sw.js`), وتحديث SW من الإعدادات |
 | D8 | جسر الوسائط الأصلي `VireonBridge.kt` | REAL | حفظ ملفات/MediaStore/مشاركة/استيراد/تصدير MediaMuxer/فحص وسائط/تخزين — مسارات أصلية حقيقية |
 | D9 | رابط تطبيق الويب | REAL | `appLinks.ts:8` = `https://rhythm-vieron-studio.lovable.app` معروض في الإعدادات (فتح/نسخ/مشاركة) وفي `README.md:10` |
-| D10 | بقايا سحابية في المستودع | STUB/LEGACY | `supabase/functions/{google-auth,replicate-run,transcribe,transcribe-groq}`، `drizzle/` + `drizzle.config.ts`، اعتماديات `@lovable.dev/cloud-auth-js` و`drizzle-*`/`postgres`، `src/lib/groqTranscribe.ts` (ميت)، و`AIManager` يسجّل Groq/Gemini |
+| D10 | بقايا سحابية في المستودع | REMOVED | أُزيلت في 1.1.9: `supabase/`، `drizzle/` + `drizzle.config.ts`، `src/lib/groqTranscribe.ts`، `src/lib/net.ts`، مزوّدا Groq/Gemini و`RemoteProvider`، alias `publishTemplateToSupabase`، واعتماديات `@lovable.dev/*` و`drizzle-*`/`postgres`؛ استُبدلت خطوط Google Fonts المحمّلة عن بعد بـ `@fontsource` المرفقة |
 
 ---
 
@@ -206,10 +210,35 @@
 ## 9. ملحق التحقق
 
 - `npx tsc -p tsconfig.app.json --noEmit` ⇒ نظيف.
-- `npx vitest run` ⇒ 57 ملف / 423 اختبار ناجح.
+- `npx vitest run` ⇒ 57 ملف / 411 اختبار ناجح (1.1.8 كان 423؛ تقاعدت اختبارات OTA المحذوفة وأُضيفت 10 اختبارات سلة/نسخ/تفعيل Premium).
 - بصمات Whisper (عيّنة):
   - `encoder_model_quantized.onnx`: 10,124,910 بايت، SHA-256 يبدأ `FD9D995B9DCB0520` — متطابق في `whisper-tiny` و`whisper-base`.
   - `decoder_model_merged_quantized.onnx`: 30,727,765 بايت، SHA-256 يبدأ `6C0C125986B007D2` — متطابق في المجلدين.
   - `config.json` (2,401 بايت، `60FC7D5F...`) و`tokenizer.json` (2,595,318 بايت، `2EDA9A75...`) متطابقان أيضاً.
 - أصول `public/` المرفقة: `models/mediapipe` 14.4MB، `wasm/mediapipe` 32.2MB، `wasm/ort-1.27` 76.1MB، `wasm/transformers` 82.5MB، `ffmpeg` 30.8MB، `audio/music` 3.4MB، `audio/sfx` 0.5MB، `models/whisper-tiny` ~42MB، `models/whisper-base` ~42MB (مكرر)، `models/rmbg` 0.0MB (JSON فقط).
 - إصدار APK المنشور حالياً: `VIERON-1.1.8.apk` (release v1.1.8) — لا يوجد APK جديد في هذا التدقيق.
+
+---
+
+## 10. تحديث 1.1.9 — ما نُفّذ فعلياً
+
+### أ) إصلاحات P0 (بيانات وسلامة وصدق)
+1. **سلة محذوفات حقيقية:** `idbStore.ts` رفع `DB_VERSION` إلى 3 وأضاف `STORE_TRASH`؛ `src/lib/projectTrash.ts` ينفّذ النقل للسلة (كتابة سجل السلة ثم حذف سجل المشروع مع إبقاء Blobs)، الاستعادة، الحذف النهائي (حذف مفاتيح `media:`/`audio:`/`overlay:` + سجل السلة)، تنقية ما تجاوز 7 أيام، وتنظيف `localStorage` القديم `vireon:trash`. `ProjectsScreen`/`MediaContext` يستخدمان هذه الواجهات.
+2. **نسخ وإعادة تسمية المشروع:** `duplicateProject` عبر `idbStore` فقط، استنساخ Blobs عبر `blob.slice` بمعرّفات جديدة وإعادة تعيين مراجع المقاطع، معالجة أخطاء واضحة؛ `renameProject` يستخدم `idbStore`.
+3. **تفعيل Premium:** `PaymentPaywall` يستدعي `setPremium(true)` بعد إرسال المرجع/رمز التفعيل المحلي (رفض المرجع الفارغ)، لا وعد بـ«المراجعة خلال ساعة»؛ `AdGateContext` يحل الطلب المعلّق بالتفعيل أو الرفض عند الإغلاق؛ حالة Premium ظاهرة في `SettingsScreen`.
+4. **حذف `public/models/whisper-base` المكرر** من المصدر والـ APK (توفير ~42MB) وإزالة `whisper-base` من مرشحات `whisper-worker`.
+5. **إزالة السلوكيات الوهمية:** الموجة الصوتية تُرجع `success:false` بلا تخزين فشل؛ `ImageUpscalerService.encodeOutput` يرمي `AI_INFERENCE_FAILED`؛ `AIDownloadManager.ensureModelDownloaded` يتطلب منزّلًا حقيقياً؛ `VideoSegmentationEngine` بلا إحصاءات مفبركة؛ إزالة Web OTA بالكامل (`WebUpdateService`/`OtaProvider`/`checksum`/`compatibility`/`types`/`index`، اختبار `otaEngine`، `ota-manifest*.json`، ودورة OTA في `App.tsx`) مع الإبقاء على `ApkUpdateService`.
+6. **تنظيف السحابة/الشبكة:** حذف `GroqProvider`/`GeminiProvider`/`RemoteProvider` وتسجيلاتهم وقدراتهم، حذف `groqTranscribe.ts`، إزالة alias `publishTemplateToSupabase` وتحديث نسخة `PrebuiltWorkflows`، حذف `supabase/` و`drizzle/` و`drizzle.config.ts` و`net.ts`، إزالة اعتماديات `@lovable.dev/*` و`drizzle-*`/`postgres`/`lovable-tagger`، إزالة Google Fonts من `index.html` و`preconnect` من `performanceOptimizations` واستخدام `@fontsource` المرفقة.
+
+### ب) إصلاح أخطاء أبلغ عنها المستخدم
+7. **اختيار الملفات لا يدخل المحرر:** `MediaPicker` يستخدم حارس إعادة دخول `pickingRef`، بلا مؤقت إلغاء 1500ms، تراجع لإدخال مخفي فقط لغير الأصلي أو بعد فشل الأصلي، إلغاء صامت، رسالة فشل/ملف غير مدعوم محلية، تصفية حسب `accept` قبل `handleFiles`، و`onPicked` فقط عند وجود عناصر. `createNewProjectWithFiles` يتحقق عبر `src/lib/mediaValidation.ts` المشترك قبل `newProject()`.
+8. **ميضة العنصر الرمادي في معاينة أندرويد:** `mediaReady` يبدأ `false` ويُصفَّر عند تغيير المقطع/المصدر، ولا يُضبط إلا على أحداث جاهزية الإطار (`loadeddata`/`canPlay`/`seeked`/`onLoad`)؛ أُزيل الضبط من `onLoadedMetadata`؛ عتامة الفيديو/الصورة ومرآة الضباب مقيّدة بـ `mediaReady`.
+
+### ج) التحقق
+- `npx tsc -p tsconfig.app.json --noEmit` ⇒ نظيف.
+- `npx vitest run` ⇒ 57 ملف / 411 اختبار ناجح (منها 10 اختبارات جديدة: سلة/نسخ/تنقية + تفعيل Premium + طلب AdGate المعلّق).
+- `npm run build` + `node scripts/verify-web-assets.cjs` ⇒ تطابق بصمة الأصول بين `dist` و`android` و`ios`.
+- APK 1.1.9: `versionCode=19`, `versionName=1.1.9`، يُتحقق من الحجم وSHA-256 عند النشر (سجل الإصدار).
+
+### د) ما بقي مفتوحاً (P1/P2)
+- استبدال صور Unsplash المصغّرة بأصول محلية/Canvas، منع السقوط إلى CDN في Web WASM، تصحيح التسميات التسويقية (LUT/AI Enhance/neural grading/مشاركة القالب والمشروع)، الكاميرا/القناع، اختبارات واجهة `ExportDialog`/اللوحات/الكاميرا، واختبار أندرويد على جهاز حقيقي.
