@@ -16,6 +16,7 @@ import {
   EnhancementDspState,
   SIGMOID_LUT,
 } from "./enhancementDsp";
+import type { VideoProcessingMode } from "./types";
 
 export interface WorkerEnhancePayload {
   type: "ENHANCE_FRAME";
@@ -24,6 +25,7 @@ export interface WorkerEnhancePayload {
   height: number;
   dataBuffer: ArrayBuffer;
   options?: {
+    mode?: VideoProcessingMode;
     claheClipLimit?: number;
     denoiseIntensity?: number;
     sharpnessIntensity?: number;
@@ -74,6 +76,7 @@ export type WorkerMessageIn =
 
 // Persistent worker state across video frames
 const enhanceDspState = new EnhancementDspState();
+let activeEnhanceMode: VideoProcessingMode | null = null;
 
 function processSegmentationComposition(
   width: number,
@@ -282,6 +285,21 @@ self.onmessage = (e: MessageEvent<WorkerMessageIn>) => {
     if (msg.type === "ENHANCE_FRAME") {
       const data = new Uint8ClampedArray(msg.dataBuffer);
       const sampleOrig = msg.sampleOriginalBuffer ? new Uint8ClampedArray(msg.sampleOriginalBuffer) : null;
+      const prevLumIn = msg.prevLuminanceBuffer ? new Float32Array(msg.prevLuminanceBuffer) : null;
+
+      // First frame of a job has no previous luminance or the task mode changed:
+      // reset temporal history. Subsequent same-mode frames recycle the incoming
+      // luminance buffer for zero-alloc transfer.
+      const mode: VideoProcessingMode = msg.options?.mode ?? "enhance";
+      if (!prevLumIn || activeEnhanceMode !== mode) {
+        enhanceDspState.reset();
+        activeEnhanceMode = mode;
+      }
+      const numPixels = msg.width * msg.height;
+      const luminanceOut =
+        prevLumIn && prevLumIn.length === numPixels
+          ? prevLumIn
+          : new Float32Array(numPixels);
 
       const { currentLuminance, metrics } = processEnhanceFrameShared(
         msg.width,
@@ -289,7 +307,8 @@ self.onmessage = (e: MessageEvent<WorkerMessageIn>) => {
         data,
         msg.options || {},
         enhanceDspState,
-        sampleOrig
+        sampleOrig,
+        luminanceOut
       );
 
       const transferList: Transferable[] = [data.buffer, currentLuminance.buffer];

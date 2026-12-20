@@ -7,6 +7,7 @@ export async function createSoftwareVideoSession(params: {
   audioBuffer?: AudioBuffer | null; options?: VideoAIOptions;
 }): Promise<EncoderSession> {
   const { FFmpeg } = await import("@ffmpeg/ffmpeg");
+  const { loadLocalFFmpeg } = await import("@/lib/localFfmpeg");
   const ffmpeg = new FFmpeg();
   let state: EncoderSession["state"] = "CREATED" as EncoderSession["state"];
   let error: Error | null = null;
@@ -19,11 +20,11 @@ export async function createSoftwareVideoSession(params: {
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Canvas unavailable for software encoding.");
   try {
-    await ffmpeg.load({ coreURL: "/ffmpeg/ffmpeg-core.js", wasmURL: "/ffmpeg/ffmpeg-core.wasm" });
+    await loadLocalFFmpeg(ffmpeg);
   } catch (cause) {
     ffmpeg.terminate();
     console.error("[SoftwareVideoEncoder] FFmpeg load failed:", cause);
-    throw new Error("تعذر تشغيل حفظ الفيديو على هذا الجهاز. أعد فتح التطبيق مع اتصال بالإنترنت.");
+    throw new Error("تعذر تشغيل محرك الحفظ المحلي (FFmpeg) المضمّن في التطبيق. جرّب إعادة فتح التطبيق أو استخدام مقطع أقصر.");
   }
   state = "PROCESSING" as EncoderSession["state"];
 

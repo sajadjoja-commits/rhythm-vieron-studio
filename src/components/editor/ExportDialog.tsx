@@ -525,19 +525,13 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         toast.info(isRTL() ? "جاري تحضير موارد التصدير..." : "Preparing export resources...");
         try {
           const { FFmpeg } = await import("@ffmpeg/ffmpeg");
-          const { toBlobURL } = await import("@ffmpeg/util");
+          const { loadLocalFFmpeg } = await import("@/lib/localFfmpeg");
           const ffmpeg = new FFmpeg();
           ffmpeg.on("log", ({ message }) => {
             if (import.meta.env.DEV) console.log("FFmpeg Log:", message);
           });
 
-          const origin = typeof window !== "undefined" ? window.location.origin : "";
-          const coreUrl = `${origin}/ffmpeg/ffmpeg-core.js`;
-          const wasmUrl = `${origin}/ffmpeg/ffmpeg-core.wasm`;
-          await ffmpeg.load({
-            coreURL: await toBlobURL(coreUrl, "text/javascript"),
-            wasmURL: await toBlobURL(wasmUrl, "application/wasm"),
-          });
+          await loadLocalFFmpeg(ffmpeg);
           ffmpegRef.current = ffmpeg;
           if (import.meta.env.DEV) console.log("FFmpeg core loaded successfully from local bundle.");
           return ffmpeg;

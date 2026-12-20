@@ -25,7 +25,7 @@ export interface VideoVerificationOptions {
   expectedDuration?: number;
   expectedWidth?: number;
   expectedHeight?: number;
-  taskType?: "enhance-video" | "remove-video-background" | "video-denoise";
+  taskType?: "enhance-video" | "remove-video-background" | "video-denoise" | "video-autocolor";
   inputSampleFrames?: VideoSampleFrame[];
   expectedAlpha?: boolean;
 }

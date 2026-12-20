@@ -1,16 +1,15 @@
 /**
  * Video Enhancement Engine
- * Authentic, high-performance frame processing pipeline:
- * 1. Multi-scale Adaptive CLAHE (Luminance Dynamic Range Equalization)
- * 2. Spatial-Temporal Bilateral Filtering & Denoising (Edge-preserving noise removal via LUT)
- * 3. Thresholded Unsharp Masking (High-frequency micro-detail refinement)
- * 4. Dynamic Vibrance & Gray-World Auto Color Balancing with Temporal EMA
- * 
+ * Authentic, high-performance frame processing pipeline with distinct modes:
+ * - enhance: Multi-scale Adaptive CLAHE + Bilateral smoothing + Unsharp + Vibrance + AWB
+ * - denoise: Motion-adaptive temporal frame blend + wide-range bilateral spatial denoise
+ * - autocolor: Per-channel percentile auto levels + gray-world AWB + vibrance
+ *
  * Uses the shared enhancementDsp pipeline to guarantee 100% parity between
  * dedicated Web Worker and main-thread fallback without code duplication.
  */
 
-import { VideoAIOptions } from "./types";
+import { VideoAIOptions, VideoProcessingMode } from "./types";
 import { EnhancementDspState, processEnhanceFrameShared } from "./enhancementDsp";
 
 export interface FrameComparisonMetrics {
@@ -28,6 +27,7 @@ export interface FrameComparisonMetrics {
 export class VideoEnhancementEngine {
   private static instance: VideoEnhancementEngine;
   private dspState = new EnhancementDspState();
+  private activeMode: VideoProcessingMode | null = null;
 
   public static getInstance(): VideoEnhancementEngine {
     if (!VideoEnhancementEngine.instance) {
@@ -38,24 +38,37 @@ export class VideoEnhancementEngine {
 
   public resetState(): void {
     this.dspState.reset();
+    this.activeMode = null;
   }
 
   /**
-   * Applies the complete multi-pass enhancement chain to a frame's ImageData.
+   * Applies the selected processing mode to a frame's ImageData in place.
    */
   public processFrame(
     imageData: ImageData,
     options?: VideoAIOptions,
-    _prevLuminanceBuffer?: Float32Array | null
+    prevLuminanceBuffer?: Float32Array | null,
+    modeOverride?: VideoProcessingMode
   ): {
     currentLuminance: Float32Array;
   } {
+    const mode: VideoProcessingMode =
+      modeOverride || options?.processingMode || "enhance";
+
+    // First frame of a job (no previous luminance) or mode switch always resets
+    // temporal history so state from an earlier job can never leak in.
+    if (!prevLuminanceBuffer || this.activeMode !== mode) {
+      this.dspState.reset();
+      this.activeMode = mode;
+    }
+
     const res = processEnhanceFrameShared(
       imageData.width,
       imageData.height,
       imageData.data,
-      options || {},
+      { ...(options || {}), mode },
       this.dspState,
+      null,
       null
     );
 

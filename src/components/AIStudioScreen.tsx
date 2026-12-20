@@ -392,7 +392,14 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
 
     try {
       if (selectedTool.category === "video") {
-        const videoTaskType = selectedTool.actionName === "video-bg-removal" ? "remove-video-background" : "enhance-video";
+        const videoTaskType =
+          selectedTool.actionName === "video-bg-removal"
+            ? "remove-video-background"
+            : selectedTool.actionName === "video-denoise"
+            ? "video-denoise"
+            : (selectedTool as any).payload?.autoColor || selectedTool.actionName === "auto-color-enhance"
+            ? "video-autocolor"
+            : "enhance-video";
         const res = await VideoJobManager.getInstance().startJob({
           taskType: videoTaskType,
           videoInput: inputMedia.url,
@@ -414,6 +421,14 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 : videoBgMode === "black"
                 ? "black"
                 : "transparent",
+            onProgress: (p) => {
+              setCurrentProgress({
+                jobId: p.jobId,
+                percentage: p.percentage,
+                currentStage: p.message,
+                status: p.stage === "COMPLETED" ? "completed" : "processing",
+              });
+            },
           },
         });
 

@@ -64,21 +64,14 @@ export class AdvancedExportEngine {
       });
 
       const { FFmpeg: FFmpegClass } = await import("@ffmpeg/ffmpeg");
-      const { toBlobURL: blobUrlFunc } = await import("@ffmpeg/util");
+      const { loadLocalFFmpeg } = await import("@/lib/localFfmpeg");
 
       const ffmpeg = new FFmpegClass();
       ffmpeg.on("log", ({ message }) => {
         console.log("[FFmpeg Log]:", message);
       });
 
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const coreUrl = `${origin}/ffmpeg/ffmpeg-core.js`;
-      const wasmUrl = `${origin}/ffmpeg/ffmpeg-core.wasm`;
-
-      await ffmpeg.load({
-        coreURL: await blobUrlFunc(coreUrl, "text/javascript"),
-        wasmURL: await blobUrlFunc(wasmUrl, "application/wasm"),
-      });
+      await loadLocalFFmpeg(ffmpeg);
 
       this.ffmpeg = ffmpeg;
       this.isLoaded = true;

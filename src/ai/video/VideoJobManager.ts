@@ -164,19 +164,20 @@ export class VideoJobManager {
 
     const executionPromise = (async (): Promise<VideoAIResult> => {
       try {
-        const result = taskType === "remove-video-background"
-          ? await this.engine.removeVideoBackground(videoInput, {
-              ...options,
-              jobId,
-              abortSignal: abortController.signal,
-              onProgress: (p) => this.handleEngineProgress(jobId, p, options?.onProgress),
-            })
-          : await this.engine.enhanceVideo(videoInput, {
-              ...options,
-              jobId,
-              abortSignal: abortController.signal,
-              onProgress: (p) => this.handleEngineProgress(jobId, p, options?.onProgress),
-            });
+        const engineOptions = {
+          ...options,
+          jobId,
+          abortSignal: abortController.signal,
+          onProgress: (p: VideoProgressEvent) => this.handleEngineProgress(jobId, p, options?.onProgress),
+        };
+        const result =
+          taskType === "remove-video-background"
+            ? await this.engine.removeVideoBackground(videoInput, engineOptions)
+            : taskType === "video-denoise"
+            ? await this.engine.denoiseVideo(videoInput, engineOptions)
+            : taskType === "video-autocolor"
+            ? await this.engine.autoColorVideo(videoInput, engineOptions)
+            : await this.engine.enhanceVideo(videoInput, engineOptions);
 
         // 1. Stage: ATTACHING_PREVIEW
         jobRecord.status = "ATTACHING_PREVIEW";
@@ -222,8 +223,14 @@ export class VideoJobManager {
 
         // Safe History Recording
         try {
+          const historyTaskType =
+            taskType === "remove-video-background"
+              ? "background-removal"
+              : taskType === "video-denoise"
+              ? "noise-reduction"
+              : "enhance-media";
           AIHistoryManager.getInstance().recordJob(
-            taskType === "remove-video-background" ? "background-removal" : "enhance-media",
+            historyTaskType,
             result.appliedEngine || "VideoProcessingEngine",
             result.executionTimeMs || jobRecord.elapsedMs,
             `hash_${jobId}`,

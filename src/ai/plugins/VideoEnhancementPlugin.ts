@@ -108,11 +108,14 @@ export class VideoEnhancementPlugin extends BasePlugin {
       };
 
       const action: VideoActionType = (actionName as VideoActionType) || vidPayload.action || "composite-video-enhance";
+      const payloadAutoColor = Boolean((vidPayload as any)?.autoColor);
       const historyTaskType =
         action === "video-bg-removal"
           ? "background-removal"
           : action === "video-denoise" || (action as string) === "fastdvdnet-video-denoise"
           ? "noise-reduction"
+          : action === "auto-color-enhance" || (action === "composite-video-enhance" && payloadAutoColor)
+          ? "enhance-media"
           : "enhance-media";
 
 async function isBlobUrlAlive(url: string | undefined): Promise<boolean> {
@@ -179,13 +182,10 @@ async function isBlobUrlAlive(url: string | undefined): Promise<boolean> {
           },
         });
       } else if (action === "video-denoise" || (action as string) === "fastdvdnet-video-denoise") {
-        res = await this.engine.enhanceVideo(vidPayload.videoBase64OrUrl, {
+        res = await this.engine.denoiseVideo(vidPayload.videoBase64OrUrl, {
           jobId: options?.jobId,
           abortSignal: options?.abortSignal,
           denoiseIntensity: vidPayload.denoiseIntensity ?? 0.85,
-          sharpnessIntensity: 0.2,
-          claheClipLimit: 1.2,
-          colorVibrance: 0.05,
           preserveAudio: vidPayload.preserveAudio ?? true,
           onProgress: (p) => {
             options?.onProgress?.({
@@ -195,6 +195,32 @@ async function isBlobUrlAlive(url: string | undefined): Promise<boolean> {
               status: "processing",
               taskId: options?.jobId || "vid_job",
               taskType: "noise-reduction",
+              stage: p.stage as any,
+              progress: p.percentage / 100,
+              message: p.message,
+              metadata: {
+                currentFrame: p.currentFrame,
+                totalFrames: p.totalFrames,
+                fps: p.fps,
+                etaSeconds: p.etaSeconds,
+              },
+            });
+          },
+        });
+      } else if (action === "auto-color-enhance" || (action === "composite-video-enhance" && payloadAutoColor)) {
+        res = await this.engine.autoColorVideo(vidPayload.videoBase64OrUrl, {
+          jobId: options?.jobId,
+          abortSignal: options?.abortSignal,
+          colorVibrance: vidPayload.colorVibrance ?? 0.35,
+          preserveAudio: vidPayload.preserveAudio ?? true,
+          onProgress: (p) => {
+            options?.onProgress?.({
+              jobId: options?.jobId || "vid_job",
+              percentage: p.percentage,
+              currentStage: p.stage,
+              status: "processing",
+              taskId: options?.jobId || "vid_job",
+              taskType: "enhance-media",
               stage: p.stage as any,
               progress: p.percentage / 100,
               message: p.message,

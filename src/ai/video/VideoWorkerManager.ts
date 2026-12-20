@@ -17,7 +17,7 @@
  * timeout supervision, cancellation, and graceful local fallback if Workers are blocked.
  */
 
-import { VideoAITaskType, VideoAIOptions, VideoAIResult } from "./types";
+import { VideoAITaskType, VideoAIOptions, VideoAIResult, VideoProcessingMode } from "./types";
 import { VideoJobManager, VideoJobRecord } from "./VideoJobManager";
 import { VideoEnhancementEngine, FrameComparisonMetrics } from "./VideoEnhancementEngine";
 
@@ -67,6 +67,9 @@ export class VideoWorkerManager {
   private permanentlyLocalFallback = false;
   private lastTimeoutTimestamp = 0;
   private readonly fallbackResetCooldownMs = 120_000;
+  /** Tracks whether the previous frame was processed on the main thread fallback. */
+  private lastFrameWasLocal = false;
+  private lastFrameMode: VideoProcessingMode | null = null;
 
   public static getInstance(): VideoWorkerManager {
     if (!VideoWorkerManager.instance) {
@@ -333,15 +336,32 @@ export class VideoWorkerManager {
     imageData: ImageData,
     options?: VideoAIOptions,
     prevLuminance?: Float32Array | null,
-    sampleOriginal?: Uint8ClampedArray | null
+    sampleOriginal?: Uint8ClampedArray | null,
+    modeOverride?: VideoProcessingMode
   ): Promise<WorkerEnhancementResult> {
+    const mode: VideoProcessingMode =
+      modeOverride || options?.processingMode || "enhance";
     if (!prevLuminance) {
       this.maybeResetFallbackForNewTask();
+      this.lastFrameWasLocal = false;
+      this.lastFrameMode = mode;
+    } else if (this.lastFrameMode !== mode) {
+      this.lastFrameWasLocal = false;
+      this.lastFrameMode = mode;
     }
-    if (!this.workerAvailable || !this.worker) {
-      // Local fallback
+
+    const runLocal = (): WorkerEnhancementResult => {
       const origCopy = sampleOriginal ? new Uint8ClampedArray(sampleOriginal) : null;
-      const res = VideoEnhancementEngine.getInstance().processFrame(imageData, options, prevLuminance);
+      // Continue engine temporal history only if the previous frame ran locally;
+      // if the worker handled earlier frames, reset engine history for this frame.
+      const continueLocal = this.lastFrameWasLocal;
+      const res = VideoEnhancementEngine.getInstance().processFrame(
+        imageData,
+        options,
+        continueLocal ? prevLuminance ?? null : null,
+        mode
+      );
+      this.lastFrameWasLocal = true;
       const metrics = origCopy
         ? VideoEnhancementEngine.getInstance().calculateFrameMetrics(origCopy, imageData.data)
         : null;
@@ -350,6 +370,11 @@ export class VideoWorkerManager {
         currentLuminance: res.currentLuminance,
         metrics,
       };
+    };
+
+    if (!this.workerAvailable || !this.worker) {
+      // Local fallback
+      return runLocal();
     }
 
     const id = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -370,12 +395,7 @@ export class VideoWorkerManager {
 
         console.warn(`[VideoWorkerManager] Worker request ${id} timed out after ${timeoutMs}ms.`);
         if (imageData.data.byteLength > 0) {
-          const validPrevLum = prevLuminance && prevLuminance.byteLength > 0 ? prevLuminance : null;
-          const res = VideoEnhancementEngine.getInstance().processFrame(imageData, options, validPrevLum);
-          resolve({
-            data: imageData.data,
-            currentLuminance: res.currentLuminance,
-          });
+          resolve(runLocal());
         } else {
           reject(new Error(`Enhance worker request ${id} timed out`));
         }
@@ -385,6 +405,7 @@ export class VideoWorkerManager {
         timer,
         resolve: (msg: any) => {
           this.recordFrameSuccessDuration(Math.max(1, Date.now() - requestStartMs));
+          this.lastFrameWasLocal = false;
           const processedData = new Uint8ClampedArray(msg.dataBuffer);
           const currentLuminance = new Float32Array(msg.currentLuminanceBuffer);
           resolve({
@@ -404,6 +425,7 @@ export class VideoWorkerManager {
           height,
           dataBuffer,
           options: {
+            mode,
             claheClipLimit: options?.claheClipLimit,
             denoiseIntensity: options?.denoiseIntensity,
             sharpnessIntensity: options?.sharpnessIntensity,
@@ -553,6 +575,8 @@ export class VideoWorkerManager {
       req.reject(new Error("Video task cancelled by user."));
       this.pendingRequests.delete(id);
     }
+    this.lastFrameWasLocal = false;
+    this.lastFrameMode = null;
     this.jobManager.cancelJob(jobId);
   }
 

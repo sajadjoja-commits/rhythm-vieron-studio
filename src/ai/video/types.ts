@@ -5,7 +5,11 @@
 export type VideoAITaskType =
   | "enhance-video"
   | "remove-video-background"
-  | "video-denoise";
+  | "video-denoise"
+  | "video-autocolor";
+
+/** DSP processing mode selected by the task type. */
+export type VideoProcessingMode = "enhance" | "denoise" | "autocolor";
 
 export type VideoAIStage =
   | "QUEUED"
@@ -55,6 +59,8 @@ export interface VideoProgressEvent {
 export interface VideoAIOptions {
   frameIndex?: number;
   jobId?: string;
+  /** Internal mode selector derived from task type (enhance / denoise / autocolor). */
+  processingMode?: VideoProcessingMode;
   maxResolution?: "original" | "1080p" | "720p" | "480p";
   targetFps?: number;
   outputFormat?: "mp4" | "webm";

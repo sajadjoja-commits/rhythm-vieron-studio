@@ -83,6 +83,8 @@ export class LocalVideoProcessor extends LocalProvider {
         ? "video-bg-removal"
         : taskType === "noise-reduction"
         ? "video-denoise"
+        : (vidPayload as any)?.autoColor || (vidPayload as any)?.taskType === "video-autocolor"
+        ? "auto-color-enhance"
         : (vidPayload as any)?.action || "composite-video-enhance";
 
     const res = await plugin.execute(action, vidPayload, {

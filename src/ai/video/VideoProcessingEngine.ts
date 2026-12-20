@@ -14,6 +14,7 @@ import {
   VideoProgressEvent,
   VideoCapabilityProfile,
   VideoResourceAssessment,
+  VideoProcessingMode,
 } from "./types";
 import { VideoCapabilityDetector } from "./VideoCapabilityDetector";
 import { VideoResourceManager } from "./VideoResourceManager";
@@ -24,8 +25,13 @@ import { VideoSegmentationEngine, MaskOrientationPolicy } from "./VideoSegmentat
 import { VideoEncoderEngine } from "./VideoEncoderEngine";
 import { VideoOutputVerifier, VideoSampleFrame } from "./VideoOutputVerifier";
 import { VideoWorkerManager } from "./VideoWorkerManager";
-import { WebCodecsVideoDecoder } from "./WebCodecsVideoDecoder";
+import { WebCodecsVideoDecoder, VideoDecoderTimeoutError } from "./WebCodecsVideoDecoder";
+import type { DecodedFrameItem, DecodedVideoMeta } from "./WebCodecsVideoDecoder";
 import { processingDimensions } from "./videoProcessingPolicy";
+import { detectVideoContainer, isWebCodecsDecodeContainer } from "./videoContainer";
+import { transcodeToMp4Blob } from "./localFfmpegTranscode";
+
+const FRAME_DECODE_TIMEOUT_MS = 8000;
 
 export class VideoProcessingEngine {
   private static instance: VideoProcessingEngine;
@@ -81,7 +87,33 @@ export class VideoProcessingEngine {
   }
 
   // --------------------------------------------------------------------------
-  // 2. VIDEO BACKGROUND REMOVAL
+  // 2. TEMPORAL VIDEO DENOISE (distinct from enhance)
+  // --------------------------------------------------------------------------
+  public async denoiseVideo(
+    videoInput: string | Blob | File,
+    options?: VideoAIOptions
+  ): Promise<VideoAIResult> {
+    return this.executeVideoPipeline("video-denoise", videoInput, {
+      ...options,
+      processingMode: "denoise",
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. AUTO VIDEO COLOR & DYNAMIC TONE (distinct from enhance/denoise)
+  // --------------------------------------------------------------------------
+  public async autoColorVideo(
+    videoInput: string | Blob | File,
+    options?: VideoAIOptions
+  ): Promise<VideoAIResult> {
+    return this.executeVideoPipeline("video-autocolor", videoInput, {
+      ...options,
+      processingMode: "autocolor",
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. VIDEO BACKGROUND REMOVAL
   // --------------------------------------------------------------------------
   public async removeVideoBackground(
     videoInput: string | Blob | File,
@@ -169,10 +201,109 @@ export class VideoProcessingEngine {
         recommendedEncoder: profile.recommendedEncoder,
       });
 
-      // 2. Prepare video and metadata
+      // 1.1 Container format gate:
+      // - MP4/MOV (ISO BMFF): WebCodecs decode with bounded timeouts + preflight
+      // - WebM/MKV/unknown: local FFmpeg WASM normalization to H.264 MP4
+      // - MP4 whose decoder preflight fails: local FFmpeg normalization retried once
+      const containerKind = await detectVideoContainer(videoInput);
+      logStage("CONTAINER_DETECTED", { containerKind });
+      let effectiveInput: string | Blob | File = videoInput;
+      let decodedAttempt: {
+        decoder: WebCodecsVideoDecoder;
+        meta: DecodedVideoMeta;
+        firstFrame: DecodedFrameItem;
+      } | null = null;
+
+      const attemptHardwareDecoder = async (
+        input: string | Blob | File
+      ): Promise<{
+        decoder: WebCodecsVideoDecoder;
+        meta: DecodedVideoMeta;
+        firstFrame: DecodedFrameItem;
+      } | null> => {
+        if (!profile.hasVideoDecoder || !WebCodecsVideoDecoder.isSupported()) return null;
+        const decoder = new WebCodecsVideoDecoder();
+        try {
+          const decMeta = await decoder.prepare(input, { timeoutMs: FRAME_DECODE_TIMEOUT_MS });
+          const first = await decoder.getNextFrame(FRAME_DECODE_TIMEOUT_MS);
+          if (!first) {
+            decoder.close();
+            return null;
+          }
+          return { decoder, meta: decMeta, firstFrame: first };
+        } catch (decErr) {
+          try {
+            decoder.close();
+          } catch {}
+          console.warn("[VideoProcessingEngine] WebCodecs decoder preflight failed:", decErr);
+          return null;
+        }
+      };
+
+      const normalizeWithLocalFfmpeg = async (reason: string): Promise<Blob> => {
+        logStage("LOCAL_FFMPEG_NORMALIZE", { containerKind, reason });
+        emitProgress("PREPARING", 4, 0, 100, "جاري تجهيز صيغة الفيديو محلياً (FFmpeg) دون اتصال...");
+        return transcodeToMp4Blob(videoInput, {
+          timeoutMs: 180_000,
+          signal: abortController.signal,
+          onProgress: (message) => {
+            emitProgress("PREPARING", 5, 0, 100, message);
+          },
+        });
+      };
+
+      if (!isWebCodecsDecodeContainer(containerKind)) {
+        // WebM / MKV / unknown containers must be normalized locally (no CDN, no cloud).
+        effectiveInput = await normalizeWithLocalFfmpeg("non-mp4-container");
+        decodedAttempt = await attemptHardwareDecoder(effectiveInput);
+      } else {
+        decodedAttempt = await attemptHardwareDecoder(effectiveInput);
+        if (!decodedAttempt) {
+          // MP4/MOV: retry once after local FFmpeg transcode to H.264 MP4.
+          try {
+            const normalized = await normalizeWithLocalFfmpeg("decoder-preflight-failed");
+            effectiveInput = normalized;
+            decodedAttempt = await attemptHardwareDecoder(normalized);
+          } catch (transcodeErr) {
+            if (abortController.signal.aborted || options?.abortSignal?.aborted) {
+              throw transcodeErr;
+            }
+            console.warn(
+              "[VideoProcessingEngine] Local FFmpeg normalization failed; falling back to last-resort sequential extractor:",
+              transcodeErr
+            );
+          }
+          if (!decodedAttempt) {
+            console.warn(
+              "[VideoProcessingEngine] Hardware decoder unavailable after normalization; using last-resort sequential frame extractor."
+            );
+          }
+        }
+      }
+
+      let webCodecsDecoder: WebCodecsVideoDecoder | null = decodedAttempt?.decoder ?? null;
+      let preflightFrame: DecodedFrameItem | null = decodedAttempt?.firstFrame ?? null;
+      const decoderMeta: DecodedVideoMeta | null = decodedAttempt?.meta ?? null;
+      if (webCodecsDecoder) {
+        cleanupTasks.push(() => {
+          try {
+            webCodecsDecoder?.close();
+          } catch {}
+        });
+      }
+      if (preflightFrame) {
+        const frameToRelease = preflightFrame;
+        cleanupTasks.push(() => {
+          try {
+            frameToRelease.frame.close();
+          } catch {}
+        });
+      }
+
+      // 2. Prepare video and metadata (from normalized input when transcoded)
       const targetFps = options?.targetFps || 30;
       const { video, meta, cleanup: cleanupSourceVideo } = await this.frameExtractor.prepareVideo(
-        videoInput,
+        effectiveInput,
         targetFps
       );
       cleanupTasks.push(cleanupSourceVideo);
@@ -184,44 +315,33 @@ export class VideoProcessingEngine {
       let fps = meta.fps;
       sourceVideoFps = fps;
 
-      // 2.1 Hardware WebCodecs Decoder Initialization (with bounded backpressure)
-      let webCodecsDecoder: WebCodecsVideoDecoder | null = null;
-      if (profile.hasVideoDecoder && WebCodecsVideoDecoder.isSupported()) {
-        try {
-          const decoder = new WebCodecsVideoDecoder();
-          const decMeta = await decoder.prepare(videoInput);
-          webCodecsDecoder = decoder;
-          cleanupTasks.push(() => decoder.close());
-          // Prefer exact hardware demuxer metadata if available
-          if (decMeta.width > 0 && decMeta.height > 0) {
-            width = decMeta.width;
-            height = decMeta.height;
-          }
-          if (decMeta.fps > 0) {
-            fps = decMeta.fps;
-            sourceVideoFps = fps;
-          }
-          if (decMeta.durationSeconds > 0) {
-            durationSeconds = decMeta.durationSeconds;
-          }
-          if (decMeta.totalFrames > 0) {
-            totalFrames = decMeta.totalFrames;
-          }
-          logStage("WEBCODECS_DECODER_READY", {
-            width,
-            height,
-            fps,
-            totalFrames,
-            durationSeconds,
-            hardwareAccelerated: true,
-          });
-        } catch (decErr) {
-          console.warn("[VideoProcessingEngine] WebCodecs hardware decoder could not be prepared, falling back to sequential extractor:", decErr);
-          webCodecsDecoder = null;
+      // 2.1 Apply exact hardware demuxer metadata if available
+      if (decoderMeta) {
+        if (decoderMeta.width > 0 && decoderMeta.height > 0) {
+          width = decoderMeta.width;
+          height = decoderMeta.height;
         }
+        if (decoderMeta.fps > 0) {
+          fps = decoderMeta.fps;
+          sourceVideoFps = fps;
+        }
+        if (decoderMeta.durationSeconds > 0) {
+          durationSeconds = decoderMeta.durationSeconds;
+        }
+        if (decoderMeta.totalFrames > 0) {
+          totalFrames = decoderMeta.totalFrames;
+        }
+        logStage("WEBCODECS_DECODER_READY", {
+          width,
+          height,
+          fps,
+          totalFrames,
+          durationSeconds,
+          hardwareAccelerated: true,
+        });
       }
 
-      logStage("DECODER_READY", { width, height, durationSeconds, fps, totalFrames, hasAudio: meta.hasAudio, useWebCodecs: !!webCodecsDecoder });
+      logStage("DECODER_READY", { width, height, durationSeconds, fps, totalFrames, hasAudio: meta.hasAudio, useWebCodecs: !!webCodecsDecoder, containerKind });
 
       const originalWidth = width;
       const originalHeight = height;
@@ -356,9 +476,18 @@ export class VideoProcessingEngine {
       let silentEmptyMaskWarned = false;
 
       // 5. High-Performance Frame Processing Loop
+      const processingMode: VideoProcessingMode =
+        taskType === "video-denoise" ? "denoise" : taskType === "video-autocolor" ? "autocolor" : "enhance";
+      const taskStageLabel =
+        taskType === "remove-video-background"
+          ? "عزل الخلفية"
+          : taskType === "video-denoise"
+          ? "تنقية الفيديو زمنياً"
+          : taskType === "video-autocolor"
+          ? "موازنة ألوان الفيديو"
+          : "تحسين وضوح الفيديو";
       let pendingAddFrame: Promise<void> | null = null;
-      let nextFramePromise: ReturnType<WebCodecsVideoDecoder["getNextFrame"]> | null =
-        webCodecsDecoder ? webCodecsDecoder.getNextFrame() : null;
+      let nextFramePromise: ReturnType<WebCodecsVideoDecoder["getNextFrame"]> | null = null;
       let cachedMaskInfo: Awaited<ReturnType<typeof this.segmentationEngine.segmentImageSource>> | null = null;
       const earlyEnhanceCheckFrame = Math.max(40, Math.ceil(totalFrames * 0.1));
 
@@ -386,7 +515,24 @@ export class VideoProcessingEngine {
           let activeVideoFrame: VideoFrame | null = null;
 
           if (webCodecsDecoder) {
-            const frameItem = await nextFramePromise;
+            let frameItem: DecodedFrameItem | null = null;
+            try {
+              if (frameIdx === 0 && preflightFrame) {
+                frameItem = preflightFrame;
+                preflightFrame = null;
+              } else if (nextFramePromise) {
+                frameItem = await nextFramePromise;
+              } else {
+                frameItem = await webCodecsDecoder.getNextFrame(FRAME_DECODE_TIMEOUT_MS);
+              }
+            } catch (frameErr) {
+              if (frameErr instanceof VideoDecoderTimeoutError) {
+                throw new Error(
+                  `تجاوز فك ترميز إطار الفيديو المهلة المحددة (${FRAME_DECODE_TIMEOUT_MS / 1000} ثوانٍ). أعد المحاولة أو استخدم مقطعاً أقصر.`
+                );
+              }
+              throw frameErr;
+            }
             if (!frameItem) {
               // Decoder reached end of stream cleanly
               break;
@@ -397,7 +543,10 @@ export class VideoProcessingEngine {
 
             // Prefetch next frame while processing current frame (max 2 open frames)
             if (frameIdx + 1 < totalFrames) {
-              nextFramePromise = webCodecsDecoder.getNextFrame();
+              const prefetched = webCodecsDecoder.getNextFrame(FRAME_DECODE_TIMEOUT_MS);
+              // Mark as handled early to avoid unhandled-rejection noise; we still await it.
+              prefetched.catch(() => {});
+              nextFramePromise = prefetched;
             } else {
               nextFramePromise = null;
             }
@@ -429,7 +578,7 @@ export class VideoProcessingEngine {
           }
 
           // Apply task-specific processing via Dedicated Worker / Accelerated Model pipeline
-          if (taskType === "enhance-video" || taskType === "video-denoise") {
+          if (taskType === "enhance-video" || taskType === "video-denoise" || taskType === "video-autocolor") {
             let enhancedPixels: Uint8ClampedArray;
             try {
               const res = await this.workerManager.processEnhanceFrame(
@@ -438,7 +587,8 @@ export class VideoProcessingEngine {
                 imageData,
                 options,
                 prevLuminanceBuffer,
-                origDataCopy
+                origDataCopy,
+                processingMode
               );
               prevLuminanceBuffer = res.currentLuminance;
               enhancedPixels = res.data;
@@ -447,7 +597,7 @@ export class VideoProcessingEngine {
                 if (res.metrics.meanPixelDifference > maxMeanDiff) maxMeanDiff = res.metrics.meanPixelDifference;
                 if (res.metrics.changedPixelPercentage > maxChangedPct) maxChangedPct = res.metrics.changedPixelPercentage;
                 console.log(
-                  `[VideoProcessingEngine] Frame ${frameIdx + 1}/${totalFrames} [Enhance]: meanDiff=${res.metrics.meanPixelDifference.toFixed(2)}, changed%=${res.metrics.changedPixelPercentage.toFixed(1)}%, lum=[${res.metrics.luminanceOriginal.toFixed(1)}->${res.metrics.luminanceProcessed.toFixed(1)}], contrast=[${res.metrics.contrastOriginal.toFixed(1)}->${res.metrics.contrastProcessed.toFixed(1)}]`
+                  `[VideoProcessingEngine] Frame ${frameIdx + 1}/${totalFrames} [${processingMode}]: meanDiff=${res.metrics.meanPixelDifference.toFixed(2)}, changed%=${res.metrics.changedPixelPercentage.toFixed(1)}%, lum=[${res.metrics.luminanceOriginal.toFixed(1)}->${res.metrics.luminanceProcessed.toFixed(1)}], contrast=[${res.metrics.contrastOriginal.toFixed(1)}->${res.metrics.contrastProcessed.toFixed(1)}]`
                 );
               }
             } catch (enhErr) {
@@ -456,7 +606,12 @@ export class VideoProcessingEngine {
                 imageData.data.byteLength > 0 ? imageData : ctx.getImageData(0, 0, width, height);
               const validPrevLum =
                 prevLuminanceBuffer && prevLuminanceBuffer.byteLength > 0 ? prevLuminanceBuffer : null;
-              const fallbackRes = this.enhancementEngine.processFrame(validImageData, options, validPrevLum);
+              const fallbackRes = this.enhancementEngine.processFrame(
+                validImageData,
+                options,
+                validPrevLum,
+                processingMode
+              );
               prevLuminanceBuffer = fallbackRes.currentLuminance;
               enhancedPixels = validImageData.data;
             }
@@ -675,7 +830,7 @@ export class VideoProcessingEngine {
               percent,
               frameIdx + 1,
               totalFrames,
-              `معالجة الإطار ${frameIdx + 1} من ${totalFrames} (${movingAvgFps.toFixed(1)} FPS)...`
+              `جاري ${taskStageLabel}: الإطار ${frameIdx + 1} من ${totalFrames} (${movingAvgFps.toFixed(1)} FPS)...`
             );
           }
         }
@@ -755,8 +910,19 @@ export class VideoProcessingEngine {
         const sizeMB = Number((outputBlob.size / (1024 * 1024)).toFixed(2));
 
         const hasAlpha = taskType === "remove-video-background" && (!options?.backgroundColor || options.backgroundColor === "transparent");
+        const baseEngine = profile.hasWebCodecs
+          ? "WebCodecs Hardware AI Pipeline"
+          : "Optimized Media Muxer AI Pipeline";
+        const appliedEngine =
+          taskType === "video-denoise"
+            ? `${baseEngine} (Temporal Bilateral Denoise)`
+            : taskType === "video-autocolor"
+            ? `${baseEngine} (Auto Levels & White Balance)`
+            : taskType === "remove-video-background"
+            ? `${baseEngine} (MediaPipe Neural Cutout)`
+            : `${baseEngine} (Adaptive CLAHE Enhance)`;
 
-        logStage("COMPLETED", { outputUrl, sizeMB, executionTimeMs, hasAlpha });
+        logStage("COMPLETED", { outputUrl, sizeMB, executionTimeMs, hasAlpha, appliedEngine });
         emitProgress("COMPLETED", 100, totalFrames, totalFrames, "اكتملت معالجة الفيديو بنجاح!");
 
         return {
@@ -774,7 +940,7 @@ export class VideoProcessingEngine {
           sizeMB,
           executionTimeMs,
           taskType,
-          appliedEngine: profile.hasWebCodecs ? "WebCodecs Hardware AI Pipeline" : "Optimized Media Muxer AI Pipeline",
+          appliedEngine,
           verified: true,
           hasAlpha,
         };

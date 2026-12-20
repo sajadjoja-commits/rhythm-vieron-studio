@@ -90,10 +90,10 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     taskType: "noise-reduction",
     pluginId: "plugin-video-enhancement",
     actionName: "video-denoise",
-    titleAr: "تنقية تشويش وتحبيب الفيديو",
-    titleEn: "Spatial Video Denoise",
-    descAr: "تنظيف تحبيب التصوير في الإضاءة المنخفضة والضوضاء البصرية بحفظ الحواف",
-    descEn: "Clean low-light video noise & digital camera grain preserving edge sharpness",
+    titleAr: "تنقية تشويش الفيديو زمنياً (Denoise)",
+    titleEn: "Temporal Video Denoise",
+    descAr: "دمج الإطارات زمنياً حسب الحركة مع تنقية ثنائية الجوانب تحفظ الحواف — بدون تغيير الألوان أو زيادة الحدة",
+    descEn: "Motion-adaptive temporal frame blending + edge-preserving bilateral denoise — no color or sharpening changes",
     icon: ShieldCheck,
     badge: "READY (DSP)",
     badgeType: "ready-dsp",
@@ -105,10 +105,10 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     taskType: "enhance-media",
     pluginId: "plugin-video-enhancement",
     actionName: "composite-video-enhance",
-    titleAr: "موازنة ألوان الفيديو والتباين",
-    titleEn: "Auto Video Color & Dynamic Tone",
-    descAr: "تصحيح الإضاءة وموازنة الألوان والتشبع تلقائياً بحفظ تدرجات البشرة",
-    descEn: "Intelligent auto color grading, exposure balance & dynamic vibrance",
+    titleAr: "موازنة ألوان الفيديو والتباين التلقائية",
+    titleEn: "Auto Video Color & Levels",
+    descAr: "مستويات ألوان تلقائية لكل قناة مع موازنة بياض رمادية وتحسين التشبع — بدون تنقية أو زيادة حدة",
+    descEn: "Per-channel percentile auto levels, gray-world white balance & vibrance — no spatial blur or sharpening",
     icon: Palette,
     badge: "READY (DSP)",
     badgeType: "ready-dsp",
@@ -458,8 +458,16 @@ export const AIToolsPanel = ({
     if (targetMediaType === "video") {
       const jobId = `video_job_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       try {
+        const videoTaskType =
+          toolConfig.actionName === "video-bg-removal"
+            ? "remove-video-background"
+            : toolConfig.actionName === "video-denoise"
+            ? "video-denoise"
+            : toolConfig.payload?.autoColor || toolConfig.actionName === "auto-color-enhance"
+            ? "video-autocolor"
+            : "enhance-video";
         const videoResult = await VideoJobManager.getInstance().startJob({
-          taskType: toolConfig.actionName === "video-bg-removal" ? "remove-video-background" : "enhance-video",
+          taskType: videoTaskType,
           toolId: toolConfig.id,
           actionName: toolConfig.actionName,
           targetClipId,
@@ -471,7 +479,7 @@ export const AIToolsPanel = ({
             abortSignal: abortController.signal,
             onProgress: (prog) => {
               if (abortController.signal.aborted) return;
-              const pct = Math.min(100, Math.max(0, (prog as any).progress));
+              const pct = Math.min(100, Math.max(0, Math.round(prog.percentage ?? 0)));
               setExecutingProgress(pct);
               if (prog.message) setStatusText(prog.message);
             },
