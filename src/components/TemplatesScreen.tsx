@@ -548,10 +548,14 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate, onSelectSma
                         onClick={() => {
                           const link = generateTemplateShareUrl(pubTpl.id);
                           navigator.clipboard.writeText(link);
-                          toast.success(en ? "Template link copied!" : "تم نسخ رابط القالب!");
+                          toast.success(
+                            en
+                              ? "Local template link copied (same device/browser only)"
+                              : "تم نسخ رابط القالب المحلي (يعمل على هذا الجهاز/المتصفح فقط)"
+                          );
                         }}
                         className="p-2 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground border border-border transition-colors"
-                        title={en ? "Copy Share Link" : "نسخ رابط المشاركة"}
+                        title={en ? "Copy Local Link (same device only)" : "نسخ رابط محلي (هذا الجهاز فقط)"}
                       >
                         <Share2 className="w-4 h-4 text-muted-foreground hover:text-foreground" />
                       </button>

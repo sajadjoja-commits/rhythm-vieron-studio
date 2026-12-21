@@ -127,57 +127,7 @@ export const OFFICIAL_MODEL_CATALOGUE: ModelManifest[] = [
     engineType: "native_framework",
   },
 
-  // 6. RMBG-2.0 (BiRefNet Neural Segmentation - Real ONNX Model)
-  //    Reality check: the published ONNX export is ~1 GB fp32, its licence is
-  //    non-commercial, and it needs a WebGPU-capable device with 4 GB+ free RAM.
-  //    It stays an explicit, opt-in download and is never a default.
-  {
-    id: "rmbg-2.0",
-    name: "RMBG-2.0 (BiRefNet Segmentation)",
-    version: "2.0.0",
-    format: "onnx",
-    task: "segmentation",
-    sizeBytes: 977000000,
-    sha256: "966c03623944a302220fbe4a9a08ec9cf7b02bc45009a259c7ff26b71349cd74",
-    downloadUrl: "https://huggingface.co/briaai/RMBG-2.0/resolve/main/onnx/model.onnx",
-    license: "bria-license (non-commercial)",
-    sourceUrl: "https://huggingface.co/briaai/RMBG-2.0",
-    runtime: "onnx",
-    minRamMB: 4096,
-    recommendedRamMB: 8192,
-    supportedPlatforms: ["android", "web", "all"],
-    accelerators: ["WebGPU", "NNAPI", "GPU", "WASM"],
-    offlineDefault: false,
-    description:
-      "Highest-quality matte generator, about 1 GB. Non-commercial licence, requires WebGPU and 4 GB+ RAM. The bundled MediaPipe segmenters handle everyday cutouts instantly.",
-    isPretrainedAIModel: true,
-    engineType: "neural_weights",
-  },
-
-  // 7. DEEPFILTERNET AUDIO DENOISE (Audited: Real Model, Unverified Release Hash)
-  {
-    id: "deepfilter-audio-denoise",
-    name: "DeepFilterNet Audio Denoise",
-    version: "0.5.6",
-    format: "onnx",
-    task: "audio",
-    sizeBytes: 18500000,
-    sha256: "", // Purged fake placeholder hash; unverified until official binary is pinned
-    downloadUrl: "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deepfilter2.onnx",
-    license: "MIT / Apache-2.0",
-    sourceUrl: "https://github.com/Rikorose/DeepFilterNet",
-    runtime: "onnx",
-    minRamMB: 2048,
-    recommendedRamMB: 3072,
-    supportedPlatforms: ["android", "web", "all"],
-    accelerators: ["WASM", "CPU"],
-    offlineDefault: false,
-    description: "Neural noise suppression and voice isolation for noisy background audio.",
-    isPretrainedAIModel: true,
-    engineType: "neural_weights",
-  },
-
-  // 8. VIERON IMAGE UPSCALER (Reality Audited: Classical / Algorithmic Sub-Pixel Enhancement)
+  // 6. VIERON IMAGE UPSCALER (Reality Audited: Classical / Algorithmic Sub-Pixel Enhancement)
   {
     id: "vieron-upscaler-2x",
     name: "Vieron Directional Laplacian & Sub-Pixel Enhancer (2x)",
@@ -200,7 +150,7 @@ export const OFFICIAL_MODEL_CATALOGUE: ModelManifest[] = [
     engineType: "algorithmic_filter",
   },
 
-  // 9. GENERATIVE EXPAND / OUTPAINTING (Reserved Architecture for Phase 11)
+  // 7. GENERATIVE EXPAND / OUTPAINTING (Reserved Architecture for Phase 11)
   {
     id: "generative-expand-future",
     name: "AI Generative Expand / Outpainting (Phase 11 Reserved)",

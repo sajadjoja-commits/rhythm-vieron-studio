@@ -1,4 +1,5 @@
 import type { FilterItem } from "@/context/MediaContext";
+import { interpolateKeyframes } from "@/core/media/timeline";
 
 /**
  * Computes optimal video seek tolerance in seconds based on export FPS and optional source FPS.
@@ -47,7 +48,7 @@ export function getFilterCSSString(filters: readonly FilterItem[], time: number)
   for (let idx = 0; idx < filters.length; idx++) {
     const f = filters[idx];
     if (time < f.start || time > f.end) continue;
-    const i = f.intensity;
+    const i = interpolateKeyframes(f, "intensity", time - f.start, f.intensity);
     switch (f.type) {
       case "brightness": parts.push(`brightness(${0.5 + i * 1.5})`); break;
       case "contrast": parts.push(`contrast(${0.5 + i * 1.5})`); break;

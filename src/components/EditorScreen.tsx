@@ -1902,7 +1902,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     { id: "vfx", icon: Sparkles, label: t("tool.vfx") },
     { id: "overlay", icon: Layers, label: t("tool.overlay") },
     { id: "motion", icon: Activity, label: getLang() === "ar" ? "موشن جرافيك" : "Motion Graphics" },
-    { id: "mask", icon: CircleDot, label: getLang() === "ar" ? "أداة قناع" : "Mask" },
+    { id: "mask", icon: CircleDot, label: getLang() === "ar" ? "أقنعة شكلية" : "Shape Masks" },
     { id: "cover", icon: Clapperboard, label: t("tool.cover") },
     { id: "ratio", icon: Ratio, label: t("tool.ratio") },
   ];

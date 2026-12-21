@@ -1534,15 +1534,21 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       for (let oi = 0; oi < overlays.length; oi++) {
         const o = overlays[oi];
         if (elapsed < o.start || elapsed >= o.end) continue;
+        const oLocalTime = elapsed - o.start;
+        const oX = interpolateKeyframes(o, "x", oLocalTime, o.x);
+        const oY = interpolateKeyframes(o, "y", oLocalTime, o.y);
+        const oScale = interpolateKeyframes(o, "scale", oLocalTime, o.scale ?? 1);
+        const oRotation = interpolateKeyframes(o, "rotation", oLocalTime, o.rotation ?? 0);
+        const oOpacity = interpolateKeyframes(o, "opacity", oLocalTime, o.opacity ?? 1);
         if (o.type === "motion" && o.motion) {
           const base = motionBaseSize(o.motion);
-          const drawW = base.w / previewW * exportWidth * (o.scale ?? 1);
-          const drawH = base.h / previewH * exportHeight * (o.scale ?? 1);
+          const drawW = base.w / previewW * exportWidth * oScale;
+          const drawH = base.h / previewH * exportHeight * oScale;
           ctx.save();
-          ctx.translate(o.x / 100 * exportWidth, o.y / 100 * exportHeight);
-          ctx.rotate((o.rotation ?? 0) * Math.PI / 180);
+          ctx.translate(oX / 100 * exportWidth, oY / 100 * exportHeight);
+          ctx.rotate(oRotation * Math.PI / 180);
           ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
-          ctx.globalAlpha = o.opacity ?? 1;
+          ctx.globalAlpha = oOpacity;
           ctx.filter = `brightness(${o.brightness ?? 1})`;
           if (o.blend && o.blend !== "normal") ctx.globalCompositeOperation = o.blend as GlobalCompositeOperation;
           ctx.translate(-drawW / 2, -drawH / 2);
@@ -1572,15 +1578,15 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
           if (isImgComplete || isVidReady) {
             ctx.save();
-            const ox = (o.x / 100) * exportWidth;
-            const oy = (o.y / 100) * exportHeight;
+            const ox = (oX / 100) * exportWidth;
+            const oy = (oY / 100) * exportHeight;
             ctx.translate(ox, oy);
-            ctx.rotate(((o.rotation ?? 0) * Math.PI) / 180);
+            ctx.rotate((oRotation * Math.PI) / 180);
 
             const flipH = o.flipH ?? false;
             const flipV = o.flipV ?? false;
             ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
-            ctx.globalAlpha = o.opacity ?? 1;
+            ctx.globalAlpha = oOpacity;
 
             if (o.blend && o.blend !== "normal") {
               ctx.globalCompositeOperation = o.blend as GlobalCompositeOperation;
@@ -1595,7 +1601,6 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             const previewBaseW = rawW * ovScaleFactor;
             const previewBaseH = rawH * ovScaleFactor;
 
-            const oScale = o.scale ?? 1;
             const drawW = (previewBaseW / previewW) * exportWidth * oScale;
             const drawH = (previewBaseH / previewH) * exportHeight * oScale;
 

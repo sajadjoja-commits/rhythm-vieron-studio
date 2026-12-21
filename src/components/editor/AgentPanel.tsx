@@ -11,6 +11,7 @@ import { BUILTIN_TRACKS } from "@/lib/builtinMusic";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
 import { planAgent } from "@/services/agent/plan";
 import { runDirector, type DirectorRunResult } from "@/services/agent/executor";
+import { analyzeDirectorVideo } from "@/services/agent/videoUnderstanding";
 import type { AgentAspect, AgentProgress, AgentStepStatus } from "@/services/agent/types";
 
 interface Props {
@@ -26,12 +27,14 @@ const EXAMPLES_AR = [
   "سوي لي فيديو ريلز سينمائي 30 ثانية مع كابشن وموسيقى",
   "مونتاج حماسي للعبة بدون كابشن",
   "رتب مقاطع السفر في فيديو هادئ مع إزالة الصمت",
+  "موشن جرافيك وأشكال هندسية وخطوط مع زوم ان وزوم اوت وكيم فريم",
 ];
 
 const EXAMPLES_EN = [
   "Make a 30s cinematic reel with captions and music",
   "Energetic gaming montage, no captions",
   "Travel vlog, calm music, remove silence",
+  "Add motion graphics, geometric shapes, lines, zoom in/out and keyframes",
 ];
 
 const STATUS_ICON: Record<AgentStepStatus, ReactNode> = {
@@ -137,6 +140,8 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
         overlays,
         audioTracks,
         deps: {
+          analyzeVideo: (m, c, signal, onProgress) =>
+            analyzeDirectorVideo(m, c, signal, onProgress),
           runMontage: (m, template, existing, musicUrl, options) =>
             runAutoMontage(m, template, existing, musicUrl, options),
           transcribe: async (source, options) => {
@@ -216,8 +221,8 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
         </p>
         <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
           {T(
-            "تحليل لقطات، مونتاج على الإيقاع، B-roll، كابشن محلي، موسيقى مرفقة، ونسبة عرض — كل ذلك على جهازك بدون رفع أي ملف.",
-            "Shot analysis, beat-cut montage, B-roll, on-device captions, bundled music and canvas ratio — all on your device, no uploads."
+            "يفهم الفيديو أولاً: يقيس الحركة والسطوع والألوان من إطارات حقيقية على جهازك، ثم يبني المونتاج على الإيقاع ويضيف B-roll وكابشن محلي وموسيقى مرفقة وموشن جرافيك وأشكالًا هندسية وخطوطًا وزومًا بكيم فريم — بدون رفع أي ملف.",
+            "Understands the footage first — measuring motion, brightness and colour from real on-device frames — then builds the beat-cut montage and adds B-roll, on-device captions, bundled music, motion graphics, geometric shapes, lines and keyframed zoom. No uploads."
           )}
         </p>
       </div>

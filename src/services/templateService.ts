@@ -281,6 +281,11 @@ export async function deletePublishedTemplate(id: string): Promise<boolean> {
   }
 }
 
+/**
+ * Build a deep link to a template saved in this device's IndexedDB.
+ * The template record never leaves the device, so the link resolves only in
+ * the same browser; portable sharing uses `exportTemplateToJson`.
+ */
 export function generateTemplateShareUrl(templateId: string): string {
   const envUrl = import.meta.env.VITE_PUBLIC_WEB_URL;
   const origin =

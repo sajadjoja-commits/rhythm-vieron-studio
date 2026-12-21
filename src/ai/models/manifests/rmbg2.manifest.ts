@@ -19,10 +19,10 @@ export const RMBG2_MANIFEST: RMBG2ModelManifest = {
   modelId: "rmbg-2.0",
   modelName: "BRIA RMBG-2.0 ONNX Vision Model",
   version: "2.0.0",
+  // Local-only bundle path. The model is not advertised or downloaded; if no
+  // bundled binary is present the engine fails explicitly on device.
   urls: [
-    "https://huggingface.co/yamura4/RMBG-2.0-ONNX/resolve/main/onnx/model_quantized.onnx",
-    "https://huggingface.co/kn4666/bria-rmbg-2.0-web/resolve/main/onnx/model_quantized.onnx",
-    "https://huggingface.co/baby2008/RMBG-2.0-ONNX/resolve/main/onnx/model_quantized.onnx"
+    "/models/rmbg2/model_quantized.onnx"
   ],
   expectedSizeBytes: 365031399,
   expectedSha256: "966c03623944a302f49f8d309a2527b31058ad050687fd1442c41d28bd13f6c0",

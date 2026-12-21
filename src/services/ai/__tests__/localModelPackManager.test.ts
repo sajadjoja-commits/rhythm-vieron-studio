@@ -12,14 +12,16 @@ describe("Phase 10: Local AI Model Pack System & Real Model Runtime", () => {
 
   it("lists all official model packs from the catalogue including super-resolution upscaler", () => {
     const catalog = modelManager.getCatalog();
-    expect(catalog.length).toBeGreaterThanOrEqual(8);
+    expect(catalog.length).toBeGreaterThanOrEqual(6);
 
     const ids = catalog.map((m) => m.id);
     expect(ids).toContain("vieron-upscaler-2x");
     expect(ids).toContain("whisper-tiny");
     expect(ids).toContain("whisper-base");
     expect(ids).toContain("whisper-small");
-    expect(ids).toContain("rmbg-2.0");
+    // Unbundled models must never be advertised: RMBG-2.0 and DeepFilterNet are hidden.
+    expect(ids).not.toContain("rmbg-2.0");
+    expect(ids).not.toContain("deepfilter-audio-denoise");
     expect(ids).toContain("mlkit-subject-segmenter");
     expect(ids).toContain("mlkit-face-detector");
   });
@@ -37,7 +39,7 @@ describe("Phase 10: Local AI Model Pack System & Real Model Runtime", () => {
 
   it("separates immutable ModelManifest catalogue from mutable InstalledModel state", () => {
     const manifests = modelManager.getManifests();
-    expect(manifests.length).toBeGreaterThanOrEqual(8);
+    expect(manifests.length).toBeGreaterThanOrEqual(6);
 
     const upscaler = modelManager.getManifest("vieron-upscaler-2x");
     expect(upscaler).toBeDefined();

@@ -18,9 +18,19 @@ import type {
   AgentStep,
   AgentStepId,
   AgentStyle,
+  AgentZoomDirection,
+  DirectorUnderstanding,
 } from "./types";
 import { parseBrief } from "./brief";
 import { normalizeArabic } from "./text";
+import { describeUnderstanding } from "./videoUnderstanding";
+import {
+  computeFilterAdjustments,
+  overlayCountForDuration,
+  paletteForStyle,
+  selectMotionPresetPool,
+  selectShapePresetPool,
+} from "./directorEffects";
 
 const DEFAULT_DURATION: Record<AgentStyle, number> = {
   auto: 25,
@@ -263,7 +273,25 @@ function step(
   };
 }
 
-export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
+export function resolveZoomDirection(
+  brief: AgentBrief,
+  understanding?: DirectorUnderstanding
+): AgentZoomDirection {
+  if (!brief.wantZoom) return "auto";
+  if (brief.zoomDirection !== "auto") return brief.zoomDirection;
+  if (understanding?.analyzed) {
+    const motion = understanding.avgMotion ?? 0;
+    if (motion > 0.45) return "in";
+    if (motion < 0.18) return "out";
+  }
+  return "both";
+}
+
+export function planAgent(
+  media: MediaItem[],
+  prompt: string,
+  understanding?: DirectorUnderstanding
+): AgentPlan {
   const brief = parseBrief(prompt);
   const summary = summarizeMedia(media);
   const templateId = chooseTemplateId(brief);
@@ -315,6 +343,45 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
   const montageEnabled = brief.wantMontage && summary.mediaCount > 0;
   const filterType = chooseFilterType(brief);
   const speedEnabled = brief.speedMode !== "none" && summary.videoCount > 0;
+  const palette = paletteForStyle(brief.style, understanding);
+  const zoomDirection = resolveZoomDirection(brief, understanding);
+  const visualCount = summary.videoCount + summary.imageCount;
+  const motionEnabled = brief.wantMotionGraphics && summary.mediaCount > 0;
+  const shapesEnabled = (brief.wantShapes || brief.wantLines) && summary.mediaCount > 0;
+  const zoomEnabled = brief.wantZoom && visualCount > 0;
+  const keyframesEnabled = brief.wantKeyframes && summary.mediaCount > 0;
+  const motionPresetIds = brief.wantMotionGraphics
+    ? selectMotionPresetPool(brief.style, understanding?.avgMotion).slice(
+        0,
+        overlayCountForDuration(targetDuration, 5, 7)
+      )
+    : [];
+  const shapePresetIds =
+    brief.wantShapes || brief.wantLines
+      ? selectShapePresetPool(brief.wantShapes, brief.wantLines).slice(
+          0,
+          overlayCountForDuration(targetDuration, 7, 6)
+        )
+      : [];
+  const colorAdjustments = filterType ? computeFilterAdjustments(understanding) : undefined;
+  const understandingNote = describeUnderstanding(understanding, language);
+  if (
+    (brief.wantMotionGraphics || brief.wantShapes || brief.wantLines || brief.wantZoom || brief.wantKeyframes) &&
+    summary.mediaCount === 0
+  ) {
+    warnings.push(
+      language === "ar"
+        ? "لا توجد وسائط في المشروع لتطبيق الموشن جرافيك أو الأشكال أو الزوم أو الكيم فريم."
+        : "No project media to apply motion graphics, shapes, zoom or keyframes to."
+    );
+  }
+  if (brief.wantZoom && visualCount === 0 && summary.mediaCount > 0) {
+    warnings.push(
+      language === "ar"
+        ? "الزوم يحتاج فيديو أو صورة؛ لا توجد مصادر مرئية."
+        : "Zoom needs video or images; no visual sources exist."
+    );
+  }
   if (brief.wantDenoise) {
     warnings.push(
       language === "ar"
@@ -336,12 +403,16 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
       true,
       language,
       {
-        title: "تحليل المكتبة",
-        detail: `${summary.mediaCount} ملفًا: ${summary.videoCount} فيديو، ${summary.imageCount} صورة.`,
+        title: "تحليل المكتبة وفهم الفيديو",
+        detail: understandingNote
+          ? `${understandingNote} ${summary.mediaCount} ملفًا: ${summary.videoCount} فيديو، ${summary.imageCount} صورة.`
+          : `فحص الحركة والسطوع والألوان من إطارات حقيقية قبل اختيار الأدوات — ${summary.mediaCount} ملفًا: ${summary.videoCount} فيديو، ${summary.imageCount} صورة.`,
       },
       {
-        title: "Analyze library",
-        detail: `${summary.mediaCount} file(s): ${summary.videoCount} video, ${summary.imageCount} image.`,
+        title: "Analyse library & understand footage",
+        detail: understandingNote
+          ? `${understandingNote} ${summary.mediaCount} file(s): ${summary.videoCount} video, ${summary.imageCount} image.`
+          : `Measuring motion, brightness and colour from real frames before picking tools — ${summary.mediaCount} file(s): ${summary.videoCount} video, ${summary.imageCount} image.`,
       }
     ),
     step(
@@ -434,16 +505,100 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
       }
     ),
     step(
+      "motion",
+      motionEnabled,
+      language,
+      {
+        title: "موشن جرافيك",
+        detail: motionEnabled
+          ? brief.titleText
+            ? `موشن جرافيك نصي متحرك للنص «${brief.titleText}» بألوان المشهد (${palette.accent}).`
+            : `طبقات موشن جرافيك حقيقية (${motionPresetIds.length} أنماط) على ذروات الحركة المقاسة باللون ${palette.accent}.`
+          : "لم يُطلب موشن جرافيك.",
+      },
+      {
+        title: "Motion graphics",
+        detail: motionEnabled
+          ? brief.titleText
+            ? `Animated motion-graphic typography for “${brief.titleText}” in the scene palette (${palette.accent}).`
+            : `Real procedural motion-graphic layers (${motionPresetIds.length} presets) on measured motion peaks, accent ${palette.accent}.`
+          : "Motion graphics not requested.",
+      }
+    ),
+    step(
+      "shapes",
+      shapesEnabled,
+      language,
+      {
+        title: "أشكال هندسية وخطوط",
+        detail: shapesEnabled
+          ? `أشكال وخطوط وأشرطة لونية إجرائية (${shapePresetIds.length} أنماط) موزعة على ذروات الحركة.`
+          : "لم تُطلب أشكال أو خطوط.",
+      },
+      {
+        title: "Geometric shapes & lines",
+        detail: shapesEnabled
+          ? `Procedural shapes, lines and colour bars (${shapePresetIds.length} presets) placed on motion peaks.`
+          : "Shapes and lines not requested.",
+      }
+    ),
+    step(
+      "zoom",
+      zoomEnabled,
+      language,
+      {
+        title: "زوم إن / زوم أوت",
+        detail: zoomEnabled
+          ? `كيم فريم حقيقي على مقياس كل لقطة (زوم ${zoomDirection === "in" ? "داخل" : zoomDirection === "out" ? "خارج" : zoomDirection === "both" ? "داخل وخارج بالتبادل" : "حسب الحركة المقاسة"}).`
+          : "لم يُطلب زوم.",
+      },
+      {
+        title: "Zoom in / out",
+        detail: zoomEnabled
+          ? `Real per-clip scale/pan keyframes (${zoomDirection === "in" ? "zoom in" : zoomDirection === "out" ? "zoom out" : zoomDirection === "both" ? "alternating in/out" : "driven by measured motion"}).`
+          : "Zoom not requested.",
+      }
+    ),
+    step(
+      "keyframes",
+      keyframesEnabled,
+      language,
+      {
+        title: "كيم فريم",
+        detail: keyframesEnabled
+          ? "كيم فريم فعلي للطبقات (مقياس/شفافية/دوران) وللقطات وللتدريج اللوني."
+          : "لم تُطلب كيم فريم.",
+      },
+      {
+        title: "Keyframes",
+        detail: keyframesEnabled
+          ? "Real keyframes for layers (scale/opacity/rotation), clips and colour-grade intensity."
+          : "Keyframes not requested.",
+      }
+    ),
+    step(
       "filter",
       Boolean(filterType),
       language,
       {
         title: "التدريج اللوني",
-        detail: filterType ? `فلتر «${filterType}» عبر المقطع كله.` : "لن يُضاف فلتر (لم تطلب ذلك).",
+        detail: filterType
+          ? colorAdjustments
+            ? `فلتر «${filterType}» عبر المقطع كله مع ضبط من التحليل: ${Object.entries(colorAdjustments)
+                .map(([k, v]) => `${k} ${v}`)
+                .join("، ")}.`
+            : `فلتر «${filterType}» عبر المقطع كله.`
+          : "لن يُضاف فلتر (لم تطلب ذلك).",
       },
       {
         title: "Colour grade",
-        detail: filterType ? `“${filterType}” filter across the whole cut.` : "No filter added (not requested).",
+        detail: filterType
+          ? colorAdjustments
+            ? `“${filterType}” filter across the whole cut plus analysis-based tuning: ${Object.entries(colorAdjustments)
+                .map(([k, v]) => `${k} ${v}`)
+                .join(", ")}.`
+            : `“${filterType}” filter across the whole cut.`
+          : "No filter added (not requested).",
       }
     ),
     step(
@@ -535,6 +690,13 @@ export function planAgent(media: MediaItem[], prompt: string): AgentPlan {
     aspect: brief.aspect,
     targetDuration,
     language,
+    motionPresetIds,
+    shapePresetIds,
+    zoomDirection,
+    accentColor: palette.accent,
+    secondaryColor: palette.secondary,
+    ...(colorAdjustments ? { colorAdjustments } : {}),
+    ...(understanding ? { understanding } : {}),
     warnings,
   };
 }

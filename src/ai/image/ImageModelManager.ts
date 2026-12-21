@@ -34,7 +34,6 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     sizeBytes: 1572864,
     urls: [
       "/models/mediapipe/selfie_segmenter.tflite",
-      "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",
     ],
     framework: "mediapipe",
     minTier: "LOW",
@@ -48,7 +47,6 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     sizeBytes: 2621440,
     urls: [
       "/models/mediapipe/deeplab_v3.tflite",
-      "https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/1/deeplab_v3.tflite",
     ],
     framework: "mediapipe",
     minTier: "MEDIUM",
@@ -62,7 +60,6 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     sizeBytes: 819200,
     urls: [
       "/models/mediapipe/blaze_face_short_range.tflite",
-      "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/latest/blaze_face_short_range.tflite",
     ],
     framework: "mediapipe",
     minTier: "LOW",
@@ -76,7 +73,6 @@ export const OFFICIAL_MODEL_MANIFESTS: Record<string, ModelManifest> = {
     sizeBytes: 2621440,
     urls: [
       "/models/mediapipe/face_landmarker.task",
-      "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
     ],
     framework: "mediapipe",
     minTier: "LOW",
@@ -200,7 +196,7 @@ export class ImageModelManager {
     }
 
     throw new Error(
-      `[ImageModelManager] Failed to download model ${manifest.name} from all available sources: ${lastError?.message || "Network error"}`
+      `الوحدة غير متوفرة على هذا الجهاز / ${manifest.name} is not available on this device.`
     );
   }
 

@@ -521,7 +521,7 @@ const MaskPanel = ({
       dir={en ? "ltr" : "rtl"}
       defaultVh={54}
       icon={<CircleDot className="w-3.5 h-3.5 text-primary-foreground" />}
-      title={en ? "Mask Studio" : "أداة القناع"}
+      title={en ? "Shape Masks" : "أقنعة شكلية"}
       headerActions={
         shape !== "none" ? (
           <button
@@ -575,6 +575,11 @@ const MaskPanel = ({
         </div>
       }
     >
+        <div className="px-1 pb-2 text-[10px] leading-relaxed text-muted-foreground">
+          {en
+            ? "Shape masks only: geometric or freeform reveal shapes for layers. This does not perform AI object segmentation."
+            : "أقنعة شكلية فقط: أشكال هندسية أو رسم حر لإظهار أجزاء من العناصر. لا يقوم هذا بعزل ذكي للأشخاص أو الأشياء."}
+        </div>
 
         {/* Specific item picker when multiple overlays or captions exist */}
         {targetKind === "overlay" && overlays.length > 1 && (

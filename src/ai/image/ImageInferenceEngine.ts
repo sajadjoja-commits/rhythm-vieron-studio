@@ -24,15 +24,14 @@ import { ImageMemoryManager } from "./ImageMemoryManager";
 import { ImageOutputVerifier } from "./ImageOutputVerifier";
 import { LOCAL_VISION_ASSETS, localVisionAssetAvailable } from "@/lib/localVisionAssets";
 
-// Prefer the MediaPipe runtime bundled in the APK so image AI works fully
-// offline. The pinned CDN is only a fallback for web previews where the local
-// runtime directory was not deployed.
-const MEDIAPIPE_CDN_WASM_PATH = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
-
+// The MediaPipe runtime and models are bundled with the app. There is no CDN
+// fallback: if the local runtime is missing, fail explicitly on device.
 async function resolveMediaPipeWasmPath(): Promise<string> {
   const local = `${LOCAL_VISION_ASSETS.wasm}/vision_wasm_internal.wasm`;
   if (await localVisionAssetAvailable(local)) return LOCAL_VISION_ASSETS.wasm;
-  return MEDIAPIPE_CDN_WASM_PATH;
+  throw new Error(
+    "وحدة الرؤية غير متوفرة على هذا الجهاز / Vision module is not available on this device."
+  );
 }
 
 export class ImageInferenceEngine {
@@ -69,17 +68,8 @@ export class ImageInferenceEngine {
         const baseUrl = (typeof import.meta !== "undefined" && import.meta.env?.BASE_URL) || "/";
         const cleanBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
         const localWasmPath = `${cleanBase}wasm/ort-1.27/`;
-        const cdnWasmPath = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.27.0/dist/";
-
-        try {
-          const testRes = await fetch(`${localWasmPath}ort-wasm-simd-threaded.wasm`, { method: "HEAD" });
-          if (testRes.ok && !testRes.headers.get("content-type")?.includes("text/html")) {
-            ort.env.wasm.wasmPaths = localWasmPath;
-            return;
-          }
-        } catch {}
-
-        ort.env.wasm.wasmPaths = cdnWasmPath;
+        // Bundled runtime only; never fall back to a CDN.
+        ort.env.wasm.wasmPaths = localWasmPath;
       }
     } catch (e) {
       console.warn("[ImageInferenceEngine] ORT env config error:", e);

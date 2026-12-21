@@ -118,17 +118,6 @@ export class AIService {
       description: "High-accuracy offline speech-to-text inference",
     });
 
-    this.modelCatalog.set("rmbg-2.0", {
-      id: "rmbg-2.0",
-      name: "Bria RMBG-2.0 Neural Background Removal",
-      version: "2.0.0",
-      tier: "TIER_2_OPTIONAL",
-      framework: "onnx",
-      sizeBytes: 176200000, // ~176MB
-      quantized: true,
-      quantizationType: "INT8",
-      description: "Full resolution alpha matting with edge refinement",
-    });
   }
 
   public getModelCatalog(): AIModelSpec[] {

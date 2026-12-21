@@ -15,6 +15,7 @@ import {
 } from "@/data/transitionsData";
 import { renderGSAPTransitionFrame } from "@/lib/gsapTransitions";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
+import { LOCAL_TRANSITION_SAMPLE_A, LOCAL_TRANSITION_SAMPLE_B } from "@/lib/localDemoArt";
 
 interface Props { 
   open: boolean; 
@@ -33,13 +34,13 @@ function getSampleImages() {
     cachedImgA = new Image();
     cachedImgA.crossOrigin = "anonymous";
     // Breathtaking Nature & Mountains landscape
-    cachedImgA.src = "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=320&q=75";
+    cachedImgA.src = LOCAL_TRANSITION_SAMPLE_A;
   }
   if (!cachedImgB && typeof window !== "undefined") {
     cachedImgB = new Image();
     cachedImgB.crossOrigin = "anonymous";
     // Cinematic Portrait Character
-    cachedImgB.src = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=320&q=75";
+    cachedImgB.src = LOCAL_TRANSITION_SAMPLE_B;
   }
   return {
     imgA: cachedImgA && cachedImgA.complete && cachedImgA.naturalWidth > 0 ? cachedImgA : null,

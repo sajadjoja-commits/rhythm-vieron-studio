@@ -92,8 +92,8 @@ export class WebAIProvider implements IAIProvider {
       return "AVAILABLE";
     }
     if (modelId === "rmbg-2.0") {
-      // RMBG-2.0 is a 176MB ONNX model that is not bundled by default on Web; requires download
-      return "NOT_DOWNLOADED";
+      // Unbundled optional model; never advertised and never downloaded remotely.
+      return "NOT_SUPPORTED";
     }
     if (modelId.includes("whisper-tiny")) {
       return "AVAILABLE";

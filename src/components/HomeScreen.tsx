@@ -257,8 +257,8 @@ const HomeScreen = ({
         </div>
         <p className="text-[11px] text-muted-foreground leading-relaxed">
           {en
-            ? "Vireon AI analyzes your media, selects peak moments, removes silent pauses, applies neural color grading, and exports high-bitrate 4K output effortlessly."
-            : "يحلل Vireon AI الوسائط بذكاء اصطناعي فائق، يختار أفضل اللحظات، يزيل الصمت الميت، ينسق الألوان عصبياً، ويصدر النتائج بدقة 4K."}
+            ? "Vireon AI analyzes your media locally, selects peak moments, removes silent pauses, balances colors automatically, and exports high-bitrate 4K output."
+            : "يحلل Vireon AI الوسائط محلياً، يختار أفضل اللحظات، يزيل الصمت الميت، يوازن الألوان تلقائياً، ويصدر النتائج بدقة 4K."}
         </p>
       </div>
 

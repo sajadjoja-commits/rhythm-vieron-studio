@@ -49,6 +49,33 @@ export type AgentMusicMood =
   | "electronic"
   | "arabic";
 
+export type AgentZoomDirection = "in" | "out" | "both" | "auto";
+
+/** One analysed frame window from the local video-analysis worker. */
+export interface AgentEnergyPoint {
+  time: number;
+  motion: number;
+  brightness: number;
+  colorfulness?: number;
+  sharpness?: number;
+  faceScore?: number;
+}
+
+/** What the director really learned from the footage before planning tools. */
+export interface DirectorUnderstanding {
+  analyzed: boolean;
+  sampleCount: number;
+  sourceCount: number;
+  avgMotion?: number;
+  avgBrightness?: number;
+  avgColorfulness?: number;
+  avgSharpness?: number;
+  avgFaceScore?: number;
+  energyPoints: AgentEnergyPoint[];
+  /** Honest reason when analysis could not run; never a fabricated score. */
+  reason?: "no_video" | "no_frames" | "worker_unavailable" | "cancelled" | "failed";
+}
+
 /** What the user asked for, in structured form. Pure parser output. */
 export interface AgentBrief {
   raw: string;
@@ -65,6 +92,17 @@ export interface AgentBrief {
   wantSpeedRamp: boolean;
   wantColorGrade: boolean;
   wantExport: boolean;
+  /** Motion graphics overlays (procedural, rendered by the shared canvas). */
+  wantMotionGraphics: boolean;
+  /** Geometric shape overlays (triangle, square frame, hex ring…). */
+  wantShapes: boolean;
+  /** Line overlays (cross lines, wave lines, line sweep…). */
+  wantLines: boolean;
+  /** Clip zoom in/out driven by real keyframes. */
+  wantZoom: boolean;
+  zoomDirection: AgentZoomDirection;
+  /** Keyframed animation on clips, overlays and colour filters. */
+  wantKeyframes: boolean;
   /** Colour filter the user asked for, or `auto` for the style default. */
   filterIntent: AgentFilterIntent;
   /** True when a transition between shots was requested. */
@@ -113,6 +151,10 @@ export type AgentStepId =
   | "transition"
   | "broll"
   | "silence"
+  | "motion"
+  | "shapes"
+  | "zoom"
+  | "keyframes"
   | "filter"
   | "title"
   | "music"
@@ -150,6 +192,19 @@ export interface AgentPlan {
   aspect: AgentAspectChoice;
   targetDuration: number;
   language: AgentLanguage;
+  /** Motion-graphic presets the director will draw, when requested. */
+  motionPresetIds: string[];
+  /** Geometric shape / line presets the director will draw. */
+  shapePresetIds: string[];
+  /** Resolved zoom direction after optionally reading the analysis. */
+  zoomDirection: AgentZoomDirection;
+  /** Palette accent/secondary chosen for this style + footage analysis. */
+  accentColor: string;
+  secondaryColor: string;
+  /** Analysis-driven colour adjustments applied with the colour grade. */
+  colorAdjustments?: { brightness?: number; contrast?: number; saturation?: number };
+  /** Present once the executor has really analysed the footage. */
+  understanding?: DirectorUnderstanding;
   /** Honest, user-visible caveats produced while planning. */
   warnings: string[];
 }
@@ -203,6 +258,12 @@ export interface AgentOutput {
   transitionsApplied: number;
   speedApplied: number;
   titlesCreated: number;
+  motionApplied: number;
+  shapesApplied: number;
+  zoomApplied: number;
+  keyframesApplied: number;
+  /** Real analysis of the footage, when the source videos were decodable. */
+  understanding?: DirectorUnderstanding;
   openExport: boolean;
   /** Honest narration of what really happened, per language. */
   messages: { ar: string; en: string };
@@ -260,6 +321,13 @@ export interface AgentRunnerDeps {
       onProgress?: (progress: { phase: string; progress: number; message: string }) => void;
     }
   ) => Promise<AgentTranscriptSegment[]>;
+  /** Local video understanding pass run before any tool is planned. */
+  analyzeVideo?: (
+    media: import("@/context/MediaContext").MediaItem[],
+    clips: Clip[],
+    signal?: AbortSignal,
+    onProgress?: (percent: number) => void
+  ) => Promise<DirectorUnderstanding>;
   detectSilence?: (file: File, signal?: AbortSignal) => Promise<SilenceSegment[]>;
   musicLibrary?: import("@/lib/builtinMusic").BuiltinTrack[];
   /** Max seconds of each source that the captioner is allowed to transcribe. */

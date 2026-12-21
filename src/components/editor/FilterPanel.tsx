@@ -8,6 +8,7 @@ import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { toast } from "sonner";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
+import { LOCAL_FILTER_PROMO_IMAGE } from "@/lib/localDemoArt";
 
 interface Props { open: boolean; onClose: () => void; currentTime: number; }
 
@@ -51,8 +52,7 @@ const FALLBACK_PROMO_SCENE_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
 )}`;
 
 // Single unified high-contrast studio portrait image that reflects the exact color grading of every filter
-const UNIFIED_PROMO_IMAGE =
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=360&q=80&fm=webp";
+const UNIFIED_PROMO_IMAGE = LOCAL_FILTER_PROMO_IMAGE;
 
 // Promotional Image Preview component showing the real visual effect of each filter
 const FilterPromoPreview = memo(({
@@ -132,7 +132,7 @@ const FilterPromoPreview = memo(({
   );
 });
 
-// Upgraded Filter Library metadata with high-res promotional images, modern LUT badges, and accurate color grading
+// Filter Library metadata: CSS colour filters (not licensed .cube LUT files) with local preview gradients
 const FILTER_LIB: { 
   type: FilterType; 
   label: string; 
@@ -153,9 +153,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #fb923c, #f97316)", 
     icon: "🌅", 
     badge: "شائع", 
-    badgeEn: "TRENDING",
-    characterImg: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "sepia(0.35) saturate(1.25) contrast(1.1) brightness(1.02)"
+    badgeEn: "TRENDING",    cssFilter: "sepia(0.35) saturate(1.25) contrast(1.1) brightness(1.02)"
   },
   { 
     type: "cool",       
@@ -165,9 +163,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #0ea5e9, #06b6d4)", 
     icon: "❄️", 
     badge: "عصري", 
-    badgeEn: "NEW",
-    characterImg: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "saturate(0.85) hue-rotate(180deg) brightness(1.08)"
+    badgeEn: "NEW",    cssFilter: "saturate(0.85) hue-rotate(180deg) brightness(1.08)"
   },
   { 
     type: "dramatic",   
@@ -177,9 +173,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #ef4444, #7f1d1d)", 
     icon: "🎬", 
     badge: "سينما", 
-    badgeEn: "PRO",
-    characterImg: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "contrast(1.35) saturate(1.1) brightness(0.92)"
+    badgeEn: "PRO",    cssFilter: "contrast(1.35) saturate(1.1) brightness(0.92)"
   },
   { 
     type: "cyberpunk-teal-orange",
@@ -189,9 +183,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #0284c7, #f97316)",
     icon: "🎞️",
     badge: "هوليوود",
-    badgeEn: "HOLLYWOOD",
-    characterImg: "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "contrast(1.25) saturate(1.35) hue-rotate(-12deg) sepia(0.22)"
+    badgeEn: "HOLLYWOOD",    cssFilter: "contrast(1.25) saturate(1.35) hue-rotate(-12deg) sepia(0.22)"
   },
   { 
     type: "golden-hour",
@@ -201,9 +193,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #f59e0b, #b45309)",
     icon: "🌇",
     badge: "غروب",
-    badgeEn: "SUNSET",
-    characterImg: "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "sepia(0.42) saturate(1.45) contrast(1.1) brightness(1.08)"
+    badgeEn: "SUNSET",    cssFilter: "sepia(0.42) saturate(1.45) contrast(1.1) brightness(1.08)"
   },
   { 
     type: "neon",       
@@ -213,9 +203,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #22d3ee, #d946ef)", 
     icon: "🏙️", 
     badge: "سايبر", 
-    badgeEn: "NEON",
-    characterImg: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "hue-rotate(275deg) saturate(1.5) contrast(1.15)"
+    badgeEn: "NEON",    cssFilter: "hue-rotate(275deg) saturate(1.5) contrast(1.15)"
   },
   { 
     type: "vintage",    
@@ -225,9 +213,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #a78bfa, #581c87)", 
     icon: "📷", 
     badge: "عتيق", 
-    badgeEn: "RETRO",
-    characterImg: "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "sepia(0.45) contrast(0.95) brightness(0.92)"
+    badgeEn: "RETRO",    cssFilter: "sepia(0.45) contrast(0.95) brightness(0.92)"
   },
   { 
     type: "noir",       
@@ -237,9 +223,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #4b5563, #111827)", 
     icon: "🎭", 
     badge: "أسود/أبيض", 
-    badgeEn: "CLASSIC",
-    characterImg: "https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "grayscale(1) contrast(1.25) brightness(0.95)"
+    badgeEn: "CLASSIC",    cssFilter: "grayscale(1) contrast(1.25) brightness(0.95)"
   },
   { 
     type: "dream",      
@@ -249,9 +233,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #f0abfc, #a21caf)", 
     icon: "🔮", 
     badge: "حالم", 
-    badgeEn: "SOFT",
-    characterImg: "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "blur(0.6px) brightness(1.12) saturate(1.15)"
+    badgeEn: "SOFT",    cssFilter: "blur(0.6px) brightness(1.12) saturate(1.15)"
   },
   { 
     type: "sepia",      
@@ -261,9 +243,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #d97706, #78350f)", 
     icon: "🍂", 
     badge: "مفضل", 
-    badgeEn: "BEST",
-    characterImg: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "sepia(0.85) contrast(1.05) brightness(0.95)"
+    badgeEn: "BEST",    cssFilter: "sepia(0.85) contrast(1.05) brightness(0.95)"
   },
   { 
     type: "sepia-blue", 
@@ -273,9 +253,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #3b82f6, #1e3a8a)", 
     icon: "🔵", 
     badge: "فريد", 
-    badgeEn: "COOL",
-    characterImg: "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "sepia(0.6) hue-rotate(135deg) contrast(1.1) brightness(0.98)"
+    badgeEn: "COOL",    cssFilter: "sepia(0.6) hue-rotate(135deg) contrast(1.1) brightness(0.98)"
   },
   { 
     type: "duotone",    
@@ -285,9 +263,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #7c2d12, #8b5cf6)", 
     icon: "🎨", 
     badge: "تأثير", 
-    badgeEn: "ART",
-    characterImg: "https://images.unsplash.com/photo-1488426862026-3ee34a7d66df?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "contrast(1.4) grayscale(1) sepia(0.4) hue-rotate(215deg) brightness(1.02)"
+    badgeEn: "ART",    cssFilter: "contrast(1.4) grayscale(1) sepia(0.4) hue-rotate(215deg) brightness(1.02)"
   },
   { 
     type: "grayscale",  
@@ -297,9 +273,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #9ca3af, #374151)", 
     icon: "⬜", 
     badge: "كلاسيك", 
-    badgeEn: "MONO",
-    characterImg: "https://images.unsplash.com/photo-1438761681033-6461ffad8d80?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "grayscale(1) contrast(1.15) brightness(0.98)"
+    badgeEn: "MONO",    cssFilter: "grayscale(1) contrast(1.15) brightness(0.98)"
   },
   { 
     type: "fade-edge",  
@@ -309,9 +283,7 @@ const FILTER_LIB: {
     preview: "radial-gradient(circle, transparent 40%, rgba(0,0,0,0.85))", 
     icon: "🔲", 
     badge: "حواف", 
-    badgeEn: "VIGNETTE",
-    characterImg: "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "brightness(0.88) contrast(1.18)"
+    badgeEn: "VIGNETTE",    cssFilter: "brightness(0.88) contrast(1.18)"
   },
   { 
     type: "brightness", 
@@ -321,9 +293,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #fbbf24, #f59e0b)", 
     icon: "☀️", 
     badge: "إشراق", 
-    badgeEn: "BRIGHT",
-    characterImg: "https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "brightness(1.28)"
+    badgeEn: "BRIGHT",    cssFilter: "brightness(1.28)"
   },
   { 
     type: "contrast",   
@@ -333,9 +303,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #818cf8, #6366f1)", 
     icon: "🔳", 
     badge: "تباين", 
-    badgeEn: "CONTRAST",
-    characterImg: "https://images.unsplash.com/photo-1513956589380-bad6acb9b9d4?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "contrast(1.42)"
+    badgeEn: "CONTRAST",    cssFilter: "contrast(1.42)"
   },
   { 
     type: "saturate",   
@@ -345,9 +313,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #f472b6, #ec4899)", 
     icon: "🌈", 
     badge: "ألوان", 
-    badgeEn: "VIBRANT",
-    characterImg: "https://images.unsplash.com/photo-1554151228-14d9def656e4?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "saturate(1.75)"
+    badgeEn: "VIBRANT",    cssFilter: "saturate(1.75)"
   },
   { 
     type: "blur",       
@@ -357,9 +323,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #c084fc, #818cf8)", 
     icon: "🌫️", 
     badge: "ضبابي", 
-    badgeEn: "BLUR",
-    characterImg: "https://images.unsplash.com/photo-1489980508314-941910ded1f4?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "blur(1.8px) contrast(1.05)"
+    badgeEn: "BLUR",    cssFilter: "blur(1.8px) contrast(1.05)"
   },
   { 
     type: "hue-rotate", 
@@ -369,9 +333,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #34d399, #10b981)", 
     icon: "🔄", 
     badge: "طيفي", 
-    badgeEn: "SPECTRUM",
-    characterImg: "https://images.unsplash.com/photo-1542206395-9feb3edaa68d?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "hue-rotate(115deg) contrast(1.05)"
+    badgeEn: "SPECTRUM",    cssFilter: "hue-rotate(115deg) contrast(1.05)"
   },
   { 
     type: "invert",     
@@ -381,9 +343,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #e879f9, #d946ef)", 
     icon: "🔀", 
     badge: "فني", 
-    badgeEn: "INVERT",
-    characterImg: "https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "invert(1) contrast(1.1)"
+    badgeEn: "INVERT",    cssFilter: "invert(1) contrast(1.1)"
   },
   {
     type: "emerald-forest",
@@ -393,9 +353,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #059669, #064e3b)",
     icon: "🌲",
     badge: "طبيعة",
-    badgeEn: "NATURE",
-    characterImg: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "hue-rotate(25deg) saturate(1.4) contrast(1.15) brightness(0.96)"
+    badgeEn: "NATURE",    cssFilter: "hue-rotate(25deg) saturate(1.4) contrast(1.15) brightness(0.96)"
   },
   {
     type: "vaporwave-pastel",
@@ -405,9 +363,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #e879f9, #818cf8)",
     icon: "🌴",
     badge: "جمالي",
-    badgeEn: "SYNTHWAVE",
-    characterImg: "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "hue-rotate(300deg) saturate(1.35) contrast(1.08) brightness(1.06)"
+    badgeEn: "SYNTHWAVE",    cssFilter: "hue-rotate(300deg) saturate(1.35) contrast(1.08) brightness(1.06)"
   },
   {
     type: "polaroid-matte",
@@ -417,9 +373,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #e4e4e7, #71717a)",
     icon: "📸",
     badge: "مطفي",
-    badgeEn: "MATTE",
-    characterImg: "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "contrast(0.9) brightness(1.12) sepia(0.2) saturate(0.85)"
+    badgeEn: "MATTE",    cssFilter: "contrast(0.9) brightness(1.12) sepia(0.2) saturate(0.85)"
   },
   {
     type: "monochrome-red",
@@ -429,33 +383,27 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #ef4444, #18181b)",
     icon: "🩸",
     badge: "درامي",
-    badgeEn: "RUBY",
-    characterImg: "https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "grayscale(0.75) sepia(0.35) hue-rotate(320deg) contrast(1.4) brightness(0.95)"
+    badgeEn: "RUBY",    cssFilter: "grayscale(0.75) sepia(0.35) hue-rotate(320deg) contrast(1.4) brightness(0.95)"
   },
   {
     type: "cinematic-2383",
-    label: "كوداك 2383 سينما",
-    labelEn: "Kodak 2383 LUT",
+    label: "سينمائي دافئ 2383",
+    labelEn: "Warm Cinema 2383 (CSS)",
     color: "#eab308",
     preview: "linear-gradient(135deg, #eab308, #1e293b)",
     icon: "🎞️",
     badge: "جديد ✨",
-    badgeEn: "KODAK LUT",
-    characterImg: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "contrast(1.3) saturate(1.18) sepia(0.18) brightness(0.96)"
+    badgeEn: "CINEMA CSS",    cssFilter: "contrast(1.3) saturate(1.18) sepia(0.18) brightness(0.96)"
   },
   {
     type: "fuji-velvia",
-    label: "فوجي فيلفيا ناصع",
-    labelEn: "Fuji Velvia Vivid",
+    label: "ناصع الطبيعة",
+    labelEn: "Vivid Nature Tone",
     color: "#10b981",
     preview: "linear-gradient(135deg, #10b981, #0284c7)",
     icon: "🏔️",
     badge: "جديد ✨",
-    badgeEn: "FUJI LUT",
-    characterImg: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "saturate(1.6) contrast(1.18) hue-rotate(-6deg) brightness(1.03)"
+    badgeEn: "VIVID CSS",    cssFilter: "saturate(1.6) contrast(1.18) hue-rotate(-6deg) brightness(1.03)"
   },
   {
     type: "bleach-bypass",
@@ -465,9 +413,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #94a3b8, #0f172a)",
     icon: "⚔️",
     badge: "سينمائي",
-    badgeEn: "GRITTY",
-    characterImg: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "grayscale(0.55) contrast(1.45) brightness(0.94) saturate(0.65)"
+    badgeEn: "GRITTY",    cssFilter: "grayscale(0.55) contrast(1.45) brightness(0.94) saturate(0.65)"
   },
   {
     type: "sunset-miami",
@@ -477,9 +423,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #f43f5e, #f59e0b)",
     icon: "🌺",
     badge: "ترند 🔥",
-    badgeEn: "MIAMI",
-    characterImg: "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "sepia(0.3) saturate(1.55) hue-rotate(315deg) contrast(1.12) brightness(1.04)"
+    badgeEn: "MIAMI",    cssFilter: "sepia(0.3) saturate(1.55) hue-rotate(315deg) contrast(1.12) brightness(1.04)"
   },
   {
     type: "matrix-cyber-green",
@@ -489,9 +433,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #22c55e, #052e16)",
     icon: "🟢",
     badge: "سايبر",
-    badgeEn: "MATRIX",
-    characterImg: "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "sepia(0.45) hue-rotate(75deg) saturate(1.5) contrast(1.25) brightness(0.95)"
+    badgeEn: "MATRIX",    cssFilter: "sepia(0.45) hue-rotate(75deg) saturate(1.5) contrast(1.25) brightness(0.95)"
   },
   {
     type: "soft-peach-skin",
@@ -501,9 +443,7 @@ const FILTER_LIB: {
     preview: "linear-gradient(135deg, #fda4af, #fb7185)",
     icon: "✨",
     badge: "بورتريه",
-    badgeEn: "PORTRAIT",
-    characterImg: "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=360&q=80&fm=webp",
-    cssFilter: "brightness(1.08) contrast(0.95) saturate(1.22) sepia(0.15) hue-rotate(-8deg)"
+    badgeEn: "PORTRAIT",    cssFilter: "brightness(1.08) contrast(0.95) saturate(1.22) sepia(0.15) hue-rotate(-8deg)"
   }
 ];
 
@@ -955,7 +895,7 @@ const FilterPanel = ({ open, onClose, currentTime }: Props) => {
                         <div className="flex flex-wrap gap-1">
                           {[
                             { id: "reset", label: en ? "Default" : "افتراضي إعادة ضبط" },
-                            { id: "cine", label: en ? "Cinematic LUT" : "سينمائي ناصع" },
+                            { id: "cine", label: en ? "Cinematic Tone" : "سينمائي ناصع" },
                             { id: "dreamy", label: en ? "Soft Dream" : "توهج حالم" },
                             { id: "moody", label: en ? "Moody Dark" : "دراما قاتمة" }
                           ].map((p) => (
@@ -1157,7 +1097,7 @@ const FilterPanel = ({ open, onClose, currentTime }: Props) => {
           {[
             { id: "all", label: en ? "All" : "الكل", icon: Compass },
             { id: "color", label: en ? "Presets" : "تدرجات", icon: Film },
-            { id: "adjust", label: en ? "LUTs" : "سينمائي", icon: Tv },
+            { id: "adjust", label: en ? "Cinematic" : "سينمائي", icon: Tv },
             { id: "manual", label: en ? "Adjust" : "تعديل يدوي", icon: Sliders }
           ].map((c) => {
             const Icon = c.icon;

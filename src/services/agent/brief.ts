@@ -56,7 +56,107 @@ const SPEED_WORDS = [
   "slowmo",
   "speed",
 ];
-const COLOR_WORDS = ["تصحيح الالوان", "تدريج لوني", "تدريج الالوان", "الوان", "color grade", "colour grade", "grading"];
+const COLOR_WORDS = [
+  "تصحيح الالوان",
+  "تدريج لوني",
+  "تدريج الالوان",
+  "تدرج لوني",
+  "تلوين",
+  "الوان",
+  "color grade",
+  "colour grade",
+  "grading",
+  "colors",
+  "colours",
+  "color",
+  "colour",
+];
+const MOTION_GRAPHICS_WORDS = [
+  "موشن جرافيك",
+  "موشن كرافيك",
+  "موشن جرافيكس",
+  "موشن كرافيكس",
+  "موشن",
+  "جرافيك",
+  "انيميشن",
+  "انيمشن",
+  "عناصر متحركه",
+  "حركات نصيه",
+  "حركه نصيه",
+  "motion graphics",
+  "motion graphic",
+  "motion-graphics",
+  "animated text",
+  "animated overlay",
+  "kinetic typography",
+];
+const SHAPE_WORDS = [
+  "اشكال هندسيه",
+  "اشكال",
+  "شكل هندسي",
+  "مثلث",
+  "اطار مربع",
+  "دائره",
+  "دوائر",
+  "سداسي",
+  "geometric shapes",
+  "geometric shape",
+  "geometric",
+  "shapes",
+  "shape overlay",
+  "triangle",
+  "square frame",
+  "circle",
+  "hexagon",
+];
+const LINE_WORDS = [
+  "خطوط",
+  "خط متحرك",
+  "خطوط متحركه",
+  "خطوط هندسيه",
+  "لينز",
+  "lines",
+  "line art",
+  "line-art",
+  "line sweep",
+  "lines overlay",
+  "outline",
+  "underline",
+];
+const ZOOM_WORDS = [
+  "زوم",
+  "زووم",
+  "تكبير",
+  "تصغير",
+  "زوم ان",
+  "زوم اوت",
+  "zoom",
+  "zoom in",
+  "zoom out",
+  "zoomin",
+  "zoomout",
+  "ken burns",
+  "kenburns",
+  "push in",
+  "pull out",
+];
+const KEYFRAME_WORDS = [
+  "كيم فريم",
+  "كيمفريم",
+  "كيفريم",
+  "كي فريم",
+  "كفرام",
+  "مفاتيح الحركه",
+  "مفتاح الحركه",
+  "مفاتيح حركه",
+  "keyframe",
+  "keyframes",
+  "key frame",
+  "key frames",
+  "animate",
+  "animated",
+  "animation",
+];
 const EXPORT_WORDS = ["صدر", "تصدير", "احفظ", "نزل", "export", "render", "save video"];
 const TRANSITION_WORDS = [
   "انتقال",
@@ -298,6 +398,17 @@ export function parseSpeedMode(text: string): AgentBrief["speedMode"] {
   return "none";
 }
 
+/** Which direction the requested clip zoom should move. */
+export function parseZoomDirection(text: string): AgentBrief["zoomDirection"] {
+  const hasIn = /(زوم ان|زووم ان|تكبير|zoom in|zoomin|push in)/.test(text);
+  const hasOut = /(زوم اوت|زووم اوت|تصغير|zoom out|zoomout|pull out)/.test(text);
+  if (hasIn && hasOut) return "both";
+  if (hasOut) return "out";
+  if (hasIn) return "in";
+  if (/(both|كلاهما|الاتجاهين|ان و اوت|in and out)/.test(text)) return "both";
+  return "auto";
+}
+
 /**
  * The literal on-screen text, when the user quoted it or labelled it
  * ("عنوان: رحلتي" / title: My Trip). We never invent a headline.
@@ -336,6 +447,11 @@ export function parseBrief(rawInput: string): AgentBrief {
   const negatedColor = isNegated(text, COLOR_WORDS);
   const negatedTransition = isNegated(text, TRANSITION_WORDS);
   const negatedFilter = isNegated(text, FILTER_WORDS);
+  const negatedMotion = isNegated(text, MOTION_GRAPHICS_WORDS);
+  const negatedShapes = isNegated(text, SHAPE_WORDS);
+  const negatedLines = isNegated(text, LINE_WORDS);
+  const negatedZoom = isNegated(text, ZOOM_WORDS);
+  const negatedKeyframes = isNegated(text, KEYFRAME_WORDS);
   const negations: string[] = [];
   if (negatedCaptions) negations.push(language === "ar" ? "كابشن" : "captions");
   if (negatedMusic) negations.push(language === "ar" ? "موسيقى" : "music");
@@ -344,6 +460,11 @@ export function parseBrief(rawInput: string): AgentBrief {
   if (negatedColor) negations.push(language === "ar" ? "تصحيح ألوان" : "colour grade");
   if (negatedTransition) negations.push(language === "ar" ? "انتقالات" : "transitions");
   if (negatedFilter) negations.push(language === "ar" ? "فلاتر" : "filters");
+  if (negatedMotion) negations.push(language === "ar" ? "موشن جرافيك" : "motion graphics");
+  if (negatedShapes) negations.push(language === "ar" ? "أشكال هندسية" : "geometric shapes");
+  if (negatedLines) negations.push(language === "ar" ? "خطوط" : "lines");
+  if (negatedZoom) negations.push(language === "ar" ? "زوم" : "zoom");
+  if (negatedKeyframes) negations.push(language === "ar" ? "كيم فريم" : "keyframes");
 
   const fullRequest = includesAny(text, FULL_REQUEST_VERBS);
   const explicitCaptions = includesAny(text, CAPTION_WORDS) && !negatedCaptions;
@@ -357,6 +478,12 @@ export function parseBrief(rawInput: string): AgentBrief {
   const explicitTransition = includesAny(text, TRANSITION_WORDS) && !negatedTransition;
   const explicitFilter = includesAny(text, FILTER_WORDS) && !negatedFilter;
   const explicitTitle = includesAny(text, TITLE_WORDS);
+  const bareLine = /(?:^|[\s،,.])خط(?:$|[\s،,.!؟?])|(?:^|\s)lines?(?:\s|$)/u.test(text);
+  const explicitMotionGraphics = includesAny(text, MOTION_GRAPHICS_WORDS) && !negatedMotion;
+  const explicitShapes = includesAny(text, SHAPE_WORDS) && !negatedShapes;
+  const explicitLines = (includesAny(text, LINE_WORDS) || bareLine) && !negatedLines;
+  const explicitZoom = includesAny(text, ZOOM_WORDS) && !negatedZoom;
+  const explicitKeyframes = includesAny(text, KEYFRAME_WORDS) && !negatedKeyframes;
   const style = parseStyle(text);
 
   const hasAnyExplicitTask =
@@ -370,7 +497,12 @@ export function parseBrief(rawInput: string): AgentBrief {
     explicitExport ||
     explicitTransition ||
     explicitFilter ||
-    explicitTitle;
+    explicitTitle ||
+    explicitMotionGraphics ||
+    explicitShapes ||
+    explicitLines ||
+    explicitZoom ||
+    explicitKeyframes;
 
   // "فيديو كامل" / "سوي مونتاج" / or just a direction like "سينمائي" mean:
   // build me a finished edit with the sensible extras for that style.
@@ -399,6 +531,12 @@ export function parseBrief(rawInput: string): AgentBrief {
     wantSpeedRamp: explicitSpeed && speedMode !== "none",
     wantColorGrade: explicitColor || explicitFilter,
     wantExport: explicitExport,
+    wantMotionGraphics: explicitMotionGraphics,
+    wantShapes: explicitShapes,
+    wantLines: explicitLines,
+    wantZoom: explicitZoom,
+    zoomDirection: explicitZoom ? parseZoomDirection(text) : "auto",
+    wantKeyframes: explicitKeyframes,
     filterIntent: explicitFilter || explicitColor ? parseFilterIntent(text) : "auto",
     wantTransition: explicitTransition,
     transitionType,

@@ -6,6 +6,7 @@ import { playSfx } from "@/lib/soundFx";
 import { toast } from "sonner";
 import { VFX_DATA, VFX_CATEGORIES, VfxCategory, VfxMetadata } from "@/data/vfxData";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
+import { LOCAL_VFX_SCENE_IMAGE } from "@/lib/localDemoArt";
 
 interface Props {
   open: boolean;
@@ -16,7 +17,7 @@ interface Props {
 const W = 160, H = 96;
 
 // High-definition cinematic portrait/scene backdrop for VFX preview cards
-const VFX_SCENE_IMG_URL = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=360&auto=format&fit=crop&q=80";
+const VFX_SCENE_IMG_URL = LOCAL_VFX_SCENE_IMAGE;
 let sharedVfxSceneImg: HTMLImageElement | null = null;
 let sharedVfxSceneLoaded = false;
 

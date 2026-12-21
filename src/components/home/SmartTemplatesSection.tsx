@@ -82,7 +82,7 @@ const TEMPLATES: TemplatePreset[] = [
     id: "cinematic",
     nameEn: "Cinematic Movie",
     nameAr: "سينمائي احترافي",
-    categoryEn: "LUT Color Grade",
+    categoryEn: "CSS Color Grade",
     categoryAr: "ألوان سينمائية",
     ratio: "21:9",
     gradient: "linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%)",

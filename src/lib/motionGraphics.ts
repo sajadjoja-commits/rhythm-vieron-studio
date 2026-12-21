@@ -210,6 +210,142 @@ export const MOTION_PRESETS: MotionPreset[] = [
       }
     },
   },
+  {
+    id: "geo-lines", category: "shape", name: "خطوط متقاطعة", nameEn: "Cross Lines", baseW: 200, baseH: 200, defaultDuration: 3,
+    defaults: D("", "", "#ffffff", "#00e5ff"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.35, 0.35);
+      const draw = easeOut(clamp(t / 0.7));
+      ctx.globalAlpha = e * 0.9; ctx.lineWidth = w * 0.016; ctx.lineCap = "round";
+      for (let i = 0; i < 7; i++) {
+        const p = i / 6; const off = p * w;
+        ctx.strokeStyle = i % 2 ? s.accent : s.color;
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.1 + off * draw, -h * 0.05);
+        ctx.lineTo(w * 0.1 + off * draw - h * 0.9, h * 1.05);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(w * 1.1 - off * draw, -h * 0.05);
+        ctx.lineTo(w * 0.9 - off * draw + h * 0.9, h * 1.05);
+        ctx.stroke();
+      }
+      const pulse = 0.5 + 0.5 * Math.sin(t * 5);
+      ctx.globalAlpha = e * pulse; ctx.strokeStyle = s.accent; ctx.lineWidth = w * 0.03;
+      ctx.beginPath(); ctx.arc(w / 2, h / 2, w * 0.16 * (0.7 + 0.3 * pulse), 0, Math.PI * 2); ctx.stroke();
+    },
+  },
+  {
+    id: "geo-triangle", category: "shape", name: "مثلث متحرك", nameEn: "Triangle Frame", baseW: 180, baseH: 180, defaultDuration: 3,
+    defaults: D("", "", "#ffffff", "#ffd400"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.35, 0.35);
+      const sc = t < 0.5 ? easeBack(t / 0.5) : 1;
+      ctx.globalAlpha = e; ctx.translate(w / 2, h / 2); ctx.scale(sc, sc);
+      const tri = (r: number, rot: number, stroke: string, lw: number) => {
+        ctx.save(); ctx.rotate(rot); ctx.beginPath();
+        for (let i = 0; i < 3; i++) {
+          const a = -Math.PI / 2 + (i / 3) * Math.PI * 2;
+          const x = Math.cos(a) * r, y = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath(); ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.lineJoin = "round"; ctx.stroke();
+        ctx.restore();
+      };
+      tri(w * 0.36, t * 0.5, s.accent, w * 0.035);
+      tri(w * 0.22, -t * 0.8 + Math.PI, s.color, w * 0.02);
+      ctx.fillStyle = s.accent; ctx.beginPath();
+      ctx.arc(0, 0, w * 0.045 * (1 + 0.25 * Math.sin(t * 7)), 0, Math.PI * 2); ctx.fill();
+    },
+  },
+  {
+    id: "geo-square-frame", category: "shape", name: "إطار مربع", nameEn: "Square Frame", baseW: 180, baseH: 180, defaultDuration: 3,
+    defaults: D("", "", "#ffffff", "#00ff9d"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.4, 0.4);
+      const p = easeOut(clamp(t / 0.8)); const half = w * (0.18 + 0.2 * p);
+      const len = w * 0.16; const lw = w * 0.03;
+      ctx.globalAlpha = e; ctx.strokeStyle = s.accent; ctx.lineWidth = lw; ctx.lineCap = "round";
+      const corners: [number, number, number, number][] = [
+        [-1, -1, 1, 1], [1, -1, -1, 1], [1, 1, -1, -1], [-1, 1, 1, -1],
+      ];
+      ctx.translate(w / 2, h / 2); ctx.rotate(Math.sin(t * 1.4) * 0.06);
+      for (const [sx, sy, dx, dy] of corners) {
+        const x = sx * half, y = sy * half;
+        ctx.beginPath();
+        ctx.moveTo(x + dx * len, y); ctx.lineTo(x, y); ctx.lineTo(x, y + dy * len); ctx.stroke();
+      }
+      ctx.strokeStyle = s.color; ctx.lineWidth = lw * 0.5; ctx.globalAlpha = e * 0.8;
+      ctx.strokeRect(-half * 0.62, -half * 0.62, half * 1.24, half * 1.24);
+    },
+  },
+  {
+    id: "geo-hex", category: "shape", name: "حلقة سداسية", nameEn: "Hex Ring", baseW: 180, baseH: 180, defaultDuration: 3,
+    defaults: D("", "", "#ffffff", "#7c5cff"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.4, 0.4);
+      ctx.globalAlpha = e; ctx.translate(w / 2, h / 2);
+      const poly = (r: number, rot: number, color: string, lw: number) => {
+        ctx.save(); ctx.rotate(rot); ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2; const x = Math.cos(a) * r, y = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath(); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineJoin = "round"; ctx.stroke(); ctx.restore();
+      };
+      poly(w * 0.38, t * 0.6, s.accent, w * 0.03);
+      poly(w * 0.27, -t * 0.9, s.color, w * 0.018);
+      poly(w * 0.14, t * 1.4, s.accent, w * 0.012);
+    },
+  },
+  {
+    id: "geo-wave-lines", category: "shape", name: "موجات خطية", nameEn: "Wave Lines", baseW: 200, baseH: 120, defaultDuration: 3,
+    defaults: D("", "", "#ffffff", "#ff3d71"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.35, 0.35);
+      ctx.globalAlpha = e; ctx.lineWidth = h * 0.045; ctx.lineCap = "round";
+      for (let row = 0; row < 4; row++) {
+        const baseY = h * (0.22 + row * 0.19);
+        ctx.strokeStyle = row % 2 ? s.accent : s.color;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += Math.max(4, w / 40)) {
+          const y = baseY + Math.sin((x / w) * Math.PI * 3 + t * 4 + row * 0.8) * h * 0.075;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    },
+  },
+  {
+    id: "line-sweep", category: "shape", name: "مسح خطي", nameEn: "Line Sweep", baseW: 200, baseH: 120, defaultDuration: 2.5,
+    defaults: D("", "", "#ffffff", "#ffd400"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.25, 0.25);
+      const p = clamp(t / Math.max(0.1, d * 0.85));
+      const x = -w * 0.1 + p * w * 1.2;
+      ctx.globalAlpha = e * 0.35; ctx.strokeStyle = s.accent; ctx.lineWidth = h * 0.18;
+      ctx.beginPath(); ctx.moveTo(x + h * 0.22, 0); ctx.lineTo(x - h * 0.18, h); ctx.stroke();
+      ctx.globalAlpha = e; ctx.strokeStyle = s.color; ctx.lineWidth = h * 0.035; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(x + 8, 0); ctx.lineTo(x - 8, h); ctx.stroke();
+      ctx.globalAlpha = e * 0.9; ctx.strokeStyle = s.accent; ctx.lineWidth = h * 0.06;
+      ctx.beginPath(); ctx.moveTo(-w * 0.05, h * 0.84); ctx.lineTo(w * 1.05, h * 0.84); ctx.stroke();
+    },
+  },
+  {
+    id: "color-bars", category: "shape", name: "أشرطة لونية", nameEn: "Color Bars", baseW: 200, baseH: 120, defaultDuration: 3,
+    defaults: D("", "", "#ffffff", "#ff3d71"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.35, 0.35);
+      const cols = [s.accent, s.color, "#00c2ff", "#ffd400", "#7c5cff"];
+      ctx.globalAlpha = e;
+      const count = cols.length; const bw = (w * 0.9) / count;
+      for (let i = 0; i < count; i++) {
+        const slide = easeOut(clamp((t - i * 0.08) / 0.5));
+        const bh = h * 0.72 * slide * (0.65 + 0.35 * Math.abs(Math.sin(t * 2.4 + i)));
+        ctx.fillStyle = cols[i];
+        ctx.fillRect(w * 0.05 + i * bw + bw * 0.08, h * 0.5 - bh / 2, bw * 0.84, bh);
+      }
+    },
+  },
   // ───────── INTROS / LOGOS ─────────
   {
     id: "logo-reveal", category: "intro", name: "كشف الشعار", nameEn: "Logo Reveal", baseW: 200, baseH: 200, defaultDuration: 3.5,

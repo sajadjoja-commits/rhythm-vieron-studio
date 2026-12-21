@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useRef, useState, useMemo } from "react";
 import {
   FolderOpen,
   Clock,
@@ -16,13 +16,20 @@ import {
   Sparkles,
   Video,
   Layers,
-  Share2,
   Copy,
+  Download,
+  Upload,
 } from "lucide-react";
 import { useMedia, ProjectMeta, TrashedProject } from "@/context/MediaContext";
 import { toast } from "sonner";
 import { t, getLang } from "@/lib/i18n";
-import { WEB_APP_URL, copyText } from "@/lib/appLinks";
+import {
+  buildProjectBackup,
+  serializeVieronBackup,
+  backupFilename,
+  importProjectBackupText,
+  VIERON_BACKUP_EXTENSION,
+} from "@/services/projectBackup";
 
 import templateUrban from "@/assets/template-urban.jpg";
 import templateTravel from "@/assets/template-travel.jpg";
@@ -161,24 +168,70 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
   const onShareProject = async (p: ProjectMeta, e: React.MouseEvent) => {
     e.stopPropagation();
     setMenuOpenId(null);
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: p.name,
-          text: en ? `Vireon AI Video Project: ${p.name}` : `مشروع فيديو في Vireon: ${p.name}`,
-          url: WEB_APP_URL,
-        });
-        toast.success(en ? "Shared successfully" : "تمت المشاركة بنجاح");
-        return;
-      } catch {
-        /* user dismissed or sharing failed — fall back to copying */
+    try {
+      const backup = await buildProjectBackup(p.id);
+      const json = serializeVieronBackup(backup);
+      const filename = backupFilename(p.name, backup.exportedAt);
+      const blob = new Blob([json], { type: "application/json" });
+      const file = new File([blob], filename, { type: "application/json" });
+      // Prefer sharing the real backup file when the platform supports file sharing.
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({
+            title: p.name,
+            text: en ? "Vireon project backup (import it on another device)" : "نسخة احتياطية لمشروع Vireon (استوردها على جهاز آخر)",
+            files: [file],
+          });
+          return;
+        } catch {
+          /* user dismissed — fall through to file download */
+        }
       }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(
+        en
+          ? `Backup exported: ${filename} (project + ${Object.keys(backup.files).length} media files)`
+          : `تم تصدير النسخة الاحتياطية: ${filename} (المشروع + ${Object.keys(backup.files).length} ملف وسائط)`
+      );
+    } catch (err: any) {
+      toast.error(
+        en
+          ? `Could not export backup: ${err?.message || "unknown error"}`
+          : `تعذر تصدير النسخة الاحتياطية: ${err?.message || "خطأ غير معروف"}`
+      );
     }
-    const copied = await copyText(WEB_APP_URL);
-    if (copied) {
-      toast.success(en ? "Project link copied to clipboard" : "تم نسخ رابط المشروع بنجاح");
-    } else {
-      toast.error(en ? "Could not copy the link" : "تعذر نسخ الرابط");
+  };
+
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+
+  const onImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (importInputRef.current) importInputRef.current.value = "";
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const res = await importProjectBackupText(text);
+      await refresh();
+      toast.success(
+        en
+          ? `Imported "${res.name}" with ${res.restoredFiles} media files`
+          : `تم استيراد "${res.name}" مع ${res.restoredFiles} ملف وسائط`
+      );
+    } catch (err: any) {
+      toast.error(
+        en
+          ? `Invalid backup file: ${err?.message || "could not import"}`
+          : `ملف نسخة احتياطية غير صالح: ${err?.message || "تعذر الاستيراد"}`
+      );
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -239,16 +292,34 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
           </button>
 
           {!showTrash && (
-            <MediaPicker
-              isNewProject
-              accept="both"
-              multiple
-              onPicked={onStartEditor}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl gradient-primary glow-primary-sm text-primary-foreground text-xs font-extrabold shadow-md hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{t("projects.new")}</span>
-            </MediaPicker>
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept={`${VIERON_BACKUP_EXTENSION},application/json,.json`}
+                className="hidden"
+                onChange={onImportBackupFile}
+              />
+              <button
+                onClick={() => importInputRef.current?.click()}
+                disabled={importing}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all border bg-secondary/80 hover:bg-secondary text-muted-foreground border-border disabled:opacity-50"
+                title={en ? "Import a .vieron backup from this device" : "استيراد نسخة احتياطية .vieron من جهازك"}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{importing ? (en ? "Importing..." : "جارٍ الاستيراد...") : en ? "Import Backup" : "استيراد نسخة"}</span>
+              </button>
+              <MediaPicker
+                isNewProject
+                accept="both"
+                multiple
+                onPicked={onStartEditor}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl gradient-primary glow-primary-sm text-primary-foreground text-xs font-extrabold shadow-md hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t("projects.new")}</span>
+              </MediaPicker>
+            </>
           )}
         </div>
       </div>
@@ -553,8 +624,8 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
                               onClick={(e) => onShareProject(p, e)}
                               className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-foreground hover:bg-secondary transition-colors"
                             >
-                              <Share2 className="w-3.5 h-3.5 text-purple-400" />
-                              <span>{en ? "Share Link" : "إعادة مشاركة"}</span>
+                              <Download className="w-3.5 h-3.5 text-purple-400" />
+                              <span>{en ? "Export Backup (.vieron)" : "تصدير نسخة (.vieron)"}</span>
                             </button>
 
                             <div className="h-px bg-border/60 my-1" />

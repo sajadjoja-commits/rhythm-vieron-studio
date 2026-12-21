@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Sparkles, ArrowRight, Wand2, Plus, Scissors, Image as ImageIcon, Volume2, Video, Music, Layers } from "lucide-react";
 import MediaPicker from "@/components/MediaPicker";
+import { localDemoScene } from "@/lib/localDemoArt";
 
 interface HeroCarouselProps {
   onNavigate: (tab: string) => void;
@@ -42,7 +43,7 @@ const SLIDES: BannerSlide[] = [
     glowColor: "rgba(37, 99, 235, 0.45)",
     icon: Scissors,
     actionType: "aiStudio",
-    characterImg: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-0", "portrait"),
     characterAlt: "AI Background Cut",
   },
   {
@@ -59,41 +60,41 @@ const SLIDES: BannerSlide[] = [
     glowColor: "rgba(124, 58, 237, 0.45)",
     icon: ImageIcon,
     actionType: "aiStudio",
-    characterImg: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-1", "portrait"),
     characterAlt: "Photo Enhancer",
   },
   {
     id: "video_4k",
-    badgeEn: "PRO VIDEO",
-    badgeAr: "فيديو 4K احترافي",
-    titleEn: "AI Video Enhancement 4K",
-    titleAr: "رفع جودة الفيديو حتى 4K 60FPS",
-    descEn: "Frame interpolation, color grading, and crisp 4K detail restoration",
-    descAr: "سلاسة في الحركة، تحسين الألوان، وتوليد تفاصيل 4K عالية النقاء",
-    ctaEn: "Enhance Video",
-    ctaAr: "تحسين فيديو",
+    badgeEn: "LOCAL VIDEO",
+    badgeAr: "فيديو محلي",
+    titleEn: "Video Denoise & Color Cleanup",
+    titleAr: "تنقية الفيديو وموازنة الألوان",
+    descEn: "Temporal denoise, auto color balance and clearer contrast — no invented detail or frame interpolation",
+    descAr: "تنقية زمنية للضوضاء، موازنة ألوان تلقائية وتباين أوضح — بدون تفاصيل مُختلقة أو توليد إطارات",
+    ctaEn: "Open Video Tools",
+    ctaAr: "أدوات الفيديو",
     gradient: "linear-gradient(135deg, #0f2b3c 0%, #0891b2 50%, #06b6d4 100%)",
     glowColor: "rgba(6, 182, 212, 0.45)",
     icon: Video,
     actionType: "newProject",
-    characterImg: "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-2", "portrait"),
     characterAlt: "4K Video Filmmaker",
   },
   {
     id: "denoise",
-    badgeEn: "AUDIO ENGINE",
+    badgeEn: "AUDIO DSP",
     badgeAr: "تنقية الصوت",
-    titleEn: "AI Noise Removal",
+    titleEn: "Voice Noise Cleanup",
     titleAr: "إزالة الضوضاء والتشويش",
-    descEn: "Isolate vocals and eliminate background hums, wind, or echo",
-    descAr: "عزل الأصوات وتنقية التسجيلات من أي تشويش خارجي",
+    descEn: "Local DSP spectral cleanup to reduce background hum, wind or hiss",
+    descAr: "تنقية طيفية محلية لتقليل الطنين والرياح والتشويش الخلفي",
     ctaEn: "Clean Audio",
     ctaAr: "تنقية الصوت",
     gradient: "linear-gradient(135deg, #064e3b 0%, #059669 50%, #10b981 100%)",
     glowColor: "rgba(16, 185, 129, 0.45)",
     icon: Volume2,
     actionType: "aiStudio",
-    characterImg: "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-3", "portrait"),
     characterAlt: "Podcast Audio Host",
   },
   {
@@ -110,7 +111,7 @@ const SLIDES: BannerSlide[] = [
     glowColor: "rgba(244, 63, 94, 0.45)",
     icon: Music,
     actionType: "aiStudio",
-    characterImg: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-4", "portrait"),
     characterAlt: "Vocalist Musician",
   },
   {
@@ -127,7 +128,7 @@ const SLIDES: BannerSlide[] = [
     glowColor: "rgba(232, 121, 249, 0.45)",
     icon: Wand2,
     actionType: "newProject",
-    characterImg: "https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-5", "portrait"),
     characterAlt: "Content Creator Captions",
   },
   {
@@ -144,7 +145,7 @@ const SLIDES: BannerSlide[] = [
     glowColor: "rgba(139, 92, 246, 0.45)",
     icon: Sparkles,
     actionType: "aiStudio",
-    characterImg: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-6", "portrait"),
     characterAlt: "Local AI Video Tools",
   },
   {
@@ -161,7 +162,7 @@ const SLIDES: BannerSlide[] = [
     glowColor: "rgba(249, 115, 22, 0.45)",
     icon: Layers,
     actionType: "templates",
-    characterImg: "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=600&q=80",
+    characterImg: localDemoScene("hero-7", "portrait"),
     characterAlt: "Viral Creators Group",
   },
 ];

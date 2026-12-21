@@ -35,6 +35,7 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
   const chunksRef = useRef<Blob[]>([]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const drawLoopRef = useRef<number | null>(null);
 
   const [active, setActive] = useState(false);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
@@ -48,14 +49,13 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
   const [screenFlash, setScreenFlash] = useState(false);
   const [timer, setTimer] = useState<0 | 3 | 5 | 10>(0);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [speed, setSpeed] = useState<0.5 | 1 | 2 | 3>(1);
   const [activeFilter, setActiveFilter] = useState("normal");
   const [showFilters, setShowFilters] = useState(false);
   const [showAdjustments, setShowAdjustments] = useState(false);
   const [gridEnabled, setGridEnabled] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "1:1" | "4:3">("9:16");
 
-  // Portrait Mode (عزل الخلفية - بورتريه)
+  // Portrait mode is a soft edge-vignette framing aid (not AI person segmentation).
   const [portraitMode, setPortraitMode] = useState(false);
   const [portraitBlurAmount, setPortraitBlurAmount] = useState(12);
 
@@ -155,8 +155,8 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
     setPortraitMode(next);
     toast.success(
       next
-        ? (isEn ? "Portrait Bokeh Mode Enabled" : "تم تفعيل عزل الخلفية بورتريه 🎭")
-        : (isEn ? "Portrait Mode Disabled" : "تم إيقاف عزل الخلفية")
+        ? (isEn ? "Portrait vignette frame enabled (edge shading only, no AI cutout)" : "تم تفعيل إطار البورتريه (تظليل حواف فقط، بدون عزل ذكي)")
+        : (isEn ? "Portrait frame disabled" : "تم إيقاف إطار البورتريه")
     );
   };
 
@@ -226,9 +226,56 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
       : "video/webm";
 
     try {
-      const mr = new MediaRecorder(streamRef.current, { mimeType });
+      // Route live video through the canvas so the active filter, mirror and
+      // portrait vignette are baked into the recorded file (not preview-only).
+      const v = videoRef.current;
+      const c = canvasRef.current;
+      let recordingStream: MediaStream = streamRef.current;
+      if (v && c && typeof (c as any).captureStream === "function") {
+        const width = v.videoWidth || 1080;
+        const height = v.videoHeight || 1920;
+        c.width = width;
+        c.height = height;
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          const draw = () => {
+            if (v.readyState >= 2) {
+              ctx.save();
+              if (computedFilter) ctx.filter = computedFilter;
+              if (facingMode === "user") {
+                ctx.translate(width, 0);
+                ctx.scale(-1, 1);
+              }
+              ctx.drawImage(v, 0, 0, width, height);
+              ctx.restore();
+              if (portraitMode) {
+                const gradient = ctx.createRadialGradient(
+                  width / 2, height / 2, width * 0.2,
+                  width / 2, height / 2, width * 0.7
+                );
+                gradient.addColorStop(0, "rgba(0,0,0,0)");
+                gradient.addColorStop(1, "rgba(0,0,0,0.35)");
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, width, height);
+              }
+            }
+            drawLoopRef.current = requestAnimationFrame(draw);
+          };
+          draw();
+          const canvasStream = c.captureStream(30);
+          const combined = new MediaStream();
+          canvasStream.getVideoTracks().forEach((track) => combined.addTrack(track));
+          streamRef.current.getAudioTracks().forEach((track) => combined.addTrack(track));
+          recordingStream = combined;
+        }
+      }
+      const mr = new MediaRecorder(recordingStream, { mimeType });
       mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
       mr.onstop = () => {
+        if (drawLoopRef.current !== null) {
+          cancelAnimationFrame(drawLoopRef.current);
+          drawLoopRef.current = null;
+        }
         const blob = new Blob(chunksRef.current, { type: mimeType });
         const ext = mimeType.includes("mp4") ? "mp4" : "webm";
         const file = new File([blob], `vireon-cam-${Date.now()}.${ext}`, { type: mimeType });
@@ -240,6 +287,10 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
       setRecording(true);
       if (showTeleprompter) setTeleprompterPlaying(true);
     } catch (err) {
+      if (drawLoopRef.current !== null) {
+        cancelAnimationFrame(drawLoopRef.current);
+        drawLoopRef.current = null;
+      }
       toast.error(isEn ? "Failed to start recording" : "فشل بدء التسجيل");
     }
   };
@@ -247,6 +298,10 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
   const stopRecording = () => {
     playSfx("click");
     recorderRef.current?.stop();
+    if (drawLoopRef.current !== null) {
+      cancelAnimationFrame(drawLoopRef.current);
+      drawLoopRef.current = null;
+    }
     setRecording(false);
     setTeleprompterPlaying(false);
   };
@@ -414,7 +469,7 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
             <div className="absolute inset-0 pointer-events-none border-2 border-primary/30 rounded-3xl flex items-center justify-center">
               <div className="px-3 py-1 rounded-full bg-primary/80 backdrop-blur-md text-[11px] font-bold text-white shadow-lg flex items-center gap-1.5 absolute top-4">
                 <Focus className="w-3.5 h-3.5" />
-                <span>{isEn ? "Portrait Depth Active" : "عزل خلفية بورتريه 🎭"}</span>
+                <span>{isEn ? "Portrait Vignette Active (edge shading)" : "إطار بورتريه نشط (تظليل حواف)"}</span>
               </div>
             </div>
           )}
@@ -623,13 +678,13 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
 
       {/* Right Floating Sidebar Camera Tools */}
       <div className="absolute top-20 right-4 z-20 flex flex-col gap-3">
-        {/* Portrait Mode Toggle (عزل خلفية بورتريه) */}
+        {/* Portrait Vignette Frame Toggle (إطار بورتريه - تظليل حواف فقط) */}
         <button
           onClick={togglePortraitMode}
           className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center transition-all shadow-lg ${
             portraitMode ? "bg-gradient-to-r from-purple-600 to-pink-600 border-primary text-white scale-110" : "bg-black/60 border-white/20 text-white hover:bg-white/20"
           }`}
-          title={isEn ? "Portrait Bokeh Blur" : "عزل خلفية بورتريه"}
+          title={isEn ? "Portrait Vignette Frame (no AI cutout)" : "إطار بورتريه (تظليل حواف، بدون عزل ذكي)"}
         >
           <Focus className="w-5 h-5" />
         </button>
@@ -660,17 +715,6 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
           title={isEn ? "Filters" : "الفلاتر المباشرة"}
         >
           <Sparkles className="w-5 h-5" />
-        </button>
-
-        {/* Speed Selector */}
-        <button
-          onClick={() => setSpeed((s) => (s === 1 ? 2 : s === 2 ? 3 : s === 3 ? 0.5 : 1))}
-          className={`w-10 h-10 rounded-full backdrop-blur-md border text-xs font-bold flex items-center justify-center transition-all ${
-            speed !== 1 ? "bg-primary border-primary text-white" : "bg-black/60 border-white/20 text-white"
-          }`}
-          title={isEn ? "Recording Speed" : "سرعة التسجيل"}
-        >
-          {speed}x
         </button>
 
         {/* Aspect Ratio Switcher */}
@@ -768,7 +812,7 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
             {portraitMode && (
               <div className="flex flex-col gap-1 sm:col-span-3 pt-2 border-t border-white/10">
                 <div className="flex justify-between text-[11px] text-primary">
-                  <span>{isEn ? "Portrait Blur Strength" : "قوة عزل خلفية البورتريه"}</span>
+                  <span>{isEn ? "Preview Backdrop Blur (visual frame only)" : "ضباب خلفية المعاينة (إطار بصري فقط)"}</span>
                   <span className="font-mono">{portraitBlurAmount}px</span>
                 </div>
                 <input

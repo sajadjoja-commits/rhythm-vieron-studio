@@ -252,7 +252,7 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
     const shareUrl = generateTemplateShareUrl(publishedTemplate.id);
     navigator.clipboard.writeText(shareUrl);
     setCopiedLink(true);
-    toast.success(isRTL() ? "تم نسخ رابط القالب!" : "Template link copied to clipboard!");
+    toast.success(isRTL() ? "تم نسخ الرابط المحلي (هذا الجهاز فقط)" : "Local link copied (this device only)");
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
@@ -292,7 +292,7 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
             {/* Link Copy Box */}
             <div className="p-4 bg-secondary/50 border border-border rounded-xl space-y-2 max-w-md mx-auto">
               <span className="text-[11px] font-bold text-muted-foreground block text-start">
-                {isRTL() ? "رابط القالب المباشر للمشاركة:" : "Direct Template Share Link:"}
+                {isRTL() ? "رابط مشاركة محلي (يعمل على هذا الجهاز/المتصفح فقط — لنشره على أجهزة أخرى صدّر ملف JSON):" : "Local share link (works on this device/browser only — use Export JSON to move it to another device):"}
               </span>
               <div className="flex items-center gap-2">
                 <input
@@ -543,7 +543,7 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
                   {isRTL() ? "تم نشر القالب بنجاح! 🎉" : "Template Published Successfully! 🎉"}
                 </h3>
                 <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                  {isRTL() ? "أصبح قالبك متاحاً الآن ويمكنك مشاركته عبر الرابط المباشر" : "Your template is ready! Share the direct link with users on social media"}
+                  {isRTL() ? "الحفظ محلي على هذا الجهاز فقط. الرابط يعمل على نفس المتصفح؛ لمشاركة القالب مع أصدقائك صدّر ملف JSON." : "Saved on this device only. The link works in this same browser; export a JSON file to share the template with others."}
                 </p>
               </div>
 
@@ -572,7 +572,7 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
               {/* Share URL Box */}
               <div className="max-w-md mx-auto space-y-2">
                 <label className="text-xs font-semibold text-muted-foreground block text-start">
-                  {isRTL() ? "رابط القالب المباشر:" : "Direct Template Share Link:"}
+                  {isRTL() ? "رابط محلي (على هذا الجهاز فقط):" : "Local link (this device only):"}
                 </label>
                 <div className="flex items-center gap-2 bg-secondary/60 p-2 rounded-xl border border-border">
                   <input

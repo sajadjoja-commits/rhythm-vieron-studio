@@ -242,3 +242,32 @@
 
 ### د) ما بقي مفتوحاً (P1/P2)
 - استبدال صور Unsplash المصغّرة بأصول محلية/Canvas، منع السقوط إلى CDN في Web WASM، تصحيح التسميات التسويقية (LUT/AI Enhance/neural grading/مشاركة القالب والمشروع)، الكاميرا/القناع، اختبارات واجهة `ExportDialog`/اللوحات/الكاميرا، واختبار أندرويد على جهاز حقيقي.
+
+---
+
+## 11. تحديث 1.1.10 — المدير المحلي، إزالة الشبكة المتبقية، وصدق الواجهة
+
+### أ) ترقية المدير المحلي (التحليل الحقيقي + مؤثرات حتمية)
+1. **فهم الفيديو المحلي:** `services/agent/videoUnderstanding.ts` يستخرج إطارات حقيقية محدودة العدد ويُفوّض التقييم البصري إلى `VideoAnalysisWorkerManager` الموجود؛ فشل التحليل لا يستبدل الطبقات بدرجات مفبركة.
+2. **مؤثرات حتمية:** `services/agent/directorEffects.ts` يبني فلاتر/طبقات حركة/مؤثرات Geometrical/Line/Color حتمية من نتائج التحليل؛ `runDirector` يعمل بترتيب «تحليل أولاً»، ويضيف 7 إعدادات حركة جديدة في `lib/motionGraphics.ts`.
+3. **تكافؤ المعاينة والتصدير:** طبقات الحركة تُرسم عبر `drawMotionLayer`/`drawMotionGraphic` المشتركة، وزمن التايملاين يقود الحركة، مع تكامل Keyframes للفلاتر/الطبقات في `ExportDialog.tsx` و`frameRenderHelpers.ts`. اختبارات جديدة في `src/test/directorTools.test.ts` (19 اختباراً).
+
+### ب) إزالة الاعتماد على الشبكة/الأصول الخارجية
+4. **Unsplash أُزيل بالكامل:** `src/lib/localDemoArt.ts` يولّد مشاهد SVG محلية حتمية (Data URI) وتُستخدم في `HeroCarousel` و`FilterPanel` و`TransitionPanel` و`VfxPanel` و`transitionsData`، بلا أي طلب شبكي.
+5. **منع السقوط إلى CDN:** `ImageInferenceEngine.ts` و`ONNXModelLoader.ts` يستخدمان مسارات WASM المحلية فقط (`wasm/ort-1.27/`)، ورسالة صريحة عند غياب الأصل المحلي؛ أُزيلت روابط Google Storage من `ImageModelManager.ts`؛ `ONNXModelLoader` يرفض تحميل أوزان من مضيف بعيد؛ `rmbg2.manifest.ts` أصبح محلياً فقط.
+6. **إخفاء النماذج غير المرفقة:** أُزيل `rmbg-2.0` و`deepfilter-audio-denoise` من `manifest/catalogue.ts` ومن `AIService.ts`، وحالة `rmbg-2.0` في `WebAIProvider` أصبحت `NOT_SUPPORTED` (لا تُعرض ولا تُنزّل).
+
+### ج) صدق التسميات وسلوك الواجهة
+7. **تسميات دقيقة:** `HomeScreen` (تحليل/موازنة ألوان محلية بدلاً من «neural color grading»)، `AIToolsPanel` (كشف وجه MediaPipe + DSP بدلاً من ترميم وجوه توليدي)، `FilterPanel` و`SmartTemplatesSection` و`PhotoEditorScreen` (فلاتر CSS/ألوان بدلاً من ادعاء LUT مرخّصة)، `AIStudioScreen` (تحسين فيديو DSP محلي)، `HeroCarousel` (تنقية/موازنة ألوان بلا ادعاء 4K 60FPS/توليد إطارات)، `MaskPanel` و`EditorScreen` («أقنعة شكلية» وليست عزلاً ذكياً).
+8. **الكاميرا:** `CameraScreen` أصبحت تسجّل الفيديو عبر Canvas (`captureStream`) لتُطبَّق الفلاتر/المرآة/إطار البورتريه فعلياً على الملف، وأُزيل زر السرعة الميت، وتسمية البورتريه صريحة «تظليل حواف فقط، بدون عزل ذكي».
+9. **مشاركة القالب محلية بوضوح:** نصوص `TemplatesScreen` و`PublishTemplateDialog` و`templateService` توضّح أن الرابط يعمل على نفس الجهاز/المتصفح فقط وأن المشاركة الحقيقية عبر تصدير JSON.
+10. **نسخ احتياطي `.vieron` حقيقي (P2-13):** `src/services/projectBackup.ts` يصدّر المشروع مع كل Blobs الوسائط/الصوت/الطبقات كملف JSON واحد ويستوردها كمشروع جديد بمعرّفات جديدة دون المساس بالأصل. `ProjectsScreen` يضيف «تصدير نسخة (.vieron)» لكل مشروع وزر «استيراد نسخة» مع مشاركة الملف عبر `navigator.share` عند دعمها.
+
+### د) التحقق
+- `npx tsc -p tsconfig.app.json --noEmit` ⇒ نظيف.
+- `npx vitest run` ⇒ **62 ملف / 452 اختباراً ناجحاً**، منها اختبارات جديدة: `directorTools.test.ts` (19)، `projectBackup.test.ts` (3)، `uiPanels.test.tsx` (5: Filter/Vfx/Transition/ExportDialog/Camera)، `projectsScreen.test.tsx` (2: نسخ/حذف/سلة)، وتحديث `localModelPackManager.test.ts`.
+- `npm run build` ⇒ ناجح؛ `node scripts/verify-web-assets.cjs` ⇒ تطابق بصمات الأصول.
+- APK 1.1.10 يُبنى ويُنشر بنفس مسار 1.1.9 مع حذف إصدارات/ملفات APK القديمة.
+
+### هـ) ما بقي مؤجلاً (موثّق)
+- B12 (Whisper.cpp أصلي)، B18 (ترجمة محلية)، B19/B20 (تقييم نموذج matting أقوى)، وLLM محلي للمدير — غير مطلوبة الآن؛ اختبار جهاز أندرويد حقيقي (لا يتوفر جهاز/محاكي في البيئة).

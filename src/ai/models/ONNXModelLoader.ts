@@ -58,17 +58,8 @@ export class ONNXModelLoader {
         const baseUrl = (typeof import.meta !== "undefined" && import.meta.env?.BASE_URL) || "/";
         const cleanBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
         const localWasmPath = `${cleanBase}wasm/ort-1.27/`;
-        const cdnWasmPath = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.27.0/dist/";
-
-        try {
-          const testRes = await fetch(`${localWasmPath}ort-wasm-simd-threaded.wasm`, { method: "HEAD" });
-          if (testRes.ok && !testRes.headers.get("content-type")?.includes("text/html")) {
-            ort.env.wasm.wasmPaths = localWasmPath;
-            return;
-          }
-        } catch {}
-
-        ort.env.wasm.wasmPaths = cdnWasmPath;
+        // Bundled runtime only; never fall back to a CDN.
+        ort.env.wasm.wasmPaths = localWasmPath;
       }
     } catch (e) {
       console.warn("[ONNXModelLoader] Failed to set ORT environment options:", e);
@@ -310,6 +301,12 @@ export class ONNXModelLoader {
       }
 
       const url = manifest.urls[urlIndex];
+      // Local/offline only: never fetch model weights from remote hosts.
+      if (/^https?:\/\//i.test(url) && !(typeof location !== "undefined" && url.startsWith(location.origin))) {
+        throw new Error(
+          `Model ${manifest.id} is not bundled locally; remote model downloads are disabled.`
+        );
+      }
       try {
         console.log(`[ONNXModelLoader] Fetching model from URL: ${url}`);
         const response = await fetch(url, { signal });

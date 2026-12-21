@@ -19,6 +19,7 @@ import type {
   AudioTrackItem,
   Caption,
   Clip,
+  FilterItem,
   MediaItem,
   OverlayItem,
 } from "@/context/MediaContext";
@@ -36,6 +37,7 @@ import type {
   AgentRunnerDeps,
   AgentStepId,
 } from "./types";
+import { detectLanguage, parseBrief } from "./brief";
 import {
   chooseBrollMedia,
   chooseCaptionTemplateId,
@@ -44,6 +46,17 @@ import {
   planAgent,
   summarizeMedia,
 } from "./plan";
+import {
+  animateClipsWithKeyframes,
+  animateOverlaysWithKeyframes,
+  applyZoomToClips,
+  buildFilterKeyframes,
+  buildMotionOverlays,
+  buildShapeOverlays,
+  countKeyframedItems,
+} from "./directorEffects";
+import { analyzeDirectorVideo, describeUnderstanding } from "./videoUnderstanding";
+import type { DirectorUnderstanding } from "./types";
 import {
   buildCaptions,
   insertBrollCutaways,
@@ -138,14 +151,35 @@ function summarizeMessages(
   output: AgentOutput,
   plan: ReturnType<typeof planAgent>,
   music: BuiltinTrack | undefined,
-  captionsCreated: number
+  captionsCreated: number,
+  titleAsMotion: boolean
 ): { ar: string; en: string } {
   const ar: string[] = [];
   const en: string[] = [];
 
-  if (output.clips && output.clips.length > 0) {
+  const analysisLine = describeUnderstanding(output.understanding, brief.language);
+  if (analysisLine) {
+    if (brief.language === "ar") ar.push(analysisLine);
+    else en.push(analysisLine);
+  } else if (output.understanding && !output.understanding.analyzed && output.summary.videoCount > 0) {
+    ar.push("تعذر تحليل الفيديو محليًا؛ أكملت بدون قياسات ولم أخترع درجات.");
+    en.push("Local video analysis could not complete; finished without measured scores rather than inventing them.");
+  }
+
+  if (output.montage && output.clips && output.clips.length > 0) {
     ar.push(`بنيت مونتاجًا من ${output.clips.length} لقطة على قالب «${findTemplate(plan).name}».`);
     en.push(`Built a ${output.clips.length}-shot cut with “${findTemplate(plan).nameEn}”.`);
+  } else if (output.clips && output.clips.length > 0) {
+    ar.push(
+      brief.wantMontage
+        ? "لم يتوفر محرك المونتاج؛ أبقيت اللقطات الحالية كما هي."
+        : "أبقيت المونتاج الحالي ولم أعد بناءه لأنك لم تطلب ذلك."
+    );
+    en.push(
+      brief.wantMontage
+        ? "The montage engine was unavailable; the current shots were kept as they are."
+        : "The current cut was kept because you did not ask to rebuild it."
+    );
   } else if (!brief.wantMontage) {
     ar.push("لم أعد بناء المونتاج لأنك لم تطلب ذلك.");
     en.push("The cut was left untouched because you did not ask for one.");
@@ -201,8 +235,53 @@ function summarizeMessages(
   }
 
   if (output.titlesCreated > 0) {
-    ar.push("أضفت العنوان الذي كتبته على أول ثانيتين.");
-    en.push("Placed your title text over the first two seconds.");
+    ar.push(
+      titleAsMotion
+        ? "أضفت العنوان الذي كتبته كموشن جرافيك متحرك."
+        : "أضفت العنوان الذي كتبته على أول ثانيتين."
+    );
+    en.push(
+      titleAsMotion
+        ? "Added your title as animated motion-graphic typography."
+        : "Placed your title text over the first two seconds."
+    );
+  }
+
+  if (output.motionApplied > 0) {
+    ar.push(`أضفت ${output.motionApplied} طبقة موشن جرافيك حقيقية بألوان المشهد.`);
+    en.push(`Added ${output.motionApplied} real motion-graphic layer(s) in the scene palette.`);
+  } else if (brief.wantMotionGraphics) {
+    ar.push("لم أتمكن من إضافة موشن جرافيك.");
+    en.push("No motion graphics could be added.");
+  }
+
+  if (output.shapesApplied > 0) {
+    ar.push(`أضفت ${output.shapesApplied} شكلًا/خطًا هندسيًا إجرائيًا على ذروات الحركة.`);
+    en.push(`Added ${output.shapesApplied} procedural geometric shape/line overlay(s) on motion peaks.`);
+  } else if (brief.wantShapes || brief.wantLines) {
+    ar.push("لم أتمكن من إضافة الأشكال أو الخطوط.");
+    en.push("No geometric shapes or lines could be added.");
+  }
+
+  if (output.zoomApplied > 0) {
+    const dir = plan.zoomDirection;
+    ar.push(
+      `طبّقت زوم ${dir === "in" ? "داخل" : dir === "out" ? "خارج" : "داخل/خارج"} بكيم فريم حقيقي على ${output.zoomApplied} لقطة.`
+    );
+    en.push(
+      `Applied real keyframed zoom ${dir === "in" ? "in" : dir === "out" ? "out" : "in/out"} to ${output.zoomApplied} clip(s).`
+    );
+  } else if (brief.wantZoom) {
+    ar.push("لم أجد لقطات لتطبيق الزوم عليها.");
+    en.push("No clips were available to zoom.");
+  }
+
+  if (output.keyframesApplied > 0) {
+    ar.push(`فعّلت كيم فريم على ${output.keyframesApplied} عنصرًا (طبقات/لقطات/تدريج).`);
+    en.push(`Applied keyframes to ${output.keyframesApplied} item(s) (layers/clips/grade).`);
+  } else if (brief.wantKeyframes) {
+    ar.push("لم أجد عناصر لتحريكها بالكيم فريم.");
+    en.push("Nothing was available to animate with keyframes.");
   }
 
   if (captionsCreated > 0) {
@@ -230,20 +309,71 @@ function summarizeMessages(
 export async function runDirector(input: DirectorInput): Promise<DirectorRunResult> {
   const { prompt, media, clips: originalClips, captions = [], overlays = [], audioTracks = [], deps, callbacks } = input;
   const signal = callbacks?.signal;
-  const plan = planAgent(media, prompt);
-  const brief = plan.brief;
-  const language = brief.language;
-  const warnings = [...plan.warnings];
+  const summary = summarizeMedia(media);
 
   emit(
     callbacks,
     "analyze",
     "running",
-    language === "ar" ? "أقرأ طلبك وأحصي المكتبة…" : "Reading the request and scanning the library…",
-    10
+    detectLanguage(prompt) === "ar"
+      ? "أقرأ طلبك وأبدأ بفهم الفيديو: أقيس الحركة والسطوع والألوان من إطارات حقيقية…"
+      : "Reading the request and understanding the footage: measuring motion, brightness and colour from real frames…",
+    5
   );
-  const summary = summarizeMedia(media);
-  emit(callbacks, "analyze", "done", language === "ar" ? "تم تحليل المكتبة." : "Library analysed.", 100);
+
+  const analyze =
+    deps?.analyzeVideo ?? (typeof document !== "undefined" ? analyzeDirectorVideo : undefined);
+  let understanding: DirectorUnderstanding;
+  if (summary.videoCount > 0 && analyze) {
+    try {
+      const result = await analyze(media, originalClips, signal, (percent) => {
+        emit(
+          callbacks,
+          "analyze",
+          "running",
+          detectLanguage(prompt) === "ar"
+            ? "أفهم الفيديو: أقيس الحركة والسطوع والألوان…"
+            : "Understanding footage: measuring motion, brightness and colour…",
+          10 + Math.round(Math.min(1, Math.max(0, percent)) * 85)
+        );
+      });
+      throwIfAborted(signal);
+      understanding = result;
+    } catch (error) {
+      if ((error as Error)?.name === "AbortError") throw error;
+      understanding = { analyzed: false, sampleCount: 0, sourceCount: 0, energyPoints: [], reason: "failed" };
+    }
+  } else if (summary.videoCount > 0) {
+    understanding = { analyzed: false, sampleCount: 0, sourceCount: 0, energyPoints: [], reason: "worker_unavailable" };
+  } else {
+    understanding = { analyzed: false, sampleCount: 0, sourceCount: 0, energyPoints: [], reason: "no_video" };
+  }
+
+  // Re-plan with the measured understanding so palette, zoom direction and
+  // colour tuning come from the real footage, not guesses.
+  const plan = planAgent(media, prompt, understanding);
+  const brief = plan.brief;
+  const language = brief.language;
+  const warnings = [...plan.warnings];
+
+  if (summary.videoCount > 0 && !understanding.analyzed) {
+    warnings.push(
+      language === "ar"
+        ? "تعذر تحليل الفيديو محليًا؛ أكملت بدون قياسات ولم أخترع درجات."
+        : "Local video analysis could not complete; continuing without measured scores rather than inventing them."
+    );
+  }
+  const analysisMessage = understanding.analyzed
+    ? describeUnderstanding(understanding, language) ||
+      (language === "ar" ? "تم فهم الفيديو." : "Footage understood.")
+    : summary.videoCount === 0
+      ? language === "ar"
+        ? "لا يوجد فيديو لتحليله — سأعتمد على الصور/الصوت."
+        : "No video to analyse — using images/audio only."
+      : language === "ar"
+        ? "تعذر تحليل الفيديو؛ سأكمل بدون قياسات."
+        : "Video analysis unavailable; continuing without measured scores.";
+  emit(callbacks, "analyze", "done", analysisMessage, 100);
   throwIfAborted(signal);
 
   const output: AgentOutput = {
@@ -256,6 +386,11 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
     transitionsApplied: 0,
     speedApplied: 0,
     titlesCreated: 0,
+    motionApplied: 0,
+    shapesApplied: 0,
+    zoomApplied: 0,
+    keyframesApplied: 0,
+    understanding,
     openExport: brief.wantExport,
     messages: { ar: "", en: "" },
     warnings,
@@ -497,20 +632,179 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
   }
   throwIfAborted(signal);
 
+  /* ---------------- motion graphics / shapes / zoom / keyframes ---------------- */
+  const timelineSpan = totalTimelineLen();
+  const palette = { accent: plan.accentColor, secondary: plan.secondaryColor };
+  const dirPrefix = `dir_${Date.now().toString(36)}`;
+  const motionStep = plan.steps.find((s) => s.id === "motion");
+  const shapesStep = plan.steps.find((s) => s.id === "shapes");
+  const zoomStep = plan.steps.find((s) => s.id === "zoom");
+  const keyframesStep = plan.steps.find((s) => s.id === "keyframes");
+
+  if (zoomStep?.enabled) {
+    emit(
+      callbacks,
+      "zoom",
+      "running",
+      language === "ar" ? "أطبّق الزوم بكيم فريم حقيقي…" : "Applying real keyframed zoom…",
+      30
+    );
+    if (workingClips.length > 0) {
+      const zoomed = applyZoomToClips(workingClips, plan.zoomDirection, { understanding });
+      workingClips = zoomed.clips;
+      output.zoomApplied = zoomed.changed;
+      emit(
+        callbacks,
+        "zoom",
+        zoomed.changed > 0 ? "done" : "skipped",
+        zoomed.changed > 0
+          ? language === "ar"
+            ? `طبّقت زوم ${plan.zoomDirection === "in" ? "داخل" : plan.zoomDirection === "out" ? "خارج" : "داخل/خارج"} على ${zoomed.changed} لقطة.`
+            : `Applied zoom ${plan.zoomDirection === "in" ? "in" : plan.zoomDirection === "out" ? "out" : "in/out"} to ${zoomed.changed} clip(s).`
+          : language === "ar"
+            ? "لا توجد لقطات كافية لتطبيق الزوم."
+            : "No clips long enough to zoom.",
+        100
+      );
+    } else {
+      emit(callbacks, "zoom", "skipped", language === "ar" ? "لا توجد لقطات لتطبيق الزوم." : "No clips to zoom.", 100);
+    }
+  } else if (zoomStep) {
+    emit(callbacks, "zoom", "skipped", language === "ar" ? "لم يُطلب زوم." : "Zoom not requested.");
+  }
+  throwIfAborted(signal);
+
+  if (motionStep?.enabled) {
+    emit(callbacks, "motion", "running", language === "ar" ? "أنشئ طبقات موشن جرافيك إجرائية…" : "Building procedural motion-graphic layers…", 30);
+    const built =
+      timelineSpan > 0
+        ? buildMotionOverlays({
+            duration: timelineSpan,
+            understanding,
+            palette,
+            style: brief.style,
+            text: plan.titleText,
+            idPrefix: `${dirPrefix}-m`,
+          })
+        : [];
+    if (built.length > 0) {
+      workingOverlays = [...workingOverlays, ...built];
+      output.motionApplied = built.length;
+      emit(
+        callbacks,
+        "motion",
+        "done",
+        language === "ar"
+          ? `أضفت ${built.length} طبقة موشن جرافيك بألوان المشهد.`
+          : `Added ${built.length} motion-graphic layer(s) in the scene palette.`,
+        100
+      );
+    } else {
+      emit(
+        callbacks,
+        "motion",
+        "skipped",
+        language === "ar"
+          ? "لا توجد لقطات/مدة تايم لاين لوضع الموشن جرافيك."
+          : "No timeline length to place motion graphics on.",
+        100
+      );
+    }
+  } else if (motionStep) {
+    emit(callbacks, "motion", "skipped", language === "ar" ? "لم يُطلب موشن جرافيك." : "Motion graphics not requested.");
+  }
+  throwIfAborted(signal);
+
+  if (shapesStep?.enabled) {
+    emit(
+      callbacks,
+      "shapes",
+      "running",
+      language === "ar" ? "أرسم أشكالًا هندسية وخطوطًا على ذروات الحركة…" : "Drawing geometric shapes and lines on motion peaks…",
+      30
+    );
+    const built =
+      timelineSpan > 0
+        ? buildShapeOverlays({
+            duration: timelineSpan,
+            understanding,
+            palette,
+            wantShapes: brief.wantShapes,
+            wantLines: brief.wantLines,
+            idPrefix: `${dirPrefix}-s`,
+          })
+        : [];
+    if (built.length > 0) {
+      workingOverlays = [...workingOverlays, ...built];
+      output.shapesApplied = built.length;
+      emit(
+        callbacks,
+        "shapes",
+        "done",
+        language === "ar"
+          ? `أضفت ${built.length} شكلًا/خطًا هندسيًا.`
+          : `Added ${built.length} geometric shape/line overlay(s).`,
+        100
+      );
+    } else {
+      emit(
+        callbacks,
+        "shapes",
+        "skipped",
+        language === "ar"
+          ? "لا توجد لقطات/مدة تايم لاين لوضع الأشكال."
+          : "No timeline length to place shapes on.",
+        100
+      );
+    }
+  } else if (shapesStep) {
+    emit(callbacks, "shapes", "skipped", language === "ar" ? "لم تُطلب أشكال أو خطوط." : "Shapes and lines not requested.");
+  }
+  throwIfAborted(signal);
+
+  if (keyframesStep?.enabled) {
+    emit(callbacks, "keyframes", "running", language === "ar" ? "أضيف كيم فريم للقطات والطبقات…" : "Adding keyframes to clips and layers…", 30);
+    const clipsResult = animateClipsWithKeyframes(workingClips);
+    workingClips = clipsResult.clips;
+    const overlaysResult = animateOverlaysWithKeyframes(workingOverlays, true);
+    workingOverlays = overlaysResult.overlays;
+    const touched = clipsResult.changed + overlaysResult.changed;
+    emit(
+      callbacks,
+      "keyframes",
+      touched > 0 ? "done" : "skipped",
+      touched > 0
+        ? language === "ar"
+          ? `أضفت كيم فريم إلى ${touched} لقطة/طبقة (وسأضيفه للفلتر إن وُجد).`
+          : `Keyframed ${touched} clip/layer item(s) (and the filter when present).`
+        : language === "ar"
+          ? "لا توجد عناصر كافية لتحريكها بالكيم فريم."
+          : "Nothing long enough to keyframe.",
+      100
+    );
+  } else if (keyframesStep) {
+    emit(callbacks, "keyframes", "skipped", language === "ar" ? "لم تُطلب كيم فريم." : "Keyframes not requested.");
+  }
+  throwIfAborted(signal);
+
   /* ---------------- colour filter ---------------- */
   const filterStep = plan.steps.find((s) => s.id === "filter");
   if (filterStep?.enabled && plan.filterType) {
-    const span = totalTimelineLen();
+    const span = timelineSpan;
     if (span > 0) {
-      output.filters = [
-        {
-          id: `agent_filter_${Date.now().toString(36)}`,
-          type: plan.filterType,
-          start: 0,
-          end: span,
-          intensity: 1,
-        },
-      ];
+      const filterId = `agent_filter_${Date.now().toString(36)}`;
+      const filter: FilterItem = {
+        id: filterId,
+        type: plan.filterType,
+        start: 0,
+        end: span,
+        intensity: 1,
+      };
+      if (plan.colorAdjustments?.brightness !== undefined) filter.brightness = plan.colorAdjustments.brightness;
+      if (plan.colorAdjustments?.contrast !== undefined) filter.contrast = plan.colorAdjustments.contrast;
+      if (plan.colorAdjustments?.saturation !== undefined) filter.saturation = plan.colorAdjustments.saturation;
+      if (brief.wantKeyframes) filter.keyframes = buildFilterKeyframes(filterId, 0, span);
+      output.filters = [filter];
       output.filtersApplied = 1;
       emit(
         callbacks,
@@ -529,8 +823,19 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
 
   /* ---------------- on-screen title ---------------- */
   const titleStep = plan.steps.find((s) => s.id === "title");
+  const titleAsMotion = output.motionApplied > 0 && Boolean(plan.titleText?.trim());
   if (titleStep?.enabled) {
-    if (!plan.titleText) {
+    if (titleAsMotion) {
+      emit(
+        callbacks,
+        "title",
+        "done",
+        language === "ar"
+          ? "عرضت العنوان كموشن جرافيك متحرك بدلًا من نص ثابت مكرر."
+          : "Your title is rendered as animated motion-graphic typography instead of a duplicate static title.",
+        100
+      );
+    } else if (!plan.titleText) {
       emit(
         callbacks,
         "title",
@@ -716,7 +1021,10 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
   output.audioTracks = workingAudio;
   output.captionStyle = captionStyle;
   if (plan.aspect !== "keep") output.aspect = plan.aspect as AgentAspect;
-  output.messages = summarizeMessages(brief, output, plan, track, output.captionsCreated);
+  if (brief.wantKeyframes) {
+    output.keyframesApplied = countKeyframedItems(workingClips, workingOverlays, output.filters ?? []);
+  }
+  output.messages = summarizeMessages(brief, output, plan, track, output.captionsCreated, titleAsMotion);
   emit(callbacks, "finish", "done", language === "ar" ? "جاهز — لن تدفع أي شيء للسحابة." : "Ready — nothing left the device.", 100);
 
   if (output.openExport) {
