@@ -162,8 +162,8 @@ function summarizeMessages(
     if (brief.language === "ar") ar.push(analysisLine);
     else en.push(analysisLine);
   } else if (output.understanding && !output.understanding.analyzed && output.summary.videoCount > 0) {
-    ar.push("تعذر تحليل الفيديو محليًا؛ أكملت بدون قياسات ولم أخترع درجات.");
-    en.push("Local video analysis could not complete; finished without measured scores rather than inventing them.");
+    ar.push("تعذر تحليل الفيديو؛ أكملت بدون قياسات ولم أخترع درجات.");
+    en.push("Video analysis could not complete; finished without measured scores rather than inventing them.");
   }
 
   if (output.montage && output.clips && output.clips.length > 0) {
@@ -203,7 +203,7 @@ function summarizeMessages(
 
   if (music) {
     ar.push(`أضفت موسيقى «${findMusicTrack(plan)?.title ?? music.title}» من المكتبة المرفقة.`);
-    en.push(`Added “${music.titleEn}” from the bundled offline library.`);
+    en.push(`Added “${music.titleEn}” from the bundled library.`);
   }
 
   if (output.speedApplied > 0) {
@@ -359,8 +359,8 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
   if (summary.videoCount > 0 && !understanding.analyzed) {
     warnings.push(
       language === "ar"
-        ? "تعذر تحليل الفيديو محليًا؛ أكملت بدون قياسات ولم أخترع درجات."
-        : "Local video analysis could not complete; continuing without measured scores rather than inventing them."
+        ? "تعذر تحليل الفيديو؛ أكملت بدون قياسات ولم أخترع درجات."
+        : "Video analysis could not complete; continuing without measured scores rather than inventing them."
     );
   }
   const analysisMessage = understanding.analyzed
@@ -954,7 +954,7 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
           callbacks,
           "captions",
           "running",
-          language === "ar" ? "أفرّغ الكلام على الجهاز…" : "Transcribing speech on device…",
+          language === "ar" ? "أفرّغ الكلام…" : "Transcribing speech…",
           (done / Math.max(1, sources.length)) * 100
         );
         try {
@@ -1025,7 +1025,7 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
     output.keyframesApplied = countKeyframedItems(workingClips, workingOverlays, output.filters ?? []);
   }
   output.messages = summarizeMessages(brief, output, plan, track, output.captionsCreated, titleAsMotion);
-  emit(callbacks, "finish", "done", language === "ar" ? "جاهز — لن تدفع أي شيء للسحابة." : "Ready — nothing left the device.", 100);
+  emit(callbacks, "finish", "done", language === "ar" ? "جاهز." : "Ready.", 100);
 
   if (output.openExport) {
     emit(callbacks, "export", "pending", language === "ar" ? "سأفتح التصدير بعد التطبيق." : "Export opens after applying.");

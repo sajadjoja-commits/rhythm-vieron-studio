@@ -8,7 +8,6 @@ import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 import HeroCarousel from "@/components/home/HeroCarousel";
 import RecommendedAITools from "@/components/home/RecommendedAITools";
 import RecentAIActivity from "@/components/home/RecentAIActivity";
-import SmartTemplatesSection from "@/components/home/SmartTemplatesSection";
 import MediaPicker from "@/components/MediaPicker";
 import { AccountModal } from "@/components/home/AccountModal";
 import { getLocalProfile } from "@/lib/localProfile";
@@ -237,9 +236,6 @@ const HomeScreen = ({
         en={en}
       />
 
-      {/* Smart Templates Section */}
-      <SmartTemplatesSection onNavigate={onNavigate} en={en} />
-
       {/* AI Smart Editing Banner */}
       <div className="animate-fade-in rounded-2xl bg-gradient-to-r from-secondary/80 to-card border border-border p-4 shadow-sm">
         <div className="flex items-center gap-3 mb-2">
@@ -257,8 +253,8 @@ const HomeScreen = ({
         </div>
         <p className="text-[11px] text-muted-foreground leading-relaxed">
           {en
-            ? "Vireon AI analyzes your media locally, selects peak moments, removes silent pauses, balances colors automatically, and exports high-bitrate 4K output."
-            : "يحلل Vireon AI الوسائط محلياً، يختار أفضل اللحظات، يزيل الصمت الميت، يوازن الألوان تلقائياً، ويصدر النتائج بدقة 4K."}
+            ? "Vireon AI analyzes your media, selects peak moments, removes silent pauses, balances colors automatically, and exports high-bitrate 4K output."
+            : "يحلل Vireon AI الوسائط، يختار أفضل اللحظات، يزيل الصمت الميت، يوازن الألوان تلقائياً، ويصدر النتائج بدقة 4K."}
         </p>
       </div>
 

@@ -35,7 +35,7 @@ export class ErrorBoundary extends Component<Props, State> {
   };
 
   private handleResetApp = async () => {
-    if (confirm("هل أنت متأكد من رغبتك في إعادة تعيين التطبيق؟ سيتم مسح بيانات المسودات المحلية لإصلاح الأعطال المستعصية.")) {
+    if (confirm("هل أنت متأكد من رغبتك في إعادة تعيين التطبيق؟ سيتم مسح البيانات المخزنة للتطبيق لإصلاح الأعطال المستعصية.")) {
       try {
         // Clear local storage
         localStorage.clear();

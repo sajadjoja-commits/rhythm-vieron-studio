@@ -245,7 +245,7 @@ export class AndroidCaptionProvider implements CaptionTranscriptionProvider {
       options?.onProgress?.({
         phase: "transcribing",
         progress: 45,
-        message: "جاري تفريغ الصوت عبر محرك Whisper الأصلي...",
+        message: "جاري تفريغ الصوت...",
       });
 
       // 5. Execute native transcription

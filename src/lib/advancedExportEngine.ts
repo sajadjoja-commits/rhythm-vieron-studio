@@ -60,7 +60,7 @@ export class AdvancedExportEngine {
       onProgress?.({
         stage: "preparing",
         progress: 0.02,
-        message: "جاري تحضير محرك التصدير دون اتصال...",
+        message: "جاري تحضير محرك التصدير...",
       });
 
       const { FFmpeg: FFmpegClass } = await import("@ffmpeg/ffmpeg");

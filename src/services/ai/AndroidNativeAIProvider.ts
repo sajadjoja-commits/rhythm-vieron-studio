@@ -288,7 +288,7 @@ export class AndroidNativeAIProvider implements IAIProvider {
       throw new AIError("AI_CANCELLED", "Operation cancelled after preparation");
     }
 
-    options?.onProgress?.(0.4, "Running native MediaPipe segmentation...");
+    options?.onProgress?.(0.4, "Preparing background cutout...");
 
     const plug = this.getPlugin();
     const targetPlugin: any = plug || registerPlugin<any>("AIImageProcessor");
@@ -453,7 +453,7 @@ export class AndroidNativeAIProvider implements IAIProvider {
       });
 
       if (!resp || !resp.success) {
-        throw new AIError("AI_INFERENCE_FAILED", "Native whisper inference failed");
+        throw new AIError("AI_INFERENCE_FAILED", "Speech transcription failed");
       }
 
       const fullText = (resp.segments || []).map((s: any) => s.text).join(" ").trim();

@@ -140,8 +140,8 @@ export function describeUpdateError(code: string | undefined, lang: "ar" | "en")
   const ar: Record<string, string> = {
     UPDATE_BAD_MANIFEST: "ملف التحديث غير صالح. تأكد من نشره بشكل صحيح.",
     UPDATE_INSECURE_MANIFEST: "رابط ملف التحديث يجب أن يكون HTTPS.",
-    UPDATE_MANIFEST_UNAVAILABLE: "تعذّر الوصول إلى ملف التحديث. تحقق من الإنترنت وحاول لاحقًا.",
-    UPDATE_DOWNLOAD_FAILED: "فشل تنزيل التحديث. تحقق من الاتصال وأعد المحاولة.",
+    UPDATE_MANIFEST_UNAVAILABLE: "تعذّر الوصول إلى ملف التحديث. حاول لاحقًا.",
+    UPDATE_DOWNLOAD_FAILED: "فشل تنزيل التحديث. أعد المحاولة.",
     UPDATE_CHECKSUM_MISMATCH: "التنزيل تالف (بصمة غير مطابقة). حُذف الملف، أعد المحاولة.",
     UPDATE_NOT_AN_APK: "الملف المنزَّل ليس حزمة أندرويد صالحة.",
     UPDATE_PACKAGE_MISMATCH: "هذه الحزمة لتطبيق آخر، رُفض التثبيت.",
@@ -157,8 +157,8 @@ export function describeUpdateError(code: string | undefined, lang: "ar" | "en")
   const en: Record<string, string> = {
     UPDATE_BAD_MANIFEST: "The update manifest is invalid. Check how it was published.",
     UPDATE_INSECURE_MANIFEST: "The manifest URL must use HTTPS.",
-    UPDATE_MANIFEST_UNAVAILABLE: "Could not reach the update manifest. Check the connection and retry.",
-    UPDATE_DOWNLOAD_FAILED: "The update download failed. Check the connection and retry.",
+    UPDATE_MANIFEST_UNAVAILABLE: "Could not reach the update manifest. Please try again later.",
+    UPDATE_DOWNLOAD_FAILED: "The update download failed. Please retry.",
     UPDATE_CHECKSUM_MISMATCH: "The download is corrupt (checksum mismatch). It was deleted, please retry.",
     UPDATE_NOT_AN_APK: "The downloaded file is not a valid Android package.",
     UPDATE_PACKAGE_MISMATCH: "That package belongs to another app and was rejected.",

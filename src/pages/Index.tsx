@@ -42,7 +42,6 @@ const SettingsScreen = lazyWithRetry(() => import("@/components/SettingsScreen")
 const AIStudioScreen = lazyWithRetry(() => import("@/components/AIStudioScreen"));
 const EditorScreen = lazyWithRetry(() => import("@/components/EditorScreen"));
 const TemplateUseScreen = lazyWithRetry(() => import("@/components/TemplateUseScreen"));
-const SmartTemplateQuickEditor = lazyWithRetry(() => import("@/components/SmartTemplateQuickEditor"));
 
 const ScreenLoader = () => (
   <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-background text-foreground animate-pulse">
@@ -66,7 +65,6 @@ const Index = () => {
     }
     return safeStorage.getItem("vireon:pending_template_id") || null;
   });
-  const [activeSmartTemplate, setActiveSmartTemplate] = useState<any | null>(null);
   const { media, clips, newProject, addFiles, loadProject } = useMedia();
 
   useEffect(() => {
@@ -272,38 +270,26 @@ const Index = () => {
     );
   }
 
-  if (activeSmartTemplate) {
-    return (
-      <div className="dark">
-        <Suspense fallback={<ScreenLoader />}>
-          <SmartTemplateQuickEditor
-            initialTemplate={activeSmartTemplate}
-            onBack={() => setActiveSmartTemplate(null)}
-            onOpenFullEditor={() => {
-              setActiveSmartTemplate(null);
-              handleOpenEditor();
-            }}
-          />
-        </Suspense>
-      </div>
-    );
-  }
-
   if (activeTemplateObj || activeTemplateId) {
+    const closeTemplate = () => {
+      setActiveTemplateObj(null);
+      setActiveTemplateId(null);
+      safeStorage.removeItem("vireon:pending_template_id");
+      const url = new URL(window.location.href);
+      url.searchParams.delete("templateId");
+      url.searchParams.delete("template");
+      window.history.replaceState({}, "", url.toString());
+    };
     return (
       <div className="dark">
         <Suspense fallback={<ScreenLoader />}>
           <TemplateUseScreen
             templateObj={activeTemplateObj}
             templateId={activeTemplateId || undefined}
-            onBack={() => {
-              setActiveTemplateObj(null);
-              setActiveTemplateId(null);
-              safeStorage.removeItem("vireon:pending_template_id");
-              const url = new URL(window.location.href);
-              url.searchParams.delete("templateId");
-              url.searchParams.delete("template");
-              window.history.replaceState({}, "", url.toString());
+            onBack={closeTemplate}
+            onOpenEditor={() => {
+              closeTemplate();
+              handleOpenEditor();
             }}
           />
         </Suspense>
@@ -386,7 +372,6 @@ const Index = () => {
           <TemplatesScreen
             onStartEditor={handleOpenEditor}
             onSelectPublishedTemplate={(tpl) => setActiveTemplateObj(tpl)}
-            onSelectSmartTemplateQuick={(tpl) => setActiveSmartTemplate(tpl)}
           />
         )}
         {activeTab === "projects" && <ProjectsScreen onStartEditor={handleStartEditorKeep} />}

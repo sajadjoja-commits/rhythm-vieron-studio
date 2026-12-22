@@ -108,7 +108,7 @@ export class AIRuntimeRouter {
     // 5. Hard Block: No silent cloud fallback
     throw new AIError(
       "AI_RUNTIME_UNAVAILABLE",
-      `No local on-device AI runtime is available for "${featureId}". Silent cloud execution is forbidden by Vieron Studio local-first architecture.`
+      `The AI feature "${featureId}" is currently unavailable.`
     );
   }
 }

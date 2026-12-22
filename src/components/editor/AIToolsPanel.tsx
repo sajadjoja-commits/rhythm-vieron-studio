@@ -65,7 +65,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "معالجة وتحسين ألوان وإطارات الفيديو وموازنة التباين وديناميكية HDR",
     descEn: "Adaptive CLAHE video dynamic range enhancement & detail sharpening",
     icon: Sparkles,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
     payload: { isVideo: true },
   },
@@ -80,7 +80,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "عزل الأشخاص والعناصر من الفيديو وتفريغ الخلفية بذكاء مع تثبيت الحواف",
     descEn: "Isolate moving subjects with temporal stabilization & alpha cutout",
     icon: Wand2,
-    badge: "READY (ML)",
+    badge: "جاهز",
     badgeType: "ready-ml",
     payload: { isVideo: true },
   },
@@ -95,7 +95,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "دمج الإطارات زمنياً حسب الحركة مع تنقية ثنائية الجوانب تحفظ الحواف — بدون تغيير الألوان أو زيادة الحدة",
     descEn: "Motion-adaptive temporal frame blending + edge-preserving bilateral denoise — no color or sharpening changes",
     icon: ShieldCheck,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
     payload: { denoiseIntensity: 0.7 },
   },
@@ -110,7 +110,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "مستويات ألوان تلقائية لكل قناة مع موازنة بياض رمادية وتحسين التشبع — بدون تنقية أو زيادة حدة",
     descEn: "Per-channel percentile auto levels, gray-world white balance & vibrance — no spatial blur or sharpening",
     icon: Palette,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
     payload: { isVideo: true, autoColor: true },
   },
@@ -127,7 +127,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "عزل دقيق جداً للموضوع وحذف الخلفية بدقة فائقة",
     descEn: "High-precision AI foreground extraction & cutout",
     icon: Scissors,
-    badge: "READY (ML)",
+    badge: "جاهز",
     badgeType: "ready-ml",
   },
   {
@@ -136,12 +136,12 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     taskType: "enhance-media",
     pluginId: "plugin-image-enhancement",
     actionName: "face-enhance",
-    titleAr: "تحسين تفاصيل البورتريه محلياً",
-    titleEn: "Portrait Detail Clarity (Local DSP)",
-    descAr: "كشف الوجه محلياً عبر MediaPipe ثم توضيح الحواف وتنقية البشرة بمعالجة DSP — ليس ترميم وجوه توليدياً",
-    descEn: "Local MediaPipe face detection, then edge clarity and skin cleanup with DSP — not generative face restoration. No new facial details are invented.",
+    titleAr: "تحسين تفاصيل البورتريه",
+    titleEn: "Portrait Detail Clarity",
+    descAr: "كشف الوجه ثم توضيح الحواف وتنقية البشرة — ليس ترميم وجوه توليدياً",
+    descEn: "Face detection, then edge clarity and skin cleanup — not generative face restoration. No new facial details are invented.",
     icon: Smile,
-    badge: "READY (ML+DSP)",
+    badge: "جاهز",
     badgeType: "ready-ml",
   },
   {
@@ -155,7 +155,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "إزالة الشوائب والعناصر غير المرغوبة من الخلفية بذكاء",
     descEn: "Intelligent inpainting object & watermark removal",
     icon: Trash2,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
   },
   {
@@ -169,7 +169,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "إزالة الضوضاء وتنعيم الصورة بدون فقدان الحواف الحادة",
     descEn: "Remove digital grain preserving sharp boundaries",
     icon: ShieldCheck,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
   },
   {
@@ -183,7 +183,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "تنظيف + تحسين الوجوه + موازنة التباين ووضوح التفاصيل دفعة واحدة",
     descEn: "Full pipeline: Denoise + Face Restore + Dynamic HDR Contrast",
     icon: Wand2,
-    badge: "READY (MASTER)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
   },
 
@@ -199,7 +199,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "تنقية ضوضاء المروحة والمكيف والتشويش المباشر وتحديث المسار الصوتي",
     descEn: "Clean background hiss, hum, and noise directly on the selected audio track",
     icon: Mic,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
     payload: { denoiseIntensity: 0.85 },
   },
@@ -214,7 +214,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "فصل الكلام البشري عن الموسيقى على المسار المحدد مع خيار التبديل",
     descEn: "Isolate vocals or instrumental directly on the selected track",
     icon: Music2,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
     payload: { mode: "extract-vocals" },
   },
@@ -229,7 +229,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "استخراج مسار الغناء والكلام البشري وحجب الآلات الموسيقية",
     descEn: "Isolate human speech and vocals while attenuating backing music",
     icon: Mic,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
     payload: { mode: "extract-vocals" },
   },
@@ -244,7 +244,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     descAr: "حذف الصوت البشري تماماً والإبقاء على الموسيقى التصويرية والإيقاع",
     descEn: "Isolate backing music and instruments while removing human voice",
     icon: Music2,
-    badge: "READY (DSP)",
+    badge: "جاهز",
     badgeType: "ready-dsp",
     payload: { mode: "extract-music" },
   },
@@ -705,12 +705,12 @@ export const AIToolsPanel = ({
               <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5 truncate">
                 {en ? "Smart Audio AI Tools" : "أدوات الذكاء الاصطناعي للصوت"}
                 <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-full bg-primary/20 text-primary border border-primary/30 uppercase">
-                  DSP & AI
+                  {en ? "Smart" : "ذكي"}
                 </span>
               </h4>
               <p className="text-[10px] text-muted-foreground truncate">
                 {en
-                  ? "Vocal isolation, instrumental extraction & DSP noise removal"
+                  ? "Vocal isolation, instrumental extraction & noise removal"
                   : "عزل الصوت البشري، استخراج الموسيقى، وتنقية التشويش"}
               </p>
             </div>

@@ -1,52 +1,93 @@
-import { useState, useEffect, useRef, useMemo } from "react";
-import { 
-  ArrowRight, Video, Image as ImageIcon, Download, Play, Pause, 
-  Sparkles, RefreshCw, Type, Music, Lock, Check, Loader2, Volume2, VolumeX, Hash, Trash2 
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowRight, Video, Image as ImageIcon, Upload, Trash2, Loader2, Film, Wand2, Scissors, Palette, Type, Music, Sparkles, RefreshCw, Check
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { PublishedTemplate, EditableProjectData } from "@/types/template";
-import { useMedia, Clip, Caption, AudioTrackItem } from "@/context/MediaContext";
-import { fetchTemplateById, generateTemplateShareUrl, deletePublishedTemplate, incrementTemplateViews, incrementTemplateUses } from "@/services/templateService";
-import ExportDialog from "@/components/editor/ExportDialog";
+import { PublishedTemplate } from "@/types/template";
+import { useMedia } from "@/context/MediaContext";
+import {
+  fetchTemplateById,
+  deletePublishedTemplate,
+  incrementTemplateViews,
+  incrementTemplateUses,
+} from "@/services/templateService";
+import { applyTemplateToMedia, type TemplateMediaInput } from "@/lib/templateApply";
 import { toast } from "sonner";
-import { t, isRTL, getLang } from "@/lib/i18n";
+import { isRTL } from "@/lib/i18n";
 
 interface Props {
   templateId?: string;
   templateObj?: PublishedTemplate | null;
   onBack: () => void;
+  onOpenEditor?: () => void;
   onExportSuccess?: () => void;
 }
 
-import { ASPECT_RATIOS } from "@/lib/aspectRatios";
+function probeVideoDuration(url: string): Promise<number> {
+  return new Promise((resolve) => {
+    if (typeof document === "undefined") return resolve(5);
+    const video = document.createElement("video");
+    let settled = false;
+    const finish = (value: number) => {
+      if (settled) return;
+      settled = true;
+      video.removeAttribute("src");
+      video.load();
+      resolve(Number.isFinite(value) && value > 0 ? value : 5);
+    };
+    const timer = setTimeout(() => finish(5), 5000);
+    video.preload = "metadata";
+    video.muted = true;
+    video.onloadedmetadata = () => {
+      clearTimeout(timer);
+      finish(video.duration);
+    };
+    video.onerror = () => {
+      clearTimeout(timer);
+      finish(5);
+    };
+    video.src = url;
+  });
+}
 
-export default function TemplateUseScreen({ templateId, templateObj, onBack }: Props) {
+export default function TemplateUseScreen({ templateId, templateObj, onBack, onOpenEditor }: Props) {
   const {
-    setClips, setCaptions, setOverlays, setAudioTracks, 
-    setFilters, setVfx, addFiles, clips, captions, audioTracks,
-    totalDuration, resolveTimelineTime, getMediaById, setProjectName
+    setClips, setCaptions, setOverlays, setAudioTracks,
+    setFilters, setVfx, addFiles, newProject, setProjectName, setCoverImage,
   } = useMedia();
 
   const [loading, setLoading] = useState(!templateObj);
   const [template, setTemplate] = useState<PublishedTemplate | null>(templateObj || null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [showExportModal, setShowExportModal] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [applied, setApplied] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [replacingClipId, setReplacingClipId] = useState<string | null>(null);
-  const hasRecordedUseRef = useRef<boolean>(Boolean(templateObj));
+  const recordedUseRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const recordTemplateUseOnce = () => {
-    if (hasRecordedUseRef.current || !template?.id) return;
-    hasRecordedUseRef.current = true;
+  useEffect(() => {
+    if (!template && templateId) {
+      setLoading(true);
+      fetchTemplateById(templateId).then((res) => {
+        if (res) {
+          setTemplate(res);
+        } else {
+          toast.error(isRTL() ? "لم يتم العثور على القالب" : "Template not found");
+        }
+        setLoading(false);
+      });
+    }
+  }, [templateId, template]);
+
+  useEffect(() => {
+    if (template) void incrementTemplateViews(template.id);
+  }, [template?.id]);
+
+  const recordUseOnce = () => {
+    if (recordedUseRef.current || !template?.id) return;
+    recordedUseRef.current = true;
     void incrementTemplateUses(template.id);
   };
-
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const rafRef = useRef<number | undefined>(undefined);
 
   const handleDeleteTemplate = async () => {
     if (!template) return;
@@ -67,60 +108,59 @@ export default function TemplateUseScreen({ templateId, templateObj, onBack }: P
     }
   };
 
-  useEffect(() => {
-    if (!template && templateId) {
-      setLoading(true);
-      fetchTemplateById(templateId).then((res) => {
-        if (res) {
-          setTemplate(res);
-        } else {
-          toast.error(isRTL() ? "لم يتم العثور على القالب" : "Template not found");
-        }
-        setLoading(false);
-      });
-    }
-  }, [templateId, template]);
+  const handleFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0 || !template) return;
+    const fileList = Array.from(files);
+    if (fileInputRef.current) fileInputRef.current.value = "";
 
-  // Load project elements into MediaContext when template is selected
-  useEffect(() => {
-    if (template) {
-      void incrementTemplateViews(template.id);
-      const data: EditableProjectData = template.project_data;
+    setApplying(true);
+    try {
+      newProject();
+      const items = await addFiles(fileList);
+      if (items.length === 0) {
+        setApplying(false);
+        return;
+      }
+
+      const mediaInputs: TemplateMediaInput[] = await Promise.all(
+        items.map(async (m) => ({
+          id: m.id,
+          type: m.type,
+          duration: m.type === "image" ? 5 : await probeVideoDuration(m.url),
+        }))
+      );
+
+      const project = applyTemplateToMedia(template, mediaInputs);
+      // A tiny source offset keeps MediaContext's late metadata patch from
+      // overwriting template-timed clips whose slot length is exactly 5s.
+      setClips(project.clips.map((c) => ({ ...c, in: c.in + 0.001 })));
+      setCaptions(project.captions);
+      setOverlays(project.overlays);
+      setAudioTracks(project.audioTracks);
+      setFilters(project.filters);
+      setVfx(project.vfx);
       setProjectName(template.title);
-
-      if (data.clips) setClips(data.clips);
-      if (data.captions) setCaptions(data.captions);
-      if (data.overlays) setOverlays(data.overlays);
-      if (data.audioTracks) setAudioTracks(data.audioTracks);
-      if (data.filters) setFilters(data.filters);
-      if (data.vfx) setVfx(data.vfx);
+      if (template.cover_url && /^data:image\//i.test(template.cover_url)) {
+        setCoverImage(template.cover_url);
+      }
+      recordUseOnce();
+      setApplied(true);
+      toast.success(
+        isRTL()
+          ? "تم تطبيق القالب على وسائطك"
+          : "Template applied to your media"
+      );
+      if (onOpenEditor) {
+        onOpenEditor();
+      }
+    } catch (err) {
+      console.error("[TemplateUseScreen] apply failed:", err);
+      toast.error(isRTL() ? "تعذر تطبيق القالب على الوسائط" : "Could not apply the template to this media");
+    } finally {
+      setApplying(false);
     }
-  }, [template?.id, setClips, setCaptions, setOverlays, setAudioTracks, setFilters, setVfx, setProjectName]);
-
-  // Handle media playback loop
-  useEffect(() => {
-    if (!isPlaying) return;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-
-      setCurrentTime((t) => {
-        const next = t + dt;
-        if (next >= (totalDuration || 5)) {
-          setIsPlaying(false);
-          return 0;
-        }
-        return next;
-      });
-
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    };
-  }, [isPlaying, totalDuration]);
+  };
 
   if (loading) {
     return (
@@ -142,251 +182,146 @@ export default function TemplateUseScreen({ templateId, templateObj, onBack }: P
     );
   }
 
-  const projectData: EditableProjectData = template.project_data;
-  const editableClips = clips.filter(c => c.editable !== false);
-  const editableCaptions = captions.filter(c => c.editable !== false);
-
-  const handleTriggerReplaceMedia = (clipId: string) => {
-    setReplacingClipId(clipId);
-    fileInputRef.current?.click();
-  };
-
-  const handleMediaFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !replacingClipId) return;
-
-    try {
-      const mediaIds = (await addFiles([file])).map((m) => m.id);
-      if (mediaIds && mediaIds.length > 0) {
-        const newMediaId = mediaIds[0];
-        setClips((prevClips) =>
-          prevClips.map((c) =>
-            c.id === replacingClipId ? { ...c, mediaId: newMediaId } : c
-          )
-        );
-        recordTemplateUseOnce();
-        toast.success(isRTL() ? "تم استبدال المقطع بنجاح!" : "Clip media replaced!");
-      }
-    } catch (err) {
-      toast.error(isRTL() ? "فشل استبدال المقطع" : "Failed to replace clip media");
-    } finally {
-      setReplacingClipId(null);
-      if (e.target) e.target.value = "";
-    }
-  };
-
-  const handleCaptionTextChange = (id: string, newText: string) => {
-    setCaptions((prev) =>
-      prev.map((cap) => (cap.id === id ? { ...cap, text: newText } : cap))
-    );
-  };
-
-  const activeRatioIndex = projectData.activeRatio || 0;
-  const ratio = ASPECT_RATIOS[activeRatioIndex] || ASPECT_RATIOS[0];
-
-  const resolved = resolveTimelineTime(currentTime);
-  const activeMedia = resolved ? getMediaById(resolved.clip.mediaId) : null;
+  const projectData = template.project_data;
+  const stats = [
+    { icon: Scissors, label: isRTL() ? `${projectData.clips?.length || 0} مقاطع` : `${projectData.clips?.length || 0} cuts` },
+    { icon: Palette, label: isRTL() ? `${projectData.filters?.length || 0} فلاتر` : `${projectData.filters?.length || 0} filters` },
+    { icon: Sparkles, label: isRTL() ? `${projectData.vfx?.length || 0} مؤثرات` : `${projectData.vfx?.length || 0} effects` },
+    { icon: Type, label: isRTL() ? `${projectData.captions?.length || 0} نصوص` : `${projectData.captions?.length || 0} texts` },
+    { icon: Music, label: isRTL() ? `${projectData.audioTracks?.length || 0} مقاطع صوت` : `${projectData.audioTracks?.length || 0} audio` },
+  ];
 
   return (
-    <div className="h-[100dvh] flex flex-col bg-background overflow-hidden select-none">
+    <div className="min-h-[100dvh] bg-background flex flex-col" dir={isRTL() ? "rtl" : "ltr"}>
       <input
         ref={fileInputRef}
         type="file"
         accept="video/*,image/*"
-        onChange={handleMediaFileChange}
+        multiple
+        onChange={handleFiles}
         className="hidden"
       />
 
-      {/* Top Header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border flex-shrink-0 bg-secondary/30">
-        <div className="flex items-center gap-2">
-          <button onClick={onBack} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-secondary transition-colors">
-            <ArrowRight className={`w-5 h-5 text-foreground transition-transform ${isRTL() ? "" : "rotate-180"}`} />
+      {/* Header */}
+      <div className="flex items-center justify-between px-3 py-2.5 border-b border-border bg-secondary/30">
+        <div className="flex items-center gap-2 min-w-0">
+          <button onClick={onBack} className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-secondary transition-colors shrink-0">
+            <ArrowRight className={`w-5 h-5 text-foreground ${isRTL() ? "" : "rotate-180"}`} />
           </button>
-          <div>
-            <h2 className="font-heading font-bold text-xs sm:text-sm text-foreground truncate max-w-[160px] sm:max-w-xs">
-              {template.title}
-            </h2>
-            <p className="text-[10px] text-muted-foreground">
-              {isRTL() ? "قالب بواسطة: " : "By: "}{template.creator_name}
+          <div className="min-w-0">
+            <h2 className="font-heading font-bold text-sm text-foreground truncate">{template.title}</h2>
+            <p className="text-[10px] text-muted-foreground truncate">
+              {isRTL() ? "قالب بواسطة: " : "By: "}{template.creator_name || (isRTL() ? "صانع محتوى" : "Creator")}
             </p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowDeleteModal(true)}
-            className="p-1.5 rounded-xl bg-destructive/10 hover:bg-destructive/20 text-destructive border border-destructive/20 transition-colors"
-            title={isRTL() ? "حذف القالب" : "Delete Template"}
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={() => {
-              recordTemplateUseOnce();
-              setShowExportModal(true);
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl gradient-primary text-primary-foreground font-bold text-xs glow-primary-sm"
-          >
-            <Download className="w-4 h-4" />
-            <span>{isRTL() ? "تصدير الفيديو" : "Export Video"}</span>
-          </button>
-        </div>
+        <button
+          onClick={() => setShowDeleteModal(true)}
+          className="p-2 rounded-xl bg-destructive/10 hover:bg-destructive/20 text-destructive border border-destructive/20 transition-colors shrink-0"
+          title={isRTL() ? "حذف القالب" : "Delete Template"}
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
       </div>
 
-      {/* Main Content Layout */}
-      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-        {/* Left / Top Video Preview Stage */}
-        <div className="flex-1 bg-black/90 p-3 flex flex-col items-center justify-center relative min-h-[220px]">
-          <div
-            ref={previewRef}
-            className="rounded-xl bg-black overflow-hidden relative border border-border shadow-2xl"
-            style={{
-              aspectRatio: `${ratio.w}/${ratio.h}`,
-              maxHeight: "min(42vh, 320px)",
-              maxWidth: "100%",
-            }}
-          >
-            {activeMedia?.type === "video" ? (
-              <video
-                ref={videoRef}
-                src={activeMedia.url}
-                className="w-full h-full object-contain"
-                playsInline
-                preload="auto"
-                poster={activeMedia.thumbnail || undefined}
-              />
-            ) : activeMedia?.type === "image" ? (
-              <img src={activeMedia.url} alt="Media" className="w-full h-full object-contain" />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground p-4 text-center">
-                <Video className="w-8 h-8 opacity-40 mb-2" />
-                <span className="text-xs">{isRTL() ? "استبدل المقاطع القابلة للتعديل لمشاهدة الفيديو" : "Replace editable clips below to view preview"}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Play/Pause Playhead Controller */}
-          <button
-            onClick={() => setIsPlaying(!isPlaying)}
-            className="mt-3 px-4 py-1.5 rounded-full bg-secondary/80 hover:bg-secondary text-foreground font-bold text-xs flex items-center gap-1.5 border border-border"
-          >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-            <span>{isPlaying ? (isRTL() ? "إيقاف" : "Pause") : (isRTL() ? "تشغيل المعاينة" : "Play Preview")}</span>
-          </button>
+      {/* Body */}
+      <div className="flex-1 overflow-y-auto p-4 max-w-lg w-full mx-auto space-y-5">
+        <div className="relative rounded-2xl overflow-hidden border border-border bg-black aspect-[9/13] max-h-[38vh] mx-auto w-full max-w-[240px] shadow-xl">
+          {template.cover_url ? (
+            <img src={template.cover_url} alt={template.title} className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground gap-2 bg-gradient-to-br from-primary/20 via-secondary to-accent/20">
+              <Film className="w-10 h-10 opacity-50" />
+              <span className="text-[11px] font-bold">{template.title}</span>
+            </div>
+          )}
+          {projectData.totalDuration > 0 && (
+            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-bold backdrop-blur-md">
+              {Math.round(projectData.totalDuration)}s
+            </span>
+          )}
         </div>
 
-        {/* Right / Bottom Simplified Customization Panel */}
-        <div className="w-full md:w-80 border-t md:border-t-0 md:border-l border-border bg-card p-4 overflow-y-auto space-y-5 flex-shrink-0">
-          <div className="flex items-center justify-between border-b border-border pb-2">
-            <h3 className="font-heading font-bold text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-primary" />
-              {isRTL() ? "المقاطع والنصوص القابلة للتعديل" : "Editable Elements"}
-            </h3>
-            <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 font-medium">
-              {isRTL() ? "القالب مقفل ذكياً" : "Smart Locked"}
-            </span>
-          </div>
-
-          {/* Replaceable Clips Section */}
-          <div className="space-y-3">
-            <label className="text-xs font-semibold text-foreground flex items-center gap-1">
-              <Video className="w-3.5 h-3.5 text-primary" />
-              {isRTL() ? "مقاطع الفيديو القابلة للاستبدال:" : "Replaceable Clips:"}
-            </label>
-
-            {editableClips.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground italic">
-                {isRTL() ? "لا توجد مقاطع قابلة للتعديل في هذا القالب" : "No media elements marked editable"}
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {editableClips.map((clip, index) => {
-                  const mediaItem = getMediaById(clip.mediaId);
-                  return (
-                    <div
-                      key={clip.id}
-                      className="flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border/80 hover:border-primary/40 transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-10 h-10 rounded-lg bg-black overflow-hidden border border-border shrink-0 flex items-center justify-center">
-                          {mediaItem?.url ? (
-                            <img src={mediaItem.url} alt="Clip" className="w-full h-full object-cover" />
-                          ) : (
-                            <Video className="w-4 h-4 text-muted-foreground" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-foreground truncate">
-                            {isRTL() ? `المقطع ${index + 1}` : `Clip Slot ${index + 1}`}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground">
-                            {((clip.out - clip.in) / (clip.speed || 1)).toFixed(1)}s
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => handleTriggerReplaceMedia(clip.id)}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg gradient-primary text-primary-foreground font-bold text-xs shadow-sm hover:opacity-90"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        <span>{isRTL() ? "استبدال" : "Replace"}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Editable Captions Section */}
-          {projectData.allowTextEditing !== false && (
-            <div className="space-y-3 pt-3 border-t border-border">
-              <label className="text-xs font-semibold text-foreground flex items-center gap-1">
-                <Type className="w-3.5 h-3.5 text-primary" />
-                {isRTL() ? "تعديل نصوص القالب:" : "Edit Text / Captions:"}
-              </label>
-
-              {editableCaptions.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground italic">
-                  {isRTL() ? "لا توجد نصوص للتعديل" : "No captions in this template"}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {editableCaptions.map((cap) => (
-                    <div key={cap.id} className="space-y-1">
-                      <input
-                        type="text"
-                        value={cap.text}
-                        onChange={(e) => handleCaptionTextChange(cap.id, e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-secondary/50 border border-border text-xs text-foreground focus:outline-none focus:border-primary font-medium"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
+        <div className="text-center space-y-1.5">
+          <h1 className="font-heading font-bold text-xl text-foreground">{template.title}</h1>
+          {template.hashtags?.length > 0 && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {template.hashtags.map((tag, i) => (
+                <span key={i} className="text-[10px] text-primary font-medium">{tag}</span>
+              ))}
             </div>
           )}
         </div>
+
+        <div className="flex flex-wrap justify-center gap-2">
+          {stats.map((stat, i) => (
+            <span key={i} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-card border border-border text-[10px] font-bold text-muted-foreground">
+              <stat.icon className="w-3 h-3 text-primary" />
+              {stat.label}
+            </span>
+          ))}
+        </div>
+
+        <div className="rounded-2xl bg-card border border-border p-4 space-y-2">
+          <h3 className="font-heading font-bold text-sm text-foreground flex items-center gap-1.5">
+            <Wand2 className="w-4 h-4 text-primary" />
+            {isRTL() ? "استخدم القالب مع وسائطك" : "Use this template with your media"}
+          </h3>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {isRTL()
+              ? "اختر مقاطع الفيديو والصور من ملفاتك. سيُطبّق القالب قصّاته وفلاتره ومؤثراته ونصوصه والموسيقى المضمّنة عليه. غلافك ووسائطك تبقى خاصة بك."
+              : "Pick videos and photos from your files. The template's cuts, filters, effects, texts and bundled music are applied to them. Author media overlays and recorded audio are not included."}
+          </p>
+          <div className="flex items-center gap-2 pt-1 text-[10px] text-muted-foreground">
+            {isRTL() ? "الوسائط المطلوبة:" : "Media needed:"}
+            <span className="inline-flex items-center gap-1 text-foreground font-semibold"><Video className="w-3 h-3 text-primary" />{isRTL() ? "فيديو" : "Video"}</span>
+            <span className="inline-flex items-center gap-1 text-foreground font-semibold"><ImageIcon className="w-3 h-3 text-accent" />{isRTL() ? "صور" : "Photos"}</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={applying}
+          onClick={() => fileInputRef.current?.click()}
+          className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl gradient-primary text-primary-foreground font-heading font-bold text-sm shadow-lg hover:brightness-110 active:scale-[0.99] transition-all disabled:opacity-60"
+        >
+          {applying ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              {isRTL() ? "جاري تجهيز القالب..." : "Preparing your project..."}
+            </>
+          ) : applied ? (
+            <>
+              <RefreshCw className="w-4 h-4" />
+              {isRTL() ? "اختيار وسائط أخرى" : "Choose different media"}
+            </>
+          ) : (
+            <>
+              <Upload className="w-4 h-4" />
+              {isRTL() ? "اختر وسائطك لاستخدام القالب" : "Choose media to use template"}
+            </>
+          )}
+        </button>
+
+        {applied && (
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-emerald-400 font-bold">
+            <Check className="w-3.5 h-3.5" />
+            {isRTL() ? "تم فتح التعديل في المحرر" : "Ready in the editor"}
+          </div>
+        )}
+
+        {onOpenEditor && (
+          <button
+            type="button"
+            onClick={onOpenEditor}
+            className="w-full py-2.5 rounded-xl bg-secondary text-foreground font-bold text-xs hover:bg-secondary/80 transition-colors"
+          >
+            {isRTL() ? "فتح المحرر بدون قالب" : "Open editor without a template"}
+          </button>
+        )}
       </div>
 
-      {/* Render Export Pipeline Dialog */}
-      <ExportDialog
-        open={showExportModal}
-        onClose={() => setShowExportModal(false)}
-        projectName={template.title}
-        totalDuration={totalDuration || 5}
-        previewRef={previewRef as any}
-        videoRef={videoRef as any}
-        onPlayForExport={() => setIsPlaying(true)}
-        onStopPlay={() => setIsPlaying(false)}
-        seekToStart={() => setCurrentTime(0)}
-        activeRatio={activeRatioIndex}
-      />
-
-      {/* Delete Template Confirmation Dialog */}
+      {/* Delete confirmation */}
       <AnimatePresence>
         {showDeleteModal && (
           <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" dir={isRTL() ? "rtl" : "ltr"}>
@@ -404,18 +339,14 @@ export default function TemplateUseScreen({ templateId, templateObj, onBack }: P
                   <h3 className="font-heading font-bold text-sm text-foreground">
                     {isRTL() ? "حذف القالب" : "Delete Template"}
                   </h3>
-                  <p className="text-xs text-muted-foreground truncate max-w-[200px]">
-                    {template.title}
-                  </p>
+                  <p className="text-xs text-muted-foreground truncate max-w-[200px]">{template.title}</p>
                 </div>
               </div>
-
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {isRTL()
                   ? "هل أنت متأكد من رغبتك في حذف هذا القالب؟ لا يمكن التراجع عن هذا الإجراء."
                   : "Are you sure you want to delete this template? This action cannot be undone."}
               </p>
-
               <div className="flex items-center gap-2 pt-2">
                 <button
                   type="button"

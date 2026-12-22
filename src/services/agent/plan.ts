@@ -628,7 +628,7 @@ export function planAgent(
       },
       {
         title: "Add music",
-        detail: music ? `“${music.titleEn}” from the bundled offline library.` : "Music not requested.",
+        detail: music ? `“${music.titleEn}” from the bundled library.` : "Music not requested.",
       }
     ),
     step(
@@ -638,13 +638,13 @@ export function planAgent(
       {
         title: "كابشن ذكي",
         detail: captionsEnabled
-          ? "تفريغ كلام محلي (Whisper على الجهاز) ثم قالب كابشن قصير على غرار CapCut."
+          ? "تفريغ الكلام تلقائياً ثم قالب كابشن قصير."
           : "لن تُضاف كابشن (لم تطلب ذلك أو لا يوجد مصدر صوت).",
       },
       {
         title: "Smart captions",
         detail: captionsEnabled
-          ? "On-device Whisper transcript, then a short CapCut-style caption template."
+          ? "Automatic speech transcription, then a short caption template."
           : "Captions are skipped (not requested or no audio source).",
       }
     ),

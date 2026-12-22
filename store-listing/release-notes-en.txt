@@ -1,0 +1,8 @@
+VIERON 1.1.11
+
+• Templates tab is now your own template library: save any project as a template, reuse it with your own media, import/export templates as files, and share them.
+• Cleaner Arabic and English wording throughout the app; all tools and labels now describe what they actually do.
+• Smart Director verified end-to-end in the editor: real frame analysis builds beat-matched montages with filters, VFX, music and overlays.
+• Export and preview stay in sync for motion layers and overlays.
+• Projects screen: rename, duplicate, permanently delete and .vieron backup/restore.
+• New release signing key. If you installed 1.1.9 or 1.1.10, uninstall the old app once, then install 1.1.11; future updates install in place.

@@ -157,8 +157,8 @@ const PaymentPaywall = ({ onClose }: Props) => {
             <p className="text-sm font-bold text-foreground">{en ? "Thank you!" : "شكراً لك!"}</p>
             <p className="text-[12px] text-muted-foreground leading-relaxed">
               {en
-                ? "Premium is now active on this device. All tools are unlocked with no daily limit."
-                : "تم تفعيل Premium على هذا الجهاز. جميع الأدوات مفتوحة بدون حد يومي."}
+                ? "Premium is now active. All tools are unlocked with no daily limit."
+                : "تم تفعيل Premium. جميع الأدوات مفتوحة بدون حد يومي."}
             </p>
             <button
               onClick={onClose}
@@ -172,7 +172,7 @@ const PaymentPaywall = ({ onClose }: Props) => {
             <div className="text-center">
               <p className="text-lg font-bold text-foreground">{PRICE_LABEL}</p>
               <p className="text-[11px] text-muted-foreground">
-                اختر خطة اشتراك وادفع محلياً لفتح كل الميزات.
+                اختر خطة اشتراك للوصول إلى كل الميزات.
               </p>
             </div>
 
@@ -236,7 +236,7 @@ const PaymentPaywall = ({ onClose }: Props) => {
               <label className="flex items-center gap-2 rounded-lg bg-background border border-dashed border-border px-3 py-2.5 cursor-pointer">
                 <Upload className="w-4 h-4 text-primary" />
                 <span className="text-[11px] text-muted-foreground flex-1 truncate">
-                  {receiptName || "رفع صورة الإيصال (اختياري)"}
+                  {receiptName || "اختيار صورة الإيصال (اختياري)"}
                 </span>
                 <input type="file" accept="image/*" hidden onChange={onFile} />
               </label>

@@ -57,7 +57,7 @@ export function selectAIRuntime(
       return {
         runtime: "native-whisper",
         engine: "native",
-        reason: "Native Whisper runtime is registered",
+        reason: "Native speech engine is registered",
         accelerator: "cpu",
         requiresDownload: true,
       };
@@ -66,7 +66,7 @@ export function selectAIRuntime(
       return {
         runtime: "web-wasm",
         engine: "web",
-        reason: "Using the bundled Whisper WASM caption provider",
+        reason: "Using the built-in caption engine",
         accelerator: "wasm",
         requiresDownload: true,
       };
@@ -80,7 +80,7 @@ export function selectAIRuntime(
       return {
         runtime: "native-mediapipe",
         engine: "native",
-        reason: "Native MediaPipe Tasks runtime is registered",
+        reason: "Native vision engine is registered",
         accelerator: "cpu",
         requiresDownload: false,
       };
@@ -89,7 +89,7 @@ export function selectAIRuntime(
       return {
         runtime: "native-mlkit",
         engine: "native",
-        reason: "MLKit vision runtime is registered",
+        reason: "Native vision engine is registered",
         accelerator: "nnapi",
         requiresDownload: true,
       };
@@ -98,7 +98,7 @@ export function selectAIRuntime(
       return {
         runtime: capabilities.ai.onnx ? "web-onnx" : "web-wasm",
         engine: "web",
-        reason: "Using the bundled web vision pipeline (MediaPipe/ONNX)",
+        reason: "Using the built-in vision engine",
         accelerator: capabilities.ai.onnx ? "cpu" : "wasm",
         requiresDownload: true,
       };
@@ -112,7 +112,7 @@ export function selectAIRuntime(
       return {
         runtime: "native-onnx",
         engine: "native",
-        reason: "Native ONNX Runtime is registered",
+        reason: "Native AI engine is registered",
         accelerator: "nnapi",
         requiresDownload: true,
       };
@@ -121,7 +121,7 @@ export function selectAIRuntime(
       return {
         runtime: "web-onnx",
         engine: "web",
-        reason: "Using the bundled ONNX Runtime Web backend",
+        reason: "Using the built-in AI engine",
         accelerator: "cpu",
         requiresDownload: true,
       };
@@ -130,7 +130,7 @@ export function selectAIRuntime(
       return {
         runtime: "web-wasm",
         engine: "web",
-        reason: "Using the bundled WASM fallback pipeline",
+        reason: "Using the built-in processing engine",
         accelerator: "wasm",
         requiresDownload: true,
       };

@@ -76,12 +76,12 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     pluginId: "plugin-image-enhancement",
     actionName: "remove-background",
     taskType: "background-removal",
-    nameAr: "إزالة الخلفية (تقطيع عصبي للصور)",
+    nameAr: "إزالة الخلفية (تقطيع ذكي للصور)",
     nameEn: "AI Background Removal (Image Segmentation)",
-    descAr: "عزل الشخص أو العنصر عبر نموذج MediaPipe على الجهاز مع قناع قابل للتعديل",
-    descEn: "On-device MediaPipe segmentation with an editable mask",
-    noteAr: "Selfie + DeepLab على الجهاز",
-    noteEn: "Selfie + DeepLab, on device",
+    descAr: "عزل الشخص أو العنصر بدقة مع قناع قابل للتعديل",
+    descEn: "Accurate person or object cutout with an editable mask",
+    noteAr: "يعمل على الأشخاص",
+    noteEn: "Works on people",
     icon: Scissors,
     color: "#3b82f6",
     bg: "rgba(59, 130, 246, 0.12)",
@@ -96,10 +96,10 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     taskType: "enhance-media",
     nameAr: "تحسين الصور (تنقية + تباين + تفاصيل الوجه)",
     nameEn: "Image Enhance (Denoise, Contrast & Face Detail)",
-    descAr: "تنقية ثنائية تلقائية، تباين ديناميكي، واستعادة تفاصيل الوجه في المناطق التي يكتشفها BlazeFace",
+    descAr: "تنقية تلقائية، تباين ديناميكي، وتحسين تفاصيل الوجه في المناطق المكتشفة",
     descEn: "Adaptive bilateral denoise, dynamic contrast, and face-aware detail restore inside detected faces",
-    noteAr: "DSP محلي + كشف وجه BlazeFace",
-    noteEn: "Local DSP + BlazeFace face detection",
+    noteAr: "تحسين تقليدي مع كشف للوجوه",
+    noteEn: "Classic enhancement with face detection",
     icon: Sparkles,
     color: "#8b5cf6",
     bg: "rgba(139, 92, 246, 0.12)",
@@ -112,12 +112,12 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     pluginId: "plugin-image-enhancement",
     actionName: "upscale",
     taskType: "enhance-media",
-    nameAr: "مضاعفة الدقة (Sub-Pixel 2×/4×)",
+    nameAr: "مضاعفة الدقة (2×/4×)",
     nameEn: "Super-Resolution Upscale (2×/4×)",
-    descAr: "تكبير حقيقي بأخذ عينات Sub-Pixel مع Laplacian اتجاهي — بدون نموذج عصبي ولا تفاصيل مُختلقة",
-    descEn: "Genuine sub-pixel sampling with directional Laplacian sharpening — no neural model, no invented detail",
-    noteAr: "تحسين كلاسيكي وليس نموذجًا عصبيًا",
-    noteEn: "Classical upscale, not a neural model",
+    descAr: "تكبير حقيقي بدقة عالية مع تحسين الحواف — بدون تفاصيل مُختلقة",
+    descEn: "Genuine high-quality upscaling with edge enhancement — no invented detail",
+    noteAr: "تحسين تقليدي وليس توليدياً",
+    noteEn: "Classical upscale, not generative",
     icon: Maximize2,
     color: "#a855f7",
     bg: "rgba(168, 85, 247, 0.12)",
@@ -132,12 +132,12 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     pluginId: "plugin-video-enhancement",
     actionName: "composite-video-enhance",
     taskType: "enhance-media",
-    nameAr: "تحسين الفيديو محلياً (ألوان ووضوح)",
-    nameEn: "Video Enhance (Local Color & Clarity)",
-    descAr: "موازنة ألوان وتباين تلقائية لكل قناة مع تنقية ثنائية الجوانب — معالجة DSP محلية بدون نموذج عصبي أو تفاصيل مُختلقة",
-    descEn: "Automatic per-channel colour/contrast balancing with bilateral denoise — local DSP, no neural model or invented detail",
-    noteAr: "معالجة DSP محلية (ليست ذكاءً عصبيًا)",
-    noteEn: "Local DSP (not a neural model)",
+    nameAr: "تحسين الفيديو (ألوان ووضوح)",
+    nameEn: "Video Enhance (Color & Clarity)",
+    descAr: "موازنة ألوان وتباين تلقائية لكل قناة مع تنقية ثنائية الجوانب — بدون تفاصيل مُختلقة",
+    descEn: "Automatic per-channel colour/contrast balancing with bilateral denoise — no invented detail",
+    noteAr: "معالجة ألوان وتحسين تقليدي",
+    noteEn: "Classic color and clarity enhancement",
     icon: Video,
     color: "#6366f1",
     bg: "rgba(99, 102, 241, 0.12)",
@@ -152,8 +152,8 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     taskType: "background-removal",
     nameAr: "تفريغ خلفية الفيديو (أشخاص)",
     nameEn: "Video Background Removal (People)",
-    descAr: "عزل الشخص عن الخلفية عبر الإطارات مع تصدير شفاف WebM أو خلفية ملوّنة",
-    descEn: "Person matting across frames with transparent WebM or a solid backdrop",
+    descAr: "عزل الشخص عن الخلفية عبر الإطارات مع تصدير فيديو شفاف أو خلفية ملوّنة",
+    descEn: "Person matting across frames with transparent video or a solid backdrop",
     noteAr: "يعمل على الأشخاص فقط",
     noteEn: "People only",
     icon: Wand2,
@@ -170,8 +170,8 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     pluginId: "plugin-audio-enhancement",
     actionName: "audio-enhance-composite",
     taskType: "enhance-media",
-    nameAr: "تنقية وعزل الصوت (Adaptive Audio Enhance)",
-    nameEn: "Adaptive Audio Enhance (Spectral Denoise & Splitter)",
+    nameAr: "تنقية وعزل الصوت",
+    nameEn: "Audio Cleanup & Vocal Isolation",
     descAr: "تنقية ضوضاء الخلفية، إزالة الصدى، وتحسين نقاء الأصوات والكلام البشري",
     descEn: "Adaptive spectral background denoise, hum removal & vocal clarity",
     icon: Volume2,
@@ -671,7 +671,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
             {en ? "AI Studio" : "استوديو الذكاء الاصطناعي"}
           </h1>
           <p className="text-[11px] text-muted-foreground truncate">
-            {en ? "On-device AI tools — nothing is uploaded" : "أدوات تعمل على جهازك — لا يُرفع أي ملف"}
+            {en ? "AI tools for your photos, videos and audio" : "أدوات ذكاء اصطناعي لصورك وفيديوهاتك وصوتك"}
           </p>
         </div>
         <button
@@ -680,11 +680,11 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
             setShowLocalAILab(true);
           }}
           className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-300 transition-all"
-          title={en ? "Local AI Lab & Models" : "مختبر النماذج المحلية"}
+          title={en ? "AI Lab" : "مختبر الذكاء الاصطناعي"}
         >
           <Cpu className="w-4 h-4 text-purple-400" />
           <span className="hidden sm:inline text-[11px] font-semibold">
-            {en ? "Local Models" : "النماذج المحلية"}
+            {en ? "AI Lab" : "مختبر الذكاء"}
           </span>
         </button>
       </div>
@@ -777,7 +777,11 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                           : "bg-amber-500/10 text-amber-500 border-amber-500/20"
                       }`}
                     >
-                      {tool.executionModeLabel}
+                      {tool.executionModeLabel === "Local"
+                        ? (en ? "Ready" : "جاهز")
+                        : tool.executionModeLabel === "Hybrid"
+                        ? (en ? "Smart" : "ذكي")
+                        : (en ? "Advanced" : "متقدم")}
                     </span>
                   </div>
                 </div>
@@ -852,7 +856,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                         : (en ? "Audio" : "صوت")}
                     </span>
                     <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-primary/10 text-primary border border-primary/20">
-                      {en ? "On-device" : "على الجهاز"}
+                      {en ? "Ready" : "جاهز"}
                     </span>
                   </div>
                 </div>
@@ -1044,7 +1048,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 <div className="flex items-center justify-between pt-1 border-t border-border/50">
                   <div>
                     <span className="text-xs font-bold text-foreground block">
-                      {en ? "Facial Detail Polish (BlazeFace)" : "ترميم ملامح الوجوه (BlazeFace)"}
+                      {en ? "Facial Detail Polish" : "ترميم ملامح الوجوه"}
                     </span>
                     <span className="text-[10px] text-muted-foreground">
                       {en ? "Auto detect portrait faces & refine features" : "كشف الوجوه تلقائياً وتوضيح الملامح"}
@@ -1142,8 +1146,8 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                   </div>
                   <p className="text-[10px] text-muted-foreground mt-2 leading-relaxed">
                     {en
-                      ? "Stem separation uses local center-channel and formant DSP, not a neural model. Drums/bass split is approximate."
-                      : "فصل المسارات يعتمد على معالجة DSP محلية للقناة المركزية والفورمانت وليس نموذجًا عصبيًا. فصل الإيقاع والباس تقريبي."}
+                      ? "Stem separation uses center-channel and formant processing, not a generative model. Drums/bass split is approximate."
+                      : "فصل المسارات يعتمد على معالجة رقمية للقناة المركزية والفورمانت وليس نموذجاً توليدياً. فصل الإيقاع والباس تقريبي."}
                   </p>
                 </div>
               </div>

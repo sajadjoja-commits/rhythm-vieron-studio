@@ -24,7 +24,7 @@ export async function createSoftwareVideoSession(params: {
   } catch (cause) {
     ffmpeg.terminate();
     console.error("[SoftwareVideoEncoder] FFmpeg load failed:", cause);
-    throw new Error("تعذر تشغيل محرك الحفظ المحلي (FFmpeg) المضمّن في التطبيق. جرّب إعادة فتح التطبيق أو استخدام مقطع أقصر.");
+    throw new Error("تعذر تشغيل محرك حفظ الفيديو المضمّن في التطبيق. جرّب إعادة فتح التطبيق أو استخدام مقطع أقصر.");
   }
   state = "PROCESSING" as EncoderSession["state"];
 

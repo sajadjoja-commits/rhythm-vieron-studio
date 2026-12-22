@@ -69,7 +69,7 @@ describe("Local Premium activation", () => {
     const submissions = getPaymentSubmissions();
     expect(submissions).toHaveLength(1);
     expect(submissions[0].reference).toBe("TX-ACTIVATE-1");
-    expect(screen.getByText(/تم تفعيل Premium على هذا الجهاز/)).toBeInTheDocument();
+    expect(screen.getByText(/تم تفعيل Premium/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "حسناً" }));
     expect(onClose).toHaveBeenCalledTimes(1);

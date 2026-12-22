@@ -1,6 +1,6 @@
 {
-  "native": "1.1.10",
-  "build": "20",
+  "native": "1.1.11",
+  "build": "21",
   "git": "pending",
   "web": "pending",
   "packaging": "CAPACITOR_BUNDLED",

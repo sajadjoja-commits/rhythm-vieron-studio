@@ -76,8 +76,8 @@ export class RMBG2ModelEngine {
     }
 
     this.currentStatus = "checking_cache";
-    progressManager.createProgress(taskId, "Checking local RMBG-2.0 model cache...");
-    progressManager.updateProgress(taskId, 0.05, "Checking local RMBG-2.0 model cache...");
+    progressManager.createProgress(taskId, "Preparing background removal...");
+    progressManager.updateProgress(taskId, 0.05, "Preparing background removal...");
 
     // Stage 1 to 4: Load & Verify ONNX Session
     const loadStart = Date.now();
@@ -384,7 +384,7 @@ export class RMBG2ModelEngine {
       };
       img.onerror = (e) => {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
-        reject(new Error(`Failed to load image for RMBG processing: ${String(e)}`));
+        reject(new Error(`Failed to load image for background removal: ${String(e)}`));
       };
     });
   }

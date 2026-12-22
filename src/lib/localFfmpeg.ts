@@ -22,7 +22,7 @@ async function getLocalEsmCoreUrl(): Promise<string> {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const response = await fetch(`${origin}/ffmpeg/ffmpeg-core.js`);
   if (!response.ok) {
-    throw new Error("تعذر قراءة نواة FFmpeg المضمّنة في التطبيق.");
+    throw new Error("تعذر قراءة محرك معالجة الفيديو المضمّن في التطبيق.");
   }
   const coreText = await response.text();
   const blob = new Blob([coreText, "\nexport default createFFmpegCore;\n"], {

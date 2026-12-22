@@ -20,13 +20,13 @@ export class AuditTest {
 
     // 1. Background Removal
     report.push({
-      name: "إزالة الخلفية (RMBG-2.0)",
+      name: "إزالة الخلفية الذكية",
       category: "Image",
       action: "remove-background",
       status: "Working",
       isLocalAvailable: true,
-      engine: "Bria RMBG-2.0 ONNX Neural Engine (WebGPU / WASM SIMD + IndexedDB)",
-      description: "نموذج شبكات عصبية حقيقي ينفذ ONNX Inference لاستخراج قناع الخلفية وتطبيق Alpha Composition.",
+      engine: "Smart background segmentation engine",
+      description: "عزل الخلفية وتطبيق شفافية دقيقة على الحواف.",
     });
 
     // 2. Photo Enhancement & Denoise
@@ -42,13 +42,13 @@ export class AuditTest {
 
     // 3. Face Restore
     report.push({
-      name: "تحسين تفاصيل الوجه (MediaPipe BlazeFace + Detail Restore)",
+      name: "تحسين تفاصيل الوجه",
       category: "Image",
       action: "face-enhance",
       status: "Working",
       isLocalAvailable: true,
-      engine: "MediaPipe BlazeFace Neural Detection & High-Frequency Detail Filter",
-      description: "استعادة الملامح الدقيقة وتوضيح الوجوه في الصور باستخدام MediaPipe وفلاتر التردد العالي.",
+      engine: "Face detection & detail enhancement",
+      description: "استعادة الملامح الدقيقة وتوضيح الوجوه في الصور بفلاتر التردد العالي.",
     });
 
     // 4. Object Removal

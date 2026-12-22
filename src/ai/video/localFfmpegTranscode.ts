@@ -89,7 +89,7 @@ export async function transcodeToMp4Blob(
     } catch (cause) {
       console.error("[LocalTranscode] FFmpeg core load failed:", cause);
       throw new Error(
-        "تعذر تشغيل محرك تجهيز الفيديو المحلي (FFmpeg) المضمّن في التطبيق. جرّب صيغة MP4 أو أعد فتح التطبيق."
+        "تعذر تشغيل محرك تجهيز الفيديو المضمّن في التطبيق. جرّب صيغة MP4 أو أعد فتح التطبيق."
       );
     }
 
@@ -114,14 +114,14 @@ export async function transcodeToMp4Blob(
       "-y", "output.mp4",
     ];
 
-    options.onProgress?.("جاري تجهيز الفيديو محلياً (FFmpeg)...", 0.4);
+    options.onProgress?.("جاري تجهيز الفيديو...", 0.4);
 
     const execPromise = ffmpeg.exec(args);
     let timer: ReturnType<typeof setTimeout> | null = null;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         terminate();
-        reject(new Error("تجاوز تجهيز الفيديو المحلي المهلة المسموحة. جرّب مقطعاً أقصر."));
+        reject(new Error("تجاوز تجهيز الفيديو المهلة المسموحة. جرّب مقطعاً أقصر."));
       }, timeoutMs);
     });
 
@@ -133,14 +133,14 @@ export async function transcodeToMp4Blob(
     }
     if (options.signal?.aborted) throw abortError();
     if (code !== 0) {
-      throw new Error("فشل تجهيز ملف الفيديو محلياً. تأكد من سلامة الملف أو جرّب صيغة MP4.");
+      throw new Error("فشل تجهيز ملف الفيديو. تأكد من سلامة الملف أو جرّب صيغة MP4.");
     }
 
     const data = await ffmpeg.readFile("output.mp4");
     if (typeof data === "string" || !data || data.byteLength <= 0) {
-      throw new Error("لم ينتج محرك FFmpeg المحلي ملف فيديو صالحاً.");
+      throw new Error("لم ينتج محرك تجهيز الفيديو ملفاً صالحاً.");
     }
-    options.onProgress?.("تم تجهيز الفيديو محلياً.", 1);
+    options.onProgress?.("تم تجهيز الفيديو.", 1);
     // Copy into a standalone ArrayBuffer before the WASM heap is torn down.
     const bytes = new Uint8Array(data.byteLength);
     bytes.set(data);
@@ -151,7 +151,7 @@ export async function transcodeToMp4Blob(
       throw err;
     }
     console.error("[LocalTranscode] Failed:", err);
-    throw new Error("تعذر تجهيز ملف الفيديو محلياً (FFmpeg). تأكد من أن الملف صالح أو جرّب صيغة MP4.");
+    throw new Error("تعذر تجهيز ملف الفيديو. تأكد من أن الملف صالح أو جرّب صيغة MP4.");
   } finally {
     options.signal?.removeEventListener("abort", abortListener);
     terminate();

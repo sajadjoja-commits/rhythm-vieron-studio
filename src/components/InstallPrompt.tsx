@@ -108,8 +108,8 @@ export const InstallPrompt = () => {
           </h2>
           <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed px-1">
             {en
-              ? "Install the app for faster performance, full offline access, and full-screen video editing."
-              : "ثبّت التطبيق على جوالك أو جهازك للوصول السريع، العمل بدون إنترنت، وتحرير الفيديو بملء الشاشة."}
+              ? "Install the app for faster performance and full-screen video editing."
+              : "ثبّت التطبيق للوصول السريع وتحرير الفيديو بملء الشاشة."}
           </p>
 
           {/* If inside iframe, show explicit New Window tab notice */}

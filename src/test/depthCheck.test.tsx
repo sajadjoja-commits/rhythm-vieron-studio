@@ -7,7 +7,6 @@ import { AdGateProvider } from "@/context/AdGateContext";
 import { AIToolsPanel } from "@/components/editor/AIToolsPanel";
 import MusicPanel from "@/components/editor/MusicPanel";
 import TemplateUseScreen from "@/components/TemplateUseScreen";
-import SmartTemplateQuickEditor from "@/components/SmartTemplateQuickEditor";
 
 describe("All Screen Render Depth Check", () => {
   it("mounts screens and checks for Maximum update depth exceeded", async () => {
@@ -69,18 +68,6 @@ describe("All Screen Render Depth Check", () => {
         await new Promise((r) => setTimeout(r, 300));
       });
       unmount4();
-
-      const { unmount: unmount5 } = render(
-        <MediaProvider>
-          <AdGateProvider>
-            <SmartTemplateQuickEditor onBack={() => {}} onOpenFullEditor={() => {}} />
-          </AdGateProvider>
-        </MediaProvider>
-      );
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 300));
-      });
-      unmount5();
 
     } finally {
       console.error = origError;

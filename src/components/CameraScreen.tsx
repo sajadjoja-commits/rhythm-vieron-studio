@@ -363,7 +363,7 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
     a.href = capturedUrl;
     a.download = capturedFile?.name || "vireon-capture";
     a.click();
-    toast.success(isEn ? "Saved to downloads" : "تم التنزيل للجهاز");
+    toast.success(isEn ? "Saved to downloads" : "تم الحفظ في التنزيلات");
   };
 
   // Preview captured media

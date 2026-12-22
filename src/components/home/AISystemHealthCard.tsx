@@ -29,17 +29,14 @@ export const AISystemHealthCard: React.FC<AISystemHealthCardProps> = ({ en }) =>
     ? `${(navigator as any).deviceMemory} GB`
     : "4-8 GB";
 
-  const engineLabel = isNative
-    ? (en ? "Google ML Kit (Native)" : "Google ML Kit (أصلي)")
-    : (en ? "MediaPipe WASM/SIMD" : "MediaPipe معالج المتصفح");
+  const engineLabel = en ? "Smart Engine" : "محرك ذكي";
 
-  const accelLabel = isNative
-    ? (caps?.accelerators?.nnapiApiAvailable ? "NNAPI / ARM64 NEON" : "ARM64 Native Engine")
-    : (caps?.accelerators?.gpuUsable ? "WebGPU Engine" : "WASM SIMD 128-bit");
+  const accelLabel =
+    isNative || caps?.accelerators?.gpuUsable
+      ? (en ? "Hardware Acceleration" : "تسريع عتادي")
+      : (en ? "Optimized Processing" : "معالجة محسّنة");
 
-  const modelStatusLabel = isNative
-    ? (en ? "On-Device Play Services" : "محلي على الجهاز")
-    : (en ? "Local Memory Cache" : "ذاكرة تخزين محلية");
+  const modelStatusLabel = en ? "Built-in" : "مدمج";
 
   return (
     <div className="rounded-2xl bg-card border border-border/80 p-4 shadow-lg mb-6 select-none animate-fade-in">
@@ -50,19 +47,19 @@ export const AISystemHealthCard: React.FC<AISystemHealthCardProps> = ({ en }) =>
           </div>
           <div>
             <h3 className="font-heading text-xs font-bold text-foreground">
-              {en ? "AI System & Hardware Health" : "حالة محرك الذكاء الاصطناعي والجهاز"}
+              {en ? "AI Engine & Performance" : "أداء محرك الذكاء الاصطناعي"}
             </h3>
             <p className="text-[9px] text-muted-foreground">
               {isNative
-                ? (en ? "Hardware accelerated on-device engine" : "تسريع عتادي مباشر على الجهاز")
-                : (en ? "Real-time client-side acceleration" : "تسريع المعالجة الحية")}
+                ? (en ? "Hardware accelerated engine" : "محرك بتسريع عتادي")
+                : (en ? "Real-time acceleration" : "تسريع فوري")}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 text-[9px] font-bold">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-          <span>{isNative ? (en ? "Native Active" : "محلي أصلي") : (en ? "Active" : "نشط")}</span>
+          <span>{en ? "Active" : "نشط"}</span>
         </div>
       </div>
 
@@ -103,7 +100,7 @@ export const AISystemHealthCard: React.FC<AISystemHealthCardProps> = ({ en }) =>
           <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
           <div className="flex-1 overflow-hidden">
             <p className="text-[9px] font-semibold text-muted-foreground uppercase">
-              {en ? "Model Deployment" : "طريقة تشغيل النماذج"}
+              {en ? "Status" : "الحالة"}
             </p>
             <p className="text-[10px] font-bold text-foreground truncate">{modelStatusLabel}</p>
           </div>
@@ -115,9 +112,9 @@ export const AISystemHealthCard: React.FC<AISystemHealthCardProps> = ({ en }) =>
           <div className="flex-1 overflow-hidden flex items-center justify-between">
             <div>
               <p className="text-[9px] font-semibold text-muted-foreground uppercase">
-                {en ? "Local Storage" : "التخزين المحلي"}
+                {en ? "Storage" : "التخزين"}
               </p>
-              <p className="text-[10px] font-bold text-foreground truncate">{en ? "On-device (100% Ready)" : "على الجهاز وجاهز"}</p>
+              <p className="text-[10px] font-bold text-foreground truncate">{en ? "Ready" : "جاهز"}</p>
             </div>
             <span className="text-[9px] font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded-full">
               {en ? "No account" : "بدون حساب"}

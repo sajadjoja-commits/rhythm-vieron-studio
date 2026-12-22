@@ -304,7 +304,7 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
                 onClick={() => importInputRef.current?.click()}
                 disabled={importing}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all border bg-secondary/80 hover:bg-secondary text-muted-foreground border-border disabled:opacity-50"
-                title={en ? "Import a .vieron backup from this device" : "استيراد نسخة احتياطية .vieron من جهازك"}
+                title={en ? "Import a .vieron backup" : "استيراد نسخة احتياطية .vieron"}
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>{importing ? (en ? "Importing..." : "جارٍ الاستيراد...") : en ? "Import Backup" : "استيراد نسخة"}</span>
@@ -340,7 +340,7 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
 
           <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground bg-secondary/40 px-3 py-1.5 rounded-xl border border-border/50">
             <HardDrive className="w-3.5 h-3.5 text-primary" />
-            <span>{en ? "Stored on this device" : "محفوظ على هذا الجهاز"}</span>
+            <span>{en ? "Saved projects" : "المشاريع المحفوظة"}</span>
           </div>
         </div>
       )}

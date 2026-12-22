@@ -138,14 +138,14 @@ export const PREBUILT_WORKFLOWS: Record<string, PrebuiltWorkflowTemplate> = {
     intentId: "auto-captioning",
     nameAr: "إنشاء وتوليد كابشن تلقائي",
     nameEn: "Auto Speech Captioning & Translation",
-    descAr: "تفريغ الصوت ذكياً بمحرك Whisper المحلي ثم ترجمة النصوص تلقائياً",
-    descEn: "Local Whisper STT speech transcription -> Translation pipeline",
+    descAr: "تفريغ الصوت ذكياً تلقائياً ثم ترجمة النصوص إلى كابشن.",
+    descEn: "Automatic speech transcription -> Translation pipeline",
     mediaType: "audio",
     estimatedDurationMs: 4000,
     steps: [
       {
         id: "step-1-stt",
-        name: "تفريغ الصوت إلى نص (Whisper محلي)",
+        name: "تفريغ الصوت إلى نص",
         taskType: "speech-to-text",
         pluginId: "plugin-audio-enhancement",
         actionName: "transcribe",

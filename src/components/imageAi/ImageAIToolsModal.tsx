@@ -76,7 +76,7 @@ const TOOLS_CONFIG: ToolTab[] = [
     titleAr: "إزالة الخلفية",
     titleEn: "Remove BG",
     descAr: "عزل وتفريغ الخلفيات بنقاء عالي مع معالجة حواف الشعر والملابس",
-    descEn: "Neural foreground cutout & edge-refined transparent alpha",
+    descEn: "Precise foreground cutout & edge-refined transparent alpha",
     icon: Scissors,
     badge: "Smart Cutout",
     accentColor: "#3b82f6",
@@ -86,9 +86,9 @@ const TOOLS_CONFIG: ToolTab[] = [
     titleAr: "تحسين وتوضيح",
     titleEn: "AI Enhance",
     descAr: "إزالة التشويش والتحبيب مع تحسين التباين وترميم تفاصيل الوجوه",
-    descEn: "Bilateral denoise, dynamic HDR contrast & BlazeFace feature restoration",
+    descEn: "Bilateral denoise, dynamic HDR contrast & facial feature restoration",
     icon: Sparkles,
-    badge: "Neural Enhance",
+    badge: "Smart Enhance",
     accentColor: "#8b5cf6",
   },
 ];
@@ -232,7 +232,7 @@ export const ImageAIToolsModal: React.FC<ImageAIToolsModalProps> = ({
     setIsProcessing(true);
     setProgressPct(0.05);
     setProgressStage("preparing");
-    setProgressMessage(isArabic ? "جاري تهيئة المعالجة العصبية..." : "Initializing neural inference...");
+    setProgressMessage(isArabic ? "جارٍ تجهيز المعالجة..." : "Preparing processing...");
     setTileProgress(null);
     playSfx("click");
 
@@ -299,7 +299,7 @@ export const ImageAIToolsModal: React.FC<ImageAIToolsModalProps> = ({
       } else {
         console.error("[ImageAIToolsModal] Processing failed:", err);
         playSfx("error");
-        toast.error(err?.message || (isArabic ? "فشلت المعالجة العصبية" : "Neural processing failed"));
+        toast.error(err?.message || (isArabic ? "فشلت المعالجة" : "Processing failed"));
       }
     } finally {
       setIsProcessing(false);
@@ -641,10 +641,10 @@ export const ImageAIToolsModal: React.FC<ImageAIToolsModalProps> = ({
                   </div>
 
                   <h3 className="text-base font-bold text-white mb-1">
-                    {isArabic ? "جاري المعالجة العصبية المباشرة..." : "Neural Processing in progress..."}
+                    {isArabic ? "جاري المعالجة..." : "Processing in progress..."}
                   </h3>
                   <p className="text-xs text-slate-300 max-w-sm mb-3">
-                    {progressMessage || (isArabic ? "يتم تشغيل النموذج محلياً عبر العتاد..." : "Running inference locally...")}
+                    {progressMessage || (isArabic ? "جارٍ معالجة الصورة..." : "Processing image...")}
                   </p>
 
                   {tileProgress && tileProgress.total > 1 && (
@@ -839,7 +839,7 @@ export const ImageAIToolsModal: React.FC<ImageAIToolsModalProps> = ({
 
                 <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-semibold text-slate-300">ترميم ملامح الوجه (BlazeFace)</span>
+                    <span className="text-xs font-semibold text-slate-300">ترميم ملامح الوجه</span>
                     <span className="text-xs font-bold text-primary">{Math.round(faceRestoreLevel * 100)}%</span>
                   </div>
                   <input

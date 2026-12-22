@@ -48,11 +48,11 @@ const RECOMMENDED_TOOLS: ToolItem[] = [
     targetTab: "aistudio",
   },
   {
-    id: "bg_remover",
-    nameEn: "On-Device Background Remover",
-    nameAr: "عزل الخلفية على الجهاز",
-    descEn: "MediaPipe face & matte cutout without upload",
-    descAr: "قص الخلفية وكشف الوجوه محلياً دون رفع الملف",
+    id: "portrait_cutout",
+    nameEn: "Portrait Background Cutout",
+    nameAr: "قص خلفية الوجوه",
+    descEn: "Face detection & background cutout without upload",
+    descAr: "قص الخلفية وكشف الوجوه بدقة دون رفع الملف",
     icon: Scissors,
     color: "#8b5cf6",
     bg: "rgba(139, 92, 246, 0.12)",
@@ -175,7 +175,11 @@ export const RecommendedAITools: React.FC<RecommendedAIToolsProps> = ({
                         : "bg-purple-500/15 text-purple-500 border border-purple-500/30"
                     }`}
                   >
-                    {tool.badge}
+                    {tool.badge === "Local"
+                      ? (en ? "Ready" : "جاهز")
+                      : tool.badge === "Hybrid"
+                      ? (en ? "Smart" : "ذكي")
+                      : (en ? "Advanced" : "متقدم")}
                   </span>
                 </div>
                 <p className="text-[10px] text-muted-foreground line-clamp-1 leading-snug">

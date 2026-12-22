@@ -60,6 +60,52 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
   const [upscaleResult, setUpscaleResult] = useState<UpscaleResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const modelCopy = (manifest: ModelManifest) => {
+    if (manifest.id.startsWith("whisper-tiny")) {
+      return {
+        name: en ? "Speech Transcription — Light" : "تفريغ الكلام — خفيف",
+        desc: en ? "Fast multilingual speech-to-text for shorter clips." : "تفريغ كلام سريع ومتعدد اللغات للمقاطع القصيرة.",
+      };
+    }
+    if (manifest.id.startsWith("whisper-base")) {
+      return {
+        name: en ? "Speech Transcription — Balanced" : "تفريغ الكلام — متوازن",
+        desc: en ? "Balanced multilingual speech-to-text with higher accuracy." : "تفريغ كلام متعدد اللغات بدقة أعلى وتوازن في الأداء.",
+      };
+    }
+    if (manifest.id.startsWith("whisper-small")) {
+      return {
+        name: en ? "Speech Transcription — High Accuracy" : "تفريغ الكلام — دقة عالية",
+        desc: en ? "High-accuracy multilingual speech-to-text for studio production." : "تفريغ كلام بدقة عالية للإنتاج الاحترافي.",
+      };
+    }
+    if (manifest.id === "mlkit-subject-segmenter") {
+      return {
+        name: en ? "Subject Cutout" : "عزل العنصر",
+        desc: en ? "Separates the main subject from the background." : "فصل العنصر الرئيسي عن الخلفية.",
+      };
+    }
+    if (manifest.id === "mlkit-face-detector") {
+      return {
+        name: en ? "Face Detection" : "كشف الوجوه",
+        desc: en ? "Detects faces and landmarks in real time." : "كشف الوجوه والمعالم في الوقت الفعلي.",
+      };
+    }
+    if (manifest.id === "vieron-upscaler-2x") {
+      return {
+        name: en ? "Image Upscaling" : "تحسين الدقة",
+        desc: en ? "Classical edge and detail enhancement without invented content." : "تحسين الحواف والتفاصيل بمعالجة تقليدية دون تفاصيل مُختلقة.",
+      };
+    }
+    if (manifest.id === "generative-expand-future") {
+      return {
+        name: en ? "Generative Expand" : "توسيع الصورة",
+        desc: en ? "Not available yet." : "غير متاح حالياً.",
+      };
+    }
+    return { name: en ? "Smart Tool" : "أداة ذكية", desc: en ? "Additional smart capability." : "قدرة إضافية ذكية." };
+  };
+
   useEffect(() => {
     if (isOpen) {
       loadModelData();
@@ -84,7 +130,7 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
 
     try {
       playSfx("tap");
-      toast.info(en ? `Starting download for ${manifest.name}...` : `بدء تنزيل نموذج ${manifest.name}...`);
+      toast.info(en ? `Starting download for ${modelCopy(manifest).name}...` : `بدء تنزيل ${modelCopy(manifest).name}...`);
 
       await localModelPackManager.installModel(manifest.id, {
         signal: controller.signal,
@@ -97,7 +143,7 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
       });
 
       playSfx("success");
-      toast.success(en ? `${manifest.name} installed successfully!` : `تم تثبيت ${manifest.name} بنجاح!`);
+      toast.success(en ? `${modelCopy(manifest).name} installed successfully!` : `تم تثبيت ${modelCopy(manifest).name} بنجاح!`);
       await loadModelData();
     } catch (err: any) {
       if (controller.signal.aborted) {
@@ -140,14 +186,14 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
         playSfx("success");
         toast.success(
           en
-            ? `Cryptographic SHA-256 match: ${result.computedSha256.substring(0, 16)}...`
-            : `تطابق التوقيع الرقمي SHA-256 بنجاح`
+            ? "File integrity verified successfully."
+            : "تم التحقق من سلامة الملف بنجاح."
         );
       } else {
         playSfx("error");
         toast.error(
           result.errorCode === "MODEL_CHECKSUM_MISMATCH"
-            ? (en ? "SHA-256 Checksum Mismatch! Corrupt model rejected." : "عدم تطابق الهاش! تم رفض النموذج التالف.")
+            ? (en ? "File integrity check failed. Corrupt file rejected." : "فشل فحص السلامة. تم رفض الملف التالف.")
             : (result.error || (en ? "Verification failed" : "فشل التحقق"))
         );
       }
@@ -162,10 +208,10 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
     playSfx("tap");
     const ok = await localModelPackManager.deleteModel(manifestId);
     if (ok) {
-      toast.info(en ? "Model removed from local storage." : "تم حذف النموذج من الذاكرة المحلية.");
+      toast.info(en ? "Item removed." : "تم حذف العنصر.");
       await loadModelData();
     } else {
-      toast.error(en ? "Cannot remove default offline bundle." : "لا يمكن حذف النموذج الأساسي المدمج.");
+      toast.error(en ? "Cannot remove the built-in item." : "لا يمكن حذف العنصر الأساسي المدمج.");
     }
   };
 
@@ -218,7 +264,7 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
 
     setIsUpscaling(true);
     setUpscalePercent(5);
-    setUpscaleStage(en ? "Initializing neural session..." : "تهيئة الجلسة العصبية...");
+    setUpscaleStage(en ? "Preparing..." : "جارٍ التجهيز...");
     playSfx("tap");
 
     try {
@@ -263,15 +309,15 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                {en ? "Vieron Local AI Lab & Real Model Runtime" : "مختبر الذكاء الاصطناعي المحلي ونظام تشغيل النماذج"}
+                {en ? "Vireon AI Lab" : "مختبر فيرون للذكاء الاصطناعي"}
                 <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  {en ? "Phase 10: Real Engine" : "المرحلة 10: محرك حقيقي"}
+                  {en ? "Built-in" : "مدمج"}
                 </span>
               </h2>
               <p className="text-xs text-slate-400">
                 {en
-                  ? "Real on-device model execution, verified streaming downloads & cryptographic SHA-256 checks."
-                  : "تشغيل محلي حقيقي للنماذج، وتنزيل تدفقي مباشر مع فحص تشفيري دقيق SHA-256."}
+                  ? "Run smart tools and high-quality upscaling right inside the app."
+                  : "شغّل الأدوات الذكية وتحسين الدقة بجودة عالية داخل التطبيق."}
               </p>
             </div>
           </div>
@@ -298,7 +344,7 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
             }`}
           >
             <HardDrive className="w-4 h-4" />
-            {en ? "Model Packs & Integrity" : "حزم النماذج وفحص السلامة"}
+            {en ? "Smart Packs & Integrity" : "الحزم الذكية والسلامة"}
           </button>
 
           <button
@@ -313,7 +359,7 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
             }`}
           >
             <Sparkles className="w-4 h-4 text-purple-400" />
-            {en ? "Live 2x Super-Resolution Lab" : "مختبر رفع الدقة الفائق (2x)"}
+            {en ? "Image Upscaling Lab (2x/4x)" : "مختبر تحسين الدقة (2x/4x)"}
           </button>
         </div>
 
@@ -326,12 +372,12 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                   <span>
                     {en
-                      ? "Zero fake hashes policy: models strictly verified with real SHA-256."
-                      : "سياسة خلو الهاشات الوهمية: كل النماذج مفحوصة حاسوبياً بـ SHA-256 حقيقي."}
+                      ? "Every pack is checked for integrity before installation."
+                      : "يتم فحص سلامة كل حزمة قبل تثبيتها."}
                   </span>
                 </div>
                 <div className="text-slate-400">
-                  {en ? `${manifests.length} Catalogue Models` : `${manifests.length} نماذج في الكتالوج`}
+                  {en ? `${manifests.length} Packs` : `${manifests.length} حزم`}
                 </div>
               </div>
 
@@ -341,6 +387,7 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                   const progress = downloadProgress[manifest.id];
                   const verification = verificationResults[manifest.id];
                   const isVerifying = verifyingId === manifest.id;
+                  const copy = modelCopy(manifest);
 
                   return (
                     <div
@@ -349,11 +396,8 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                     >
                       <div>
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-semibold text-white text-sm">{manifest.name}</h3>
+                          <h3 className="font-semibold text-white text-sm">{copy.name}</h3>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-700 text-slate-200">
-                              {manifest.format}
-                            </span>
                             {isInstalled ? (
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
                                 <Check className="w-2.5 h-2.5" />
@@ -367,51 +411,18 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                           </div>
                         </div>
 
-                        <p className="text-xs text-slate-400 mt-1 line-clamp-2">{manifest.description}</p>
+                        <p className="text-xs text-slate-400 mt-1 line-clamp-2">{copy.desc}</p>
 
                         <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-slate-300">
                           <span className="bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
                             {manifest.sizeBytes > 0
                               ? `${Math.round((manifest.sizeBytes / (1024 * 1024)) * 10) / 10} MB`
-                              : manifest.format === "native" ? "0 MB (Play Services)" : "0 MB (Algorithmic)"}
-                          </span>
-                          <span className="bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
-                            {manifest.runtime}
+                              : (en ? "Built-in" : "مدمج")}
                           </span>
                           <span className="bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
                             RAM: {manifest.minRamMB}MB
                           </span>
                         </div>
-
-                        {/* Reality Audit Truth Badges */}
-                        <div className="grid grid-cols-2 gap-1.5 mt-2.5 text-[10px]">
-                          <div className="bg-slate-900/70 p-1.5 rounded border border-slate-800 flex items-center justify-between">
-                            <span className="text-slate-400">{en ? "Pretrained AI:" : "نموذج مدرب مسبقاً:"}</span>
-                            <span className={manifest.isPretrainedAIModel ? "text-emerald-400 font-bold" : "text-amber-400 font-bold"}>
-                              {manifest.isPretrainedAIModel ? "YES" : "NO (Algorithmic)"}
-                            </span>
-                          </div>
-                          <div className="bg-slate-900/70 p-1.5 rounded border border-slate-800 flex items-center justify-between">
-                            <span className="text-slate-400">{en ? "Real Inference:" : "استدلال حقيقي:"}</span>
-                            <span className={manifest.isPretrainedAIModel && isInstalled ? "text-emerald-400 font-bold" : "text-slate-400 font-bold"}>
-                              {manifest.isPretrainedAIModel && isInstalled ? "YES" : manifest.format === "algorithmic" ? "FILTER" : "NO"}
-                            </span>
-                          </div>
-                        </div>
-
-                        {manifest.sha256 ? (
-                          <div className="mt-2 text-[10px] font-mono text-slate-400 truncate bg-slate-950/50 p-1.5 rounded border border-slate-800">
-                            SHA: {manifest.sha256.substring(0, 24)}...
-                          </div>
-                        ) : (
-                          <div className="mt-2 text-[10px] text-amber-400/80 bg-amber-500/5 p-1 rounded border border-amber-500/20">
-                            {manifest.format === "algorithmic"
-                              ? (en ? "Classical algorithmic filter (No weights)" : "فلتر خوارزمي كلاسيكي (بدون أوزان)")
-                              : (manifest.format as string) === "none"
-                              ? (en ? "Phase 11 reserved architecture" : "معمارية محجوزة للمرحلة 11")
-                              : (en ? "Dynamic module / unverified" : "وحدة ديناميكية / غير مفحوصة")}
-                          </div>
-                        )}
                       </div>
 
                       {/* Download Progress */}
@@ -450,8 +461,8 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                           )}
                           <span className="truncate">
                             {verification.isValid
-                              ? en ? "Cryptographic SHA-256 Verified Match" : "تطابق تشفيري مؤكد بنسبة 100%"
-                              : verification.error || "Integrity verification failed"}
+                              ? (en ? "Integrity verified successfully" : "تم التحقق من السلامة بنجاح")
+                              : verification.error || (en ? "Integrity verification failed" : "فشل فحص السلامة")}
                           </span>
                         </div>
                       )}
@@ -482,14 +493,14 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                               className="flex-1 py-1.5 px-3 bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
                             >
                               <FileCheck className={`w-3.5 h-3.5 ${isVerifying ? "animate-spin" : ""}`} />
-                              {isVerifying ? (en ? "Calculating..." : "جارٍ الحساب...") : (en ? "Verify Hash" : "فحص الهاش")}
+                              {isVerifying ? (en ? "Checking..." : "جارٍ الفحص...") : (en ? "Verify Integrity" : "فحص السلامة")}
                             </button>
 
                             {!manifest.offlineDefault && manifest.format !== "native" && (
                               <button
                                 onClick={() => handleDelete(manifest.id)}
                                 className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition-colors"
-                                title={en ? "Delete model" : "حذف النموذج"}
+                                title={en ? "Delete item" : "حذف العنصر"}
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -510,12 +521,12 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-purple-400" />
-                    {en ? "Vieron Algorithmic Sub-Pixel & Laplacian Enhancer (2x/4x)" : "محرك فيرون الخوارزمي لتحسين وتكبير الصور (2x/4x)"}
+                    {en ? "Image Upscaling Enhancer (2x/4x)" : "محرك تحسين وتكبير الصور (2x/4x)"}
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
                     {en
-                      ? "Executes high-frequency directional Laplacian edge synthesis and sub-pixel interpolation on-device (Classical algorithmic filter — zero cloud dependency, non-neural)."
-                      : "ينفذ خوارزمية لابلاسيان الموجهة لتوليد الحواف الدقيقة والتكبير البكسلي محلياً (معالجة خوارزمية تقليدية بدون أوزان عصبية وبدون سحابة)."}
+                      ? "High-quality edge and detail enhancement with clean interpolation — classical processing, no invented content."
+                      : "تحسين الحواف والتفاصيل بجودة عالية مع تكبير سلس — معالجة تقليدية بدون تفاصيل مُختلقة."}
                   </p>
                 </div>
 
@@ -531,7 +542,7 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                     className="px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5 rotate-180" />
-                    {en ? "Upload Image" : "رفع صورة"}
+                    {en ? "Choose Image" : "اختيار صورة"}
                   </button>
                   <input
                     ref={fileInputRef}

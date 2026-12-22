@@ -53,7 +53,7 @@ export default function MotionLibrary({ currentTime, selectedId, onSelect }: { c
         <option value="auto">{en ? "Automatic" : "تلقائي"}</option><option value="energetic">{en ? "Energetic" : "حماسي"}</option><option value="cinematic">{en ? "Cinematic" : "سينمائي"}</option><option value="minimal">{en ? "Minimal" : "بسيط"}</option>
       </select>
       <div className="flex gap-2">
-        <Button onClick={generate} disabled={!script.trim() || !totalDuration || progress !== null} className="flex-1 text-xs"><Sparkles className="w-4 h-4 mr-1" />{progress !== null ? `${progress}%` : en ? "Analyze & create locally" : "تحليل وإنشاء محلي"}{progress !== null && <Loader2 className="w-4 h-4 animate-spin" />}</Button>
+        <Button onClick={generate} disabled={!script.trim() || !totalDuration || progress !== null} className="flex-1 text-xs"><Sparkles className="w-4 h-4 mr-1" />{progress !== null ? `${progress}%` : en ? "Analyze & create" : "تحليل وإنشاء"}{progress !== null && <Loader2 className="w-4 h-4 animate-spin" />}</Button>
         {progress !== null && <Button variant="outline" size="icon" onClick={() => abortRef.current?.abort()} aria-label={en ? "Cancel" : "إلغاء"}><X className="w-4 h-4" /></Button>}
       </div>
     </div>

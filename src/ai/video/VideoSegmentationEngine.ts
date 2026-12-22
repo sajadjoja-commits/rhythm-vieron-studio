@@ -453,7 +453,7 @@ export class VideoSegmentationEngine {
         }
 
         if (!segmenter) {
-          throw new Error("Failed to instantiate MediaPipe ImageSegmenter with GPU or CPU delegates.");
+          throw new Error("Failed to initialize the background segmentation engine.");
         }
 
         // Only verify mask readability with self-test if GPU delegate was used (CPU XNNPack has no WebGL2 readback issue)
@@ -512,7 +512,7 @@ export class VideoSegmentationEngine {
         }
 
         if (!segmenter) {
-          throw new Error("Failed to instantiate MediaPipe ImageSegmenter with GPU or CPU delegates.");
+          throw new Error("Failed to initialize the background segmentation engine.");
         }
 
         this.segmenterInstance = segmenter;

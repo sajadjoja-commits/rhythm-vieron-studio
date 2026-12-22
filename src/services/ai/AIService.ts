@@ -67,21 +67,21 @@ export class AIService {
 
     this.modelCatalog.set("whisper-tiny-ggml", {
       id: "whisper-tiny-ggml",
-      name: "Whisper Tiny (whisper.cpp GGML)",
+      name: "Speech Caption Engine",
       version: "1.0.0",
       tier: "TIER_1_ESSENTIAL",
-      framework: "whisper.cpp",
+      framework: "onnx",
       sizeBytes: 77700000, // ~75MB
       quantized: true,
       quantizationType: "FP16",
       checksum: "ggml-tiny-v1",
       localPath: "models/whisper-tiny.bin",
-      description: "Fast offline speech-to-text inference with native whisper.cpp",
+      description: "Fast speech-to-text transcription",
     });
 
     this.modelCatalog.set("mediapipe-selfie-segmenter", {
       id: "mediapipe-selfie-segmenter",
-      name: "MediaPipe Selfie Segmenter",
+      name: "Portrait Cutout Engine",
       version: "0.10.35",
       tier: "TIER_1_ESSENTIAL",
       framework: "mediapipe",

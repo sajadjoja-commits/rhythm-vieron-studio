@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useRef } from "react";
-import { X, Download, Share2, Check, Sparkles, Film, Music, Languages, Sliders, Volume2, Loader2, Wifi, WifiOff, Globe, AlertTriangle } from "lucide-react";
+import { X, Download, Share2, Check, Sparkles, Film, Music, Languages, Sliders, Volume2, Loader2, AlertTriangle } from "lucide-react";
 import { useMedia, interpolateKeyframes } from "@/context/MediaContext";
 import { clipTimelineLen, clipSpeedAtTimeline } from "@/core/media/timeline";
 import { toast } from "sonner";
@@ -2336,11 +2336,11 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
               toast.warning(saveRes.warning);
             }
             if (saveRes?.success) {
-              toast.success(isRTL() ? "تم حفظ الفيديو بنجاح في المعرض المحلي!" : "Video saved successfully to native gallery!");
+              toast.success(isRTL() ? "تم حفظ الفيديو بنجاح في المعرض!" : "Video saved successfully to the gallery!");
             }
           } catch (err: any) {
             console.error("Error writing native file:", err);
-            toast.error((isRTL() ? "فشل حفظ الملف على النظام المحلي: " : "Failed to save local native file: ") + (err?.message || String(err)));
+            toast.error((isRTL() ? "فشل حفظ الملف في المعرض: " : "Failed to save file to gallery: ") + (err?.message || String(err)));
           } finally {
             void cleanupStaleExports((exportedBlobRef.current as any)?.opfsTempFileName);
           }
@@ -2388,7 +2388,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         .then((res) => {
           if (res?.path) setSavedNativePath(res.path);
           if (res?.success) {
-            toast.success(isRTL() ? "تم الحفظ في معرض الجهاز!" : "Saved to the device gallery!");
+            toast.success(isRTL() ? "تم الحفظ في المعرض!" : "Saved to the gallery!");
           } else if (res?.warning) {
             toast.info(res.warning);
           }
@@ -2559,42 +2559,21 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
               }`}
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>{isRTL() ? "نشر كقالب للمجتمع" : "Publish as Template"}</span>
+              <span>{isRTL() ? "حفظ كقالب" : "Save as Template"}</span>
             </button>
           </div>
 
           {activeMode === "publish" ? (
-            !navigator.onLine ? (
-              <div className="bg-card border border-amber-500/30 p-6 rounded-2xl text-center space-y-3 shadow-lg my-4 w-full max-w-md">
-                <WifiOff className="w-10 h-10 text-amber-500 mx-auto animate-pulse" />
-                <h3 className="text-sm font-bold text-foreground">
-                  {isRTL() ? "ميزة نشر القالب تتطلب اتصالاً بالإنترنت" : "Publishing template requires internet connection"}
-                </h3>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  {isRTL()
-                    ? "أنت في الوضع أوفلاين حالياً. يمكنك تصدير وتنزيل الفيديو مباشرة إلى جهازك بدون إنترنت، أو الاتصال بالشبكة لنشر تصميمك كقالب للمجتمع."
-                    : "You are currently offline. You can export the video locally or connect to the internet to publish as a template."}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveMode("export")}
-                  className="w-full py-3 rounded-xl gradient-primary text-primary-foreground font-bold text-xs shadow-md mt-2"
-                >
-                  {isRTL() ? "الانتقال إلى تصدير فيديو (أوفلاين)" : "Switch to Offline Video Export"}
-                </button>
-              </div>
-            ) : (
-              <div className="w-full">
-                <PublishTemplateDialog
-                  open={true}
-                  onClose={handleCloseDialog}
-                  previewRef={previewRef}
-                  videoRef={videoRef}
-                  activeRatio={activeRatio}
-                  embedded={true}
-                />
-              </div>
-            )
+            <div className="w-full">
+              <PublishTemplateDialog
+                open={true}
+                onClose={handleCloseDialog}
+                previewRef={previewRef}
+                videoRef={videoRef}
+                activeRatio={activeRatio}
+                embedded={true}
+              />
+            </div>
           ) : (
             <>
               {/* Cover Preview Aspect Box */}

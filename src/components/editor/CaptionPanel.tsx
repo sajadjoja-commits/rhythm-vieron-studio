@@ -932,7 +932,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
       toast.success(
         en
           ? `Extracted ${newCaps.length} captions successfully`
-          : `تم استخراج ${newCaps.length} كابشن بنجاح (محلياً)`
+          : `تم استخراج ${newCaps.length} كابشن بنجاح`
       );
 
       // Jump to list tab and focus first caption text field automatically for fast editing
@@ -954,8 +954,8 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         (e?.message && e.message.includes("Caption model is not available on this device"));
 
       const userDisplayError = isMissingModel
-        ? "Caption model is not available on this device."
-        : e?.message || (en ? "Failed to extract speech" : "فشل استخراج الكلام محلياً");
+        ? "Speech caption tool is unavailable."
+        : e?.message || (en ? "Failed to extract speech" : "فشل استخراج الكلام");
 
       setExtractError(userDisplayError);
       toast.error(userDisplayError, { duration: 8000 });
@@ -983,7 +983,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
     }
 
     setRegeneratingId(capId);
-    toast.info(en ? "Re-transcribing segment locally..." : "جارٍ إعادة استخراج المقطع المحدّد محلياً...");
+    toast.info(en ? "Re-transcribing segment..." : "جارٍ إعادة استخراج المقطع المحدّد...");
 
     try {
       const items = await captionService.transcribe(targetSource, {
@@ -1006,7 +1006,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         err?.code === "model_missing" ||
         (err?.message && err.message.includes("Caption model is not available on this device"));
       const msg = isMissing
-        ? "Caption model is not available on this device."
+        ? "Speech caption tool is unavailable."
         : err?.message || (en ? "Failed to re-transcribe segment" : "فشلت إعادة استخراج الجزء المحدد");
       toast.error(msg);
     } finally {

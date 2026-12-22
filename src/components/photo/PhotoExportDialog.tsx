@@ -490,7 +490,7 @@ export default function PhotoExportDialog({
       saveImageToGallery(exportedBlob, fileName)
         .then(() => {
           setSavedToGallery(true);
-          toast.success(en ? "Saved to device gallery" : "تم الحفظ في معرض الصور بالجهاز");
+          toast.success(en ? "Saved to gallery" : "تم الحفظ في المعرض");
         })
         .catch((err) => {
           toast.error(en ? "Save to gallery failed" : "فشل الحفظ في المعرض");

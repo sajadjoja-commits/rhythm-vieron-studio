@@ -56,7 +56,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 {en ? "Account Profile" : "الملف الشخصي والحساب"}
               </h2>
               <span className="text-[10px] text-muted-foreground block">
-                {en ? "Manage your on-device profile" : "إدارة ملفك المحلي على جهازك"}
+                {en ? "Manage your profile" : "إدارة ملفك الشخصي"}
               </span>
             </div>
           </div>
@@ -88,7 +88,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               )}
               <div
                 className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-card flex items-center justify-center"
-                title={en ? "Online" : "متصل"}
+                title={en ? "Active" : "نشط"}
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               </div>
@@ -99,10 +99,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <p className="text-base font-bold text-foreground truncate">{userName}</p>
                 <Crown className="w-4 h-4 text-amber-400 shrink-0" />
               </div>
-              {userName && <p className="text-xs text-muted-foreground truncate mt-0.5">{en ? "Local workspace · no account" : "مساحة عمل محلية · بدون حساب"}</p>}
+              {userName && <p className="text-xs text-muted-foreground truncate mt-0.5">{en ? "Personal workspace" : "مساحة العمل الشخصية"}</p>}
               <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-primary/15 text-primary border border-primary/30">
                 <Sparkles className="w-3 h-3" />
-                <span>{en ? "Local Creator" : "منشئ محلي"}</span>
+                <span>{en ? "Creator" : "صانع محتوى"}</span>
               </div>
             </div>
           </div>
@@ -131,7 +131,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <HardDrive className="w-4 h-4" />
             </div>
             <div className="text-base font-bold text-emerald-400 leading-tight">
-              {en ? "Local" : "محلي"}
+              {en ? "Saved" : "محفوظة"}
             </div>
             <div className="text-[10px] text-muted-foreground">{en ? "Storage" : "تخزين"}</div>
           </div>
@@ -150,7 +150,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           <div className="flex items-center justify-between p-2.5 rounded-xl bg-card border border-border/60 text-xs">
             <span className="text-muted-foreground flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-primary" />
-              {en ? "Smart Background Removal & DSP" : "عزل الخلفية الذكي والمؤثرات"}
+              {en ? "Smart Background Removal & Effects" : "عزل الخلفية الذكي والمؤثرات"}
             </span>
             <span className="font-bold text-primary">{en ? "Unlimited" : "غير محدود"}</span>
           </div>

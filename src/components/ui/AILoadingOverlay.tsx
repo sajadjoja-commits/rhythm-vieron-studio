@@ -13,18 +13,18 @@ interface AILoadingOverlayProps {
 
 const STAGES_EN = [
   "Preparing AI Engine...",
-  "Loading Neural Weights...",
+  "Loading Tools...",
   "Analyzing Media Frames...",
   "Processing Enhancements...",
-  "Optimizing Latent Tensor...",
+  "Optimizing Output...",
   "Finalizing Output...",
 ];
 
 const STAGES_AR = [
   "جاري إعداد محرك الذكاء الاصطناعي...",
-  "تحميل الأوزان العصبية...",
+  "تحميل الأدوات...",
   "تحليل إطارات الوسائط...",
-  "معالجة التحسينات العصبية...",
+  "معالجة التحسينات...",
   "تحسين المخرجات...",
   "إكمال المعالجة...",
 ];

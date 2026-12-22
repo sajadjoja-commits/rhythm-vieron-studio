@@ -168,7 +168,7 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
       applyOutput(run.output, run.output.aspect);
       setResult(run);
       playSfx("success");
-      toast.success(T("المخرج المحلي خلّص الفيديو — تقدر ترجع بخطوة وحدة", "The local director finished — one undo reverts it"));
+      toast.success(T("المخرج خلّص الفيديو — تقدر ترجع بخطوة وحدة", "The director finished — one undo reverts it"));
       if (run.output.openExport) onOpenExport();
     } catch (err) {
       const aborted = (err as Error)?.name === "AbortError";
@@ -205,10 +205,10 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
       dir={getLang() === "en" ? "ltr" : "rtl"}
       defaultVh={62}
       icon={<Bot className="w-3.5 h-3.5 text-primary-foreground" />}
-      title={T("المخرج المحلي", "Local Director")}
+      title={T("المخرج الذكي", "AI Director")}
       badge={
         <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 font-bold border border-emerald-500/30">
-          {T("بدون إنترنت", "Offline")}
+          {T("جاهز", "Ready")}
         </span>
       }
       bodyClassName="flex-1 min-h-0 overflow-y-auto no-scrollbar p-3.5 space-y-3"
@@ -221,8 +221,8 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
         </p>
         <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
           {T(
-            "يفهم الفيديو أولاً: يقيس الحركة والسطوع والألوان من إطارات حقيقية على جهازك، ثم يبني المونتاج على الإيقاع ويضيف B-roll وكابشن محلي وموسيقى مرفقة وموشن جرافيك وأشكالًا هندسية وخطوطًا وزومًا بكيم فريم — بدون رفع أي ملف.",
-            "Understands the footage first — measuring motion, brightness and colour from real on-device frames — then builds the beat-cut montage and adds B-roll, on-device captions, bundled music, motion graphics, geometric shapes, lines and keyframed zoom. No uploads."
+            "يفهم الفيديو أولاً: يقيس الحركة والسطوع والألوان من إطارات حقيقية، ثم يبني المونتاج على الإيقاع ويضيف B-roll وكابشن وموسيقى مرفقة وموشن جرافيك وأشكالًا هندسية وخطوطًا وزومًا بكيم فريم — بدون رفع أي ملف.",
+            "Understands the footage first — measuring motion, brightness and colour from real frames — then builds the beat-cut montage and adds B-roll, captions, bundled music, motion graphics, geometric shapes, lines and keyframed zoom. No uploads."
           )}
         </p>
       </div>

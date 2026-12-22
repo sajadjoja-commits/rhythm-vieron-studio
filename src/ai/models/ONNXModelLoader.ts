@@ -285,7 +285,7 @@ export class ONNXModelLoader {
       return { session, providerUsed };
     } catch (fallbackErr) {
       console.error(`[ONNXModelLoader] WASM session creation failed for ${manifest.id}:`, fallbackErr);
-      throw new Error(`Failed to create ONNX InferenceSession for ${manifest.id}: ${String(fallbackErr)}`);
+      throw new Error(`Failed to initialize the AI model (${manifest.id}): ${String(fallbackErr)}`);
     }
   }
 
@@ -368,7 +368,7 @@ export class ONNXModelLoader {
         // Validate buffer is not HTML string
         const checkBytes = new Uint8Array(buffer, 0, Math.min(16, buffer.byteLength));
         if (checkBytes.length > 0 && checkBytes[0] === 60 && (checkBytes[1] === 33 || checkBytes[1] === 104)) {
-          throw new Error(`Downloaded file from ${url} starts with HTML tags ('<'), not binary ONNX model`);
+          throw new Error(`Model file at ${url} is invalid or corrupted`);
         }
 
         return buffer;

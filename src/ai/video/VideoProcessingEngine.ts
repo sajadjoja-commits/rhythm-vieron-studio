@@ -242,7 +242,7 @@ export class VideoProcessingEngine {
 
       const normalizeWithLocalFfmpeg = async (reason: string): Promise<Blob> => {
         logStage("LOCAL_FFMPEG_NORMALIZE", { containerKind, reason });
-        emitProgress("PREPARING", 4, 0, 100, "جاري تجهيز صيغة الفيديو محلياً (FFmpeg) دون اتصال...");
+        emitProgress("PREPARING", 4, 0, 100, "جاري تجهيز صيغة الفيديو...");
         return transcodeToMp4Blob(videoInput, {
           timeoutMs: 180_000,
           signal: abortController.signal,

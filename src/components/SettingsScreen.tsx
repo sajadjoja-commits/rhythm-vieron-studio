@@ -231,8 +231,8 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
               <p className="text-[10px] text-muted-foreground">
                 {premiumActive
                   ? (lang === "en"
-                      ? "Active on this device — unlimited tools, no daily limit"
-                      : "مفعّل على هذا الجهاز — أدوات غير محدودة بدون حد يومي")
+                      ? "Active — unlimited tools, no daily limit"
+                      : "مفعّل — أدوات غير محدودة بدون حد يومي")
                   : (lang === "en"
                       ? "Free plan: 5 actions per day"
                       : "الخطة المجانية: 5 إجراءات يومياً")}
@@ -381,8 +381,8 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
                 {updateStatus ||
                   (AppUpdateService.isNative()
                     ? (lang === "en"
-                        ? "Signed build, verified on-device before the system installer runs"
-                        : "نسخة موقّعة تُتحقّق بصمتها على الجهاز قبل مثبّت النظام")
+                        ? "Signed build, verified before installation"
+                        : "نسخة موقّعة تُتحقّق من سلامتها قبل التثبيت")
                     : (lang === "en"
                         ? "Web updates are delivered by the service worker"
                         : "تحديثات الويب تُسلَّم عبر Service Worker"))}
@@ -450,8 +450,8 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
             {isHostedWebBuild() && (
               <div className="p-2 bg-primary/10 border border-primary/30 rounded-lg text-primary text-[10px] font-bold">
                 {lang === "en"
-                  ? "Hosted web build — the Android APK runs the same studio fully offline from bundled assets."
-                  : "نسخة الويب المستضافة — تطبيق أندرويد يشغّل نفس الاستوديو دون إنترنت من ملفات مرفقة."}
+                  ? "Hosted web build — the Android app includes the same studio in one package."
+                  : "نسخة الويب المستضافة — تطبيق أندرويد يتضمن نفس الاستوديو في حزمة واحدة."}
               </div>
             )}
             <div className="flex justify-between items-center text-[10px]">

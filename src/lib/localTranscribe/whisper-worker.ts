@@ -22,7 +22,7 @@ const origin =
     : "";
 
 const wasm = env.backends.onnx.wasm;
-if (!wasm) throw new Error("Local speech runtime unavailable");
+if (!wasm) throw new Error("Speech transcription is currently unavailable");
 wasm.wasmPaths = "/wasm/transformers/";
 
 // Configure threads based on device concurrency (safe limit 1-2 for mobile/browser stability)

@@ -1,13 +1,13 @@
 import { useState, useEffect, useRef } from "react";
 import { 
   X, Sparkles, Image as ImageIcon, Lock, Unlock, Hash, Check, 
-  Copy, Share2, Film, Type, Music, Layers, Palette, Eye, AlertCircle, Loader2, Download 
+  Share2, Film, Type, Music, Loader2, Download 
 } from "lucide-react";
-import { useMedia, Clip, Caption, OverlayItem, AudioTrackItem } from "@/context/MediaContext";
-import { publishTemplate, generateTemplateShareUrl, exportTemplateToJson } from "@/services/templateService";
+import { useMedia } from "@/context/MediaContext";
+import { publishTemplate, exportTemplateToJson } from "@/services/templateService";
 import { PublishedTemplate, EditableProjectData } from "@/types/template";
 import { toast } from "sonner";
-import { t, isRTL, getLang } from "@/lib/i18n";
+import { isRTL } from "@/lib/i18n";
 
 interface Props {
   open: boolean;
@@ -16,9 +16,10 @@ interface Props {
   videoRef?: React.RefObject<HTMLVideoElement>;
   activeRatio?: number;
   embedded?: boolean;
+  onSaved?: (template: PublishedTemplate) => void;
 }
 
-export default function PublishTemplateDialog({ open, onClose, previewRef, videoRef, activeRatio = 0, embedded = false }: Props) {
+export default function PublishTemplateDialog({ open, onClose, previewRef, videoRef, activeRatio = 0, embedded = false, onSaved }: Props) {
   const {
     projectName,
     clips = [],
@@ -50,14 +51,13 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
   // Publishing flow state
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishedTemplate, setPublishedTemplate] = useState<PublishedTemplate | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Initialize clip locks on open: default 1st video clip editable, others locked unless toggled
   useEffect(() => {
     if (open) {
-      setTitle(projectName || "My CapCut Template");
+      setTitle(projectName || "My Template");
       
       const initialClips: Record<string, boolean> = {};
       clips.forEach((c, idx) => {
@@ -238,22 +238,14 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
       );
 
       setPublishedTemplate(result.template);
-      toast.success(isRTL() ? "تم حفظ القالب على جهازك!" : "Template saved on your device!");
+      onSaved?.(result.template);
+      toast.success(isRTL() ? "تم حفظ القالب!" : "Template saved!");
     } catch (err: any) {
-      console.error("Publish template error:", err);
-      toast.error(err.message || (isRTL() ? "فشل نشر القالب" : "Failed to publish template"));
+      console.error("Save template error:", err);
+      toast.error(err.message || (isRTL() ? "فشل حفظ القالب" : "Failed to save template"));
     } finally {
       setIsPublishing(false);
     }
-  };
-
-  const handleCopyShareLink = () => {
-    if (!publishedTemplate) return;
-    const shareUrl = generateTemplateShareUrl(publishedTemplate.id);
-    navigator.clipboard.writeText(shareUrl);
-    setCopiedLink(true);
-    toast.success(isRTL() ? "تم نسخ الرابط المحلي (هذا الجهاز فقط)" : "Local link copied (this device only)");
-    setTimeout(() => setCopiedLink(false), 2500);
   };
 
   const handleExportTemplateFile = () => {
@@ -271,6 +263,27 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
     toast.success(isRTL() ? "تم تصدير ملف القالب" : "Template file exported");
   };
 
+  const handleShareTemplateFile = async () => {
+    if (!publishedTemplate) return;
+    const safeName = publishedTemplate.title.replace(/[^\w\u0600-\u06FF-]+/g, "-").slice(0, 40) || "template";
+    try {
+      const blob = new Blob([exportTemplateToJson(publishedTemplate)], { type: "application/json" });
+      const file = new File([blob], `vireon-template-${safeName}.json`, { type: "application/json" });
+      const nav = navigator as any;
+      if (nav.share && nav.canShare?.({ files: [file] })) {
+        await nav.share({
+          title: publishedTemplate.title,
+          text: isRTL() ? `قالب: ${publishedTemplate.title}` : `Template: ${publishedTemplate.title}`,
+          files: [file],
+        });
+        return;
+      }
+    } catch (err: any) {
+      if (err?.name === "AbortError") return;
+    }
+    handleExportTemplateFile();
+  };
+
   if (embedded) {
     return (
       <div className="w-full space-y-6 animate-in fade-in duration-200">
@@ -282,36 +295,32 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
             </div>
             <div>
               <h3 className="font-heading font-bold text-xl text-foreground">
-                {isRTL() ? "تم نشر القالب بنجاح! 🎉" : "Template Published Successfully! 🎉"}
+                {isRTL() ? "تم حفظ القالب بنجاح! 🎉" : "Template Saved Successfully! 🎉"}
               </h3>
-              <p className="text-xs text-muted-foreground mt-1">
-                {isRTL() ? "يمكن للمستخدمين الآن إنشاء مونتاج بسهولة باستخدام هذا القالب" : "Creators can now make montages effortlessly using your template"}
+              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto leading-relaxed">
+                {isRTL()
+                  ? "أضف القالب إلى مكتبتك. شارك ملف القالب مع أصدقائك ليستوردوه من صفحة القوالب ويستخدمونه مع وسائطهم."
+                  : "The template is now in your library. Share the template file so others can import it from Templates and use it with their own media."}
               </p>
             </div>
 
-            {/* Link Copy Box */}
-            <div className="p-4 bg-secondary/50 border border-border rounded-xl space-y-2 max-w-md mx-auto">
-              <span className="text-[11px] font-bold text-muted-foreground block text-start">
-                {isRTL() ? "رابط مشاركة محلي (يعمل على هذا الجهاز/المتصفح فقط — لنشره على أجهزة أخرى صدّر ملف JSON):" : "Local share link (works on this device/browser only — use Export JSON to move it to another device):"}
-              </span>
-              <div className="flex items-center gap-2">
-                <input
-                  readOnly
-                  value={generateTemplateShareUrl(publishedTemplate.id)}
-                  className="flex-1 bg-background border border-border rounded-lg px-3 py-2 text-xs font-mono text-foreground focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleCopyShareLink}
-                  className="px-3 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold flex items-center gap-1 shrink-0"
-                >
-                  {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  <span>{copiedLink ? (isRTL() ? "تم النسخ" : "Copied") : (isRTL() ? "نسخ" : "Copy")}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => void handleShareTemplateFile()}
+                className="px-5 py-2.5 rounded-xl gradient-primary text-primary-foreground font-bold text-xs flex items-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                {isRTL() ? "مشاركة ملف القالب" : "Share Template File"}
+              </button>
+              <button
+                type="button"
+                onClick={handleExportTemplateFile}
+                className="px-5 py-2.5 rounded-xl bg-primary/15 text-primary border border-primary/30 font-bold text-xs hover:bg-primary/25 flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {isRTL() ? "تصدير ملف القالب" : "Export Template File"}
+              </button>
               <button
                 type="button"
                 onClick={onClose}
@@ -488,12 +497,12 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
                 {isPublishing ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{isRTL() ? "جاري نشر القالب..." : "Publishing..."}</span>
+                    <span>{isRTL() ? "جاري حفظ القالب..." : "Saving..."}</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
-                    <span>{isRTL() ? "نشر القالب الآن" : "Publish Template Now"}</span>
+                    <span>{isRTL() ? "حفظ القالب" : "Save Template"}</span>
                   </>
                 )}
               </button>
@@ -515,10 +524,10 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
             </div>
             <div>
               <h2 className="font-heading font-bold text-base text-foreground">
-                {isRTL() ? "نشر كقالب احترافي (Publish as Template)" : "Publish as Template"}
+                {isRTL() ? "حفظ كقالب" : "Save as Template"}
               </h2>
               <p className="text-[11px] text-muted-foreground">
-                {isRTL() ? "شارك تصميمك ليتمكن الآخرون من استبدال الوسائط والنصوص فقط" : "Allow creators to reuse your media flow, effects & transitions"}
+                {isRTL() ? "احفظ تصميمك كقالب وأرسله للآخرين لاستخدامه مع وسائطهم" : "Save your edit as a template and share it for others to use with their media"}
               </p>
             </div>
           </div>
@@ -540,10 +549,12 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
               </div>
               <div>
                 <h3 className="font-heading font-bold text-xl text-foreground">
-                  {isRTL() ? "تم نشر القالب بنجاح! 🎉" : "Template Published Successfully! 🎉"}
+                  {isRTL() ? "تم حفظ القالب بنجاح! 🎉" : "Template Saved Successfully! 🎉"}
                 </h3>
-                <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                  {isRTL() ? "الحفظ محلي على هذا الجهاز فقط. الرابط يعمل على نفس المتصفح؛ لمشاركة القالب مع أصدقائك صدّر ملف JSON." : "Saved on this device only. The link works in this same browser; export a JSON file to share the template with others."}
+                <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto leading-relaxed">
+                  {isRTL()
+                    ? "أضف القالب إلى مكتبتك. شارك ملف القالب مع أصدقائك ليستوردوه من صفحة القوالب ويستخدمونه مع وسائطهم."
+                    : "The template is now in your library. Share the template file so others can import it from Templates and use it with their own media."}
                 </p>
               </div>
 
@@ -569,30 +580,17 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
                 </div>
               </div>
 
-              {/* Share URL Box */}
-              <div className="max-w-md mx-auto space-y-2">
-                <label className="text-xs font-semibold text-muted-foreground block text-start">
-                  {isRTL() ? "رابط محلي (على هذا الجهاز فقط):" : "Local link (this device only):"}
-                </label>
-                <div className="flex items-center gap-2 bg-secondary/60 p-2 rounded-xl border border-border">
-                  <input
-                    type="text"
-                    readOnly
-                    value={generateTemplateShareUrl(publishedTemplate.id)}
-                    className="bg-transparent text-xs text-foreground flex-1 outline-none px-2 font-mono truncate"
-                  />
-                  <button
-                    onClick={handleCopyShareLink}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg gradient-primary text-primary-foreground text-xs font-bold shrink-0"
-                  >
-                    {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedLink ? (isRTL() ? "تم النسخ" : "Copied") : (isRTL() ? "نسخ الرابط" : "Copy Link")}</span>
-                  </button>
-                </div>
-              </div>
-
               <div className="flex flex-wrap justify-center gap-3 pt-3">
                 <button
+                  type="button"
+                  onClick={() => void handleShareTemplateFile()}
+                  className="px-5 py-2.5 rounded-xl gradient-primary text-primary-foreground font-bold text-xs flex items-center gap-1.5"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  {isRTL() ? "مشاركة ملف القالب" : "Share Template File"}
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportTemplateFile}
                   className="px-5 py-2.5 rounded-xl bg-primary/15 text-primary border border-primary/30 font-bold text-xs hover:bg-primary/25 flex items-center gap-1.5"
                 >
@@ -600,6 +598,7 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
                   {isRTL() ? "تصدير ملف القالب" : "Export Template File"}
                 </button>
                 <button
+                  type="button"
                   onClick={onClose}
                   className="px-5 py-2.5 rounded-xl bg-secondary text-secondary-foreground font-bold text-xs hover:bg-secondary/80"
                 >
@@ -830,12 +829,12 @@ export default function PublishTemplateDialog({ open, onClose, previewRef, video
                   {isPublishing ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{isRTL() ? "جاري نشر القالب..." : "Publishing..."}</span>
+                      <span>{isRTL() ? "جاري حفظ القالب..." : "Saving..."}</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4" />
-                      <span>{isRTL() ? "نشر القالب الآن" : "Publish Template"}</span>
+                      <span>{isRTL() ? "حفظ القالب" : "Save Template"}</span>
                     </>
                   )}
                 </button>
