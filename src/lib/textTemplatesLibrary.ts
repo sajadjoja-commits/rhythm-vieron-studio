@@ -223,7 +223,8 @@ export function computeWordState(
   totalDuration: number,
   config?: WordAnimationConfig,
   word?: string,
-  allWords?: string[]
+  allWords?: string[],
+  wordTimings?: Array<{ start: number; end: number }>
 ): {
   isVisible: boolean;
   isActive: boolean;
@@ -256,6 +257,13 @@ export function computeWordState(
   const keywordColor = emphasisEnabled && isKeyword && colorMode ? config?.keywordColor : undefined;
   const keywordBg = emphasisEnabled && isKeyword && colorMode ? config?.keywordBg : undefined;
 
+  // Prefer real word timestamps when they line up with the word list; they stay
+  // accurate for uneven speech instead of assuming an equal stagger.
+  const timing =
+    wordTimings && wordTimings.length === totalWords && wordIndex >= 0 && wordIndex < wordTimings.length
+      ? wordTimings[wordIndex]
+      : null;
+
   if (!config || !config.enabled || totalWords <= 1) {
     const isActive = true;
     const highlightColor = keywordColor || config?.activeColor;
@@ -278,14 +286,25 @@ export function computeWordState(
     ? Math.max(0.05, totalDuration / Math.max(1, totalWords))
     : baseStagger;
   const wordDuration = config.duration || 0.25;
-  const wordStart = wordIndex * stagger;
+  const timingStart = timing ? Math.max(0, timing.start) : 0;
+  const timingEnd = timing ? Math.max(timingStart + 0.05, timing.end) : 0;
+  const wordStart = timing ? timingStart : wordIndex * stagger;
   const activeOnly = config.reveal === "active-only";
 
   if (activeOnly) {
-    const activeIndex = Math.min(
-      totalWords - 1,
-      Math.max(0, Math.floor(localTime / Math.max(0.01, stagger)))
-    );
+    let activeIndex: number;
+    if (wordTimings && wordTimings.length === totalWords) {
+      activeIndex = 0;
+      for (let i = 0; i < totalWords; i++) {
+        const t = wordTimings[i];
+        if (localTime >= t.start) activeIndex = i;
+      }
+    } else {
+      activeIndex = Math.min(
+        totalWords - 1,
+        Math.max(0, Math.floor(localTime / Math.max(0.01, stagger)))
+      );
+    }
     if (wordIndex !== activeIndex) {
       // Only the currently spoken word is visible in word-by-word mode.
       return {
@@ -347,9 +366,19 @@ export function computeWordState(
   const isEntering = elapsedSinceStart < wordDuration;
 
   // Active window (when the word is currently the spoken/highlighted focus)
-  const isCurrentlyActive =
-    elapsedSinceStart >= 0 &&
-    (wordIndex === totalWords - 1 || localTime < (wordIndex + 1) * stagger);
+  let isCurrentlyActive: boolean;
+  if (wordTimings && wordTimings.length === totalWords) {
+    const next = wordTimings[wordIndex + 1];
+    isCurrentlyActive =
+      elapsedSinceStart >= 0 &&
+      (wordIndex === totalWords - 1
+        ? localTime <= timingEnd + 0.15
+        : localTime < Math.max(timingEnd, next?.start ?? timingEnd));
+  } else {
+    isCurrentlyActive =
+      elapsedSinceStart >= 0 &&
+      (wordIndex === totalWords - 1 || localTime < (wordIndex + 1) * stagger);
+  }
 
   let opacity = 1;
   let scale = 1;
@@ -1538,10 +1567,13 @@ export function applyTemplateToCaption(
   // Templates have automatic built-in motion (entrance animation, word animation, character animation)
   // They do not force artificial timeline keyframes onto the caption.
   return {
+    ...caption,
     id: caption.id || `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     start: caption.start ?? 0,
     end: caption.end ?? (caption.start ? caption.start + duration : duration),
     text: caption.text || template.sampleTextAr,
+    // Keep real word timings so template word-animations follow the voice.
+    words: caption.words,
     font: template.typography.fontFamily,
     size: template.typography.fontSize,
     color: template.fill.color,

@@ -305,3 +305,74 @@ export function describeUnderstanding(
   }
   return `Analysed ${understanding.sampleCount} frame(s) from ${understanding.sourceCount} source(s): motion ${pct(understanding.avgMotion)}, brightness ${pct(understanding.avgBrightness)}, colour ${pct(understanding.avgColorfulness)}.`;
 }
+
+export interface UnderstandingSuggestion {
+  id: string;
+  ar: string;
+  en: string;
+}
+
+/**
+ * Turn measured footage metrics into concrete, honest editing suggestions for
+ * the pre-montage step. Every suggestion cites a measured value; nothing is
+ * suggested when analysis did not run.
+ */
+export function suggestFromUnderstanding(
+  understanding: DirectorUnderstanding | undefined
+): UnderstandingSuggestion[] {
+  if (!understanding?.analyzed) return [];
+  const out: UnderstandingSuggestion[] = [];
+  const motion = understanding.avgMotion;
+  const brightness = understanding.avgBrightness;
+  const colour = understanding.avgColorfulness;
+  const face = understanding.avgFaceScore;
+
+  if (typeof motion === "number") {
+    if (motion >= 0.42) {
+      out.push({
+        id: "energetic-cut",
+        ar: "الحركة عالية: القص على كل ضربة أو كل ضربتين يعطي إيقاعاً حماسياً.",
+        en: "High motion: cutting on every beat or every second beat suits an energetic rhythm.",
+      });
+    } else if (motion <= 0.18) {
+      out.push({
+        id: "calm-cut",
+        ar: "الحركة هادئة: لقطات أطول (كل 4 ضربات) وأسلوب سينمائي أنسب من القص السريع.",
+        en: "Calm motion: longer shots (every 4th beat) and a cinematic style fit better than rapid cuts.",
+      });
+    }
+  }
+  if (typeof brightness === "number" && brightness <= 0.34) {
+    out.push({
+      id: "low-brightness",
+      ar: "الإضاءة منخفضة: ارفع السطوع قليلاً قبل التصدير لوضوح المشاهد.",
+      en: "Low brightness: raise brightness slightly before export for clearer shots.",
+    });
+  }
+  if (typeof colour === "number" && colour >= 0.58) {
+    out.push({
+      id: "vivid-colour",
+      ar: "الألوان غنية: حافظ على التشبع الحالي وتجنّب فلاتر باهتة.",
+      en: "Vivid colour: keep the current saturation and avoid washed-out filters.",
+    });
+  }
+  if (typeof face === "number" && face >= 0.18) {
+    out.push({
+      id: "faces-present",
+      ar: "تظهر وجوه في الإطارات: اختر لقطات قريبة منها وثبّت النص بعيداً عن الوجه.",
+      en: "Faces appear in the frames: prefer close shots of them and keep text off the face area.",
+    });
+  }
+  const peak = understanding.energyPoints.reduce<AgentEnergyPoint | null>(
+    (best, p) => (!best || p.motion > best.motion ? p : best),
+    null
+  );
+  if (peak && peak.motion >= 0.25) {
+    out.push({
+      id: "hook-moment",
+      ar: `أقوى لحظة حركة عند ${peak.time.toFixed(1)} ثانية: ابدأ بها أو اجعلها ذروة المونتاج.`,
+      en: `Strongest motion moment at ${peak.time.toFixed(1)}s: open with it or use it as the montage peak.`,
+    });
+  }
+  return out;
+}

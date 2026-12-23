@@ -1,4 +1,4 @@
-# Release Signing — 1.1.11
+# Release Signing — 1.1.12
 
 The APK is signed with the project's own release keystore. Keep the keystore and
 its passwords safe: every future update for `com.vireon.ai` must be signed with
@@ -40,12 +40,12 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-21.0.12.8-hotspot'
 ```
 
 Check that the printed SHA-256 matches the fingerprint above, and that
-`versionName` is `1.1.11` / `versionCode` is `21`.
+`versionName` is `1.1.12` / `versionCode` is `22`.
 
 ## Upgrade note
 
 Earlier 1.1.9/1.1.10 APKs were debug-signed. Android refuses to install a build
 signed with a different key over them, so users of those builds must uninstall
-the old app once and install 1.1.11. From 1.1.11 onward, release-signed updates
+the old app once and install 1.1.12. From 1.1.12 onward, release-signed updates
 install in place. Store uploads can enable Play App Signing / store re-signing
 separately; the upload key above stays the same.

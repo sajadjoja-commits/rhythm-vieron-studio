@@ -14,6 +14,7 @@ export interface CachedCaptionSegment {
   end: number;
   text: string;
   rawText?: string;
+  words?: Array<{ word: string; start: number; end: number }>;
 }
 
 export interface CaptionCacheEntry {

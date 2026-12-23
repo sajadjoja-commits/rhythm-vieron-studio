@@ -1,8 +1,8 @@
-# Free Android Store Submission Guide — VIERON 1.1.11
+# Free Android Store Submission Guide — VIERON 1.1.12
 
 No paid developer account is required for any of the stores below except Google
 Play. Amazon, Samsung, Huawei and Aptoide are free to register and publish.
-All four accept a signed APK (`artifacts/VIERON-1.1.11.apk`).
+All four accept a signed APK (`artifacts/VIERON-1.1.12.apk`).
 
 > Store policies change over time and the final requirements are whatever the
 > console shows on submission day. Treat this as a practical checklist, not legal
@@ -16,7 +16,7 @@ All four accept a signed APK (`artifacts/VIERON-1.1.11.apk`).
 1. Register at https://developer.amazon.com/apps-and-games with an Amazon account
    (registration is free). Verify your developer identity/tax details in the
    console.
-2. **Add a New App** → Android → upload `VIERON-1.1.11.apk`.
+2. **Add a New App** → Android → upload `VIERON-1.1.12.apk`.
 3. Listing:
    - Title: `VIERON — Smart Video Editor` (EN) / `VIERON — محرر فيديو ذكي` (AR)
    - Short description (≤ 80 chars) and full description from `store-description-*.md`
@@ -34,7 +34,7 @@ All four accept a signed APK (`artifacts/VIERON-1.1.11.apk`).
 
 ### Samsung Galaxy Store (free Seller Portal)
 1. Register at https://seller.samsungapps.com (no sign-up or annual fee).
-2. **Add New Application** → upload `VIERON-1.1.11.apk`.
+2. **Add New Application** → upload `VIERON-1.1.12.apk`.
 3. Fill listing from `store-description-*.md`, upload icon 512×512, feature
    graphic 1024×500 and screenshots (Samsung asks for landscape or portrait phone
    screenshots; the 1080×1920 set works).
@@ -101,7 +101,7 @@ verification (and, for new personal accounts, a closed test with 12+ testers for
   - keep it for direct/GitHub distribution only and submit the store flavor.
   Keep the same `applicationId` and signing key so both channels upgrade cleanly.
 - **Signature change:** 1.1.9 and 1.1.10 were debug-signed. Users of those builds
-  must uninstall once before installing 1.1.11. Mention this in release notes
+  must uninstall once before installing 1.1.12. Mention this in release notes
   (already included) if you announce the store launch to existing testers.
 - **Media permissions:** the manifest requests Camera, Microphone, Photos/Videos/
   Audio, and legacy storage. All are optional at runtime; provide the permission
@@ -126,7 +126,7 @@ verification (and, for new personal accounts, a closed test with 12+ testers for
 - [ ] Privacy policy URL: host `privacy-policy.html` (replace placeholder email
       first)
 - [ ] Contact email: replace `support@vieron.app` with a real address
-- [ ] Signed APK: `artifacts/VIERON-1.1.11.apk`
+- [ ] Signed APK: `artifacts/VIERON-1.1.12.apk`
 - [ ] Certificate SHA-256: in `signing.md`
 
 ## 5. After publishing

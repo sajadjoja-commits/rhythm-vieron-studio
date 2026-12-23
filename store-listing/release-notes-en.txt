@@ -1,8 +1,8 @@
-VIERON 1.1.11
+VIERON 1.1.12
 
-• Templates tab is now your own template library: save any project as a template, reuse it with your own media, import/export templates as files, and share them.
-• Cleaner Arabic and English wording throughout the app; all tools and labels now describe what they actually do.
-• Smart Director verified end-to-end in the editor: real frame analysis builds beat-matched montages with filters, VFX, music and overlays.
-• Export and preview stay in sync for motion layers and overlays.
-• Projects screen: rename, duplicate, permanently delete and .vieron backup/restore.
-• New release signing key. If you installed 1.1.9 or 1.1.10, uninstall the old app once, then install 1.1.11; future updates install in place.
+• Stronger captions: three transcription quality levels (Fast / Balanced / Accurate), word-timed grouping into short phrases, improved Arabic punctuation and numbers, and better splitting of long text.
+• Caption animation now matches between preview and export: entrance motions (pop, slide, bounce, reveal, rotate), word highlighting and right-to-left text direction render identically in the exported video.
+• Ready-made graphics bundled with the app: subscribe button, like heart, alert bell, fire badge, new star burst, curved arrow, comment bubble, location pin and lower-third bar — added with one tap and shown in both preview and export.
+• Understand footage before cutting: an analysis button shows measured frame metrics (motion, brightness, colour, faces) with practical editing suggestions, and never invents results when frames cannot be read.
+• Video and overlay export fixes: consistent sizing for motion and image layers, horizontal/vertical flip and brightness honoured in preview and export, and the timeline add button fixed at the end of the video.
+• Smart Director improvements: picks the strongest moments inside each shot using motion and rhythm.

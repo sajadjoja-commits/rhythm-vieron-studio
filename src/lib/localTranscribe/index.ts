@@ -10,7 +10,9 @@
  */
 
 import { conditionAudioData, extractAudioFromUrlOrBlob } from "@/lib/captionAudioEngine";
-import { processRawSegments, ProcessedCaptionSegment } from "@/lib/captionTextProcessor";
+import { detectSilenceGaps, SilenceGap } from "@/lib/vadUtils";
+import { processRawSegments, processWordTimestamps } from "@/lib/captionTextProcessor";
+import { captionQualityCacheTag } from "./modelProfiles";
 import {
   computeAudioFingerprint,
   getCachedTranscript,
@@ -64,6 +66,7 @@ const pendingRequests = new Map<
     startTimeOffset: number;
     audioDuration: number;
     audioData: Float32Array;
+    silenceGaps: SilenceGap[];
     fingerprint: string;
     language?: string;
     preferredModel?: string;
@@ -96,12 +99,13 @@ function getWorker(): Worker {
       } else if (data.type === "complete") {
         pendingRequests.delete(data.id);
 
-        // Apply safe, non-destructive text post-processing and boundary alignment
-        const processed = processRawSegments(
-          data.segments,
-          [],
-          req.startTimeOffset
-        );
+        // Apply safe, non-destructive text post-processing and boundary alignment.
+        // Word timings (when the model produced them) drive natural grouping and
+        // are preserved for per-word highlighting; otherwise segment timing is used.
+        const processed =
+          data.words && data.words.length > 0
+            ? processWordTimestamps(data.words, req.silenceGaps, req.startTimeOffset)
+            : processRawSegments(data.segments, req.silenceGaps, req.startTimeOffset);
 
         const finalSegments: TranscribedSegment[] = processed.map((p) => ({
           id: p.id,
@@ -109,6 +113,7 @@ function getWorker(): Worker {
           end: p.end,
           text: p.text,
           rawText: p.rawText,
+          ...(p.words && p.words.length > 0 ? { words: p.words } : {}),
         }));
 
         // Cache the successful transcript securely with multi-dimensional fingerprint
@@ -123,13 +128,14 @@ function getWorker(): Worker {
             end: s.end,
             text: s.text,
             rawText: s.rawText,
+            ...(s.words && s.words.length > 0 ? { words: s.words } : {}),
           })),
         });
 
         req.resolve(finalSegments);
       } else if (data.type === "error") {
         pendingRequests.delete(data.id);
-        const err = new Error(data.error || "فشلت عملية استخراج وتفريغ الكلام محلياً");
+        const err = new Error(data.error || "فشلت عملية استخراج وتفريغ الكلام");
         (err as any).code = data.code;
         (err as any).technicalDetails = data.technicalDetails;
         req.reject(err);
@@ -139,7 +145,7 @@ function getWorker(): Worker {
     workerInstance.onerror = (err) => {
       console.error("[LocalTranscribe] Web Worker encountered fatal error:", err);
       for (const [, req] of pendingRequests.entries()) {
-        req.reject(new Error("Caption model is not available on this device."));
+        req.reject(new Error("أداة الكابشن غير متاحة حالياً."));
       }
       pendingRequests.clear();
       workerInstance?.terminate();
@@ -170,15 +176,17 @@ export async function transcribeLocally(
 
   let audioData: Float32Array;
   let audioDuration = 0;
+  let rawSilenceGaps: SilenceGap[] = [];
   const startTimeOffset = options.startTime || 0;
 
   if (source instanceof Float32Array) {
-    const { conditioned, rms, isSilent } = conditionAudioData(source, 16000);
+    const { conditioned, isSilent } = conditionAudioData(source, 16000);
     if (isSilent || conditioned.length === 0) {
       return [];
     }
     audioData = conditioned;
     audioDuration = audioData.length / 16000;
+    rawSilenceGaps = detectSilenceGaps(audioData, 16000);
   } else {
     const result = await extractAudioFromUrlOrBlob(source, {
       startSec: options.startTime,
@@ -197,14 +205,24 @@ export async function transcribeLocally(
 
     audioData = result.audioData;
     audioDuration = result.duration;
+    rawSilenceGaps = result.silenceGaps || [];
   }
+
+  // Silence gaps are measured from the start of the extracted audio slice; shift
+  // them onto the timeline alongside caption timestamps.
+  const silenceGaps: SilenceGap[] = rawSilenceGaps.map((g) => ({
+    start: Math.round((g.start + startTimeOffset) * 100) / 100,
+    end: Math.round((g.end + startTimeOffset) * 100) / 100,
+    mid: Math.round((g.mid + startTimeOffset) * 100) / 100,
+    duration: g.duration,
+  }));
 
   // 1. Verify Cache
   const fingerprint = computeAudioFingerprint(audioData, audioDuration, {
     startTime: options.startTime,
     endTime: options.endTime,
     language: options.language,
-    modelId: options.preferredModel || "local-whisper-tiny",
+    modelId: captionQualityCacheTag(options.preferredModel),
   });
 
   const cached = await getCachedTranscript(fingerprint);
@@ -212,13 +230,14 @@ export async function transcribeLocally(
     options.onProgress?.({
       phase: "post-processing",
       progress: 100,
-      message: "تم استرجاع الكابشن من الذاكرة المحلية بنجاح",
+      message: "تم استرجاع الكابشن بنجاح",
     });
     return cached.map((c) => ({
       id: `cap_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       start: c.start,
       end: c.end,
       text: c.text,
+      ...(c.words && c.words.length > 0 ? { words: c.words } : {}),
       rawText: c.rawText,
     }));
   }
@@ -243,6 +262,7 @@ export async function transcribeLocally(
       startTimeOffset,
       audioDuration,
       audioData,
+      silenceGaps,
       fingerprint,
       language: options.language,
       preferredModel: options.preferredModel,

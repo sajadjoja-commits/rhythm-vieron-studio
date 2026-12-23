@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useMedia } from "@/context/MediaContext";
 import { getLang } from "@/lib/i18n";
 import { MOTION_PRESETS, type MotionCategory } from "@/lib/motionGraphics";
+import { READY_MOTION_ASSETS, type ReadyMotionCategory } from "@/lib/motionAssets";
 import { analyzeTimelineEnergy, directMotion, type DirectorStyle } from "@/lib/motionDirector";
 import MotionGraphicCanvas from "./MotionGraphicCanvas";
 import { toast } from "sonner";
@@ -15,7 +16,8 @@ export default function MotionLibrary({ currentTime, selectedId, onSelect }: { c
   const en = getLang() === "en";
   const [script, setScript] = useState("");
   const [style, setStyle] = useState<DirectorStyle>("auto");
-  const [category, setCategory] = useState<MotionCategory>("text");
+  const [category, setCategory] = useState<MotionCategory | "ready">("text");
+  const [readyCategory, setReadyCategory] = useState<ReadyMotionCategory>("badge");
   const [progress, setProgress] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -57,13 +59,65 @@ export default function MotionLibrary({ currentTime, selectedId, onSelect }: { c
         {progress !== null && <Button variant="outline" size="icon" onClick={() => abortRef.current?.abort()} aria-label={en ? "Cancel" : "إلغاء"}><X className="w-4 h-4" /></Button>}
       </div>
     </div>
-    <div className="flex gap-1 flex-wrap" role="tablist" aria-label={en ? "Motion category" : "نوع الموشن"}>{categories.map(c => <Button key={c.id} role="tab" aria-selected={category === c.id} variant={category === c.id ? "default" : "ghost"} size="sm" className="text-xs px-2" onClick={() => setCategory(c.id)}>{c.label}</Button>)}</div>
-    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{MOTION_PRESETS.filter(p => p.category === category).map(p => <Button key={p.id} variant="outline" className="h-auto min-h-14 text-xs justify-start whitespace-normal gap-2" disabled={!totalDuration} onClick={() => {
+    <div className="flex gap-1 flex-wrap" role="tablist" aria-label={en ? "Motion category" : "نوع الموشن"}>{categories.map(c => <Button key={c.id} role="tab" aria-selected={category === c.id} variant={category === c.id ? "default" : "ghost"} size="sm" className="text-xs px-2" onClick={() => setCategory(c.id)}>{c.label}</Button>)}<Button role="tab" aria-selected={category === "ready"} variant={category === "ready" ? "default" : "ghost"} size="sm" className="text-xs px-2" onClick={() => setCategory("ready")}>{en ? "Ready assets" : "أصول جاهزة"}</Button></div>
+    {category === "ready" ? <div className="space-y-2">
+      <div className="flex gap-1 flex-wrap" role="tablist" aria-label={en ? "Ready asset category" : "نوع الأصل الجاهز"}>
+        {([
+          { id: "badge" as const, label: en ? "Badges" : "شارات" },
+          { id: "shape" as const, label: en ? "Shapes" : "أشكال" },
+          { id: "frame" as const, label: en ? "Frames" : "إطارات" },
+        ]).map((c) => (
+          <Button key={c.id} role="tab" aria-selected={readyCategory === c.id} variant={readyCategory === c.id ? "secondary" : "ghost"} size="sm" className="text-[11px] h-7 px-2" onClick={() => setReadyCategory(c.id)}>{c.label}</Button>
+        ))}
+      </div>
+      <p className="text-[10px] text-muted-foreground">{en ? "Bundled ready-made graphics — tap to add as an overlay on the timeline." : "رسومات جاهزة مرفقة مع التطبيق — اضغط لإضافتها كطبقة على الخط الزمني."}</p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {READY_MOTION_ASSETS.filter((a) => a.category === readyCategory).map((asset) => (
+          <Button
+            key={asset.id}
+            variant="outline"
+            aria-label={en ? asset.nameEn : asset.name}
+            title={en ? asset.nameEn : asset.name}
+            className="h-auto min-h-24 p-2 flex flex-col items-center justify-center gap-1.5 bg-secondary/20"
+            disabled={!totalDuration}
+            onClick={() => {
+              const start = Math.min(currentTime, Math.max(0, totalDuration - 0.1));
+              const id = `motion-${crypto.randomUUID()}`;
+              const scale = Math.min(1, 180 / Math.max(asset.width, asset.height));
+              setOverlays((prev) => [
+                ...prev,
+                {
+                  id,
+                  type: "image",
+                  url: asset.url,
+                  name: en ? asset.nameEn : asset.name,
+                  start,
+                  end: Math.min(totalDuration, start + asset.defaultDuration),
+                  x: 50,
+                  y: 50,
+                  scale: 1,
+                  width: Math.round(asset.width * scale),
+                  height: Math.round(asset.height * scale),
+                  opacity: 1,
+                  rotation: 0,
+                  blend: "normal",
+                  brightness: 1,
+                },
+              ]);
+              onSelect(id);
+            }}
+          >
+            <img src={asset.url} alt="" className="max-h-16 max-w-full object-contain pointer-events-none" draggable={false} />
+            <span className="text-[10px] leading-tight text-center">{en ? asset.nameEn : asset.name}</span>
+          </Button>
+        ))}
+      </div>
+    </div> : <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{MOTION_PRESETS.filter(p => p.category === category).map(p => <Button key={p.id} variant="outline" className="h-auto min-h-14 text-xs justify-start whitespace-normal gap-2" disabled={!totalDuration} onClick={() => {
       const start = Math.min(currentTime, Math.max(0, totalDuration - 0.1));
       const id = `motion-${crypto.randomUUID()}`;
       setOverlays(prev => [...prev, { id, type: "motion", url: "", name: en ? p.nameEn : p.name, motion: { preset: p.id, ...p.defaults }, start, end: Math.min(totalDuration, start + p.defaultDuration), x: 50, y: 50, scale: 1, opacity: 1, rotation: 0, blend: "normal" }]);
       onSelect(id);
-    }}><Plus className="w-3 h-3 shrink-0" />{en ? p.nameEn : p.name}</Button>)}</div>
+    }}><Plus className="w-3 h-3 shrink-0" />{en ? p.nameEn : p.name}</Button>)}</div>}
     {selected?.motion && <div className="space-y-3 border-t border-border pt-3">
       <div className="flex justify-center overflow-hidden bg-secondary/30 rounded-md"><MotionGraphicCanvas overlay={selected} currentTime={Math.max(selected.start + 0.8, Math.min(currentTime, selected.end - 0.1))} /></div>
       <label className="block text-xs">{en ? "Text" : "النص"}<Input value={selected.motion.text ?? ""} onChange={e => updateOverlay(selected.id, { motion: { ...selected.motion, preset: selected.motion?.preset ?? "pop-title", text: e.target.value } })} /></label>

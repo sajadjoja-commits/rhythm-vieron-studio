@@ -24,6 +24,23 @@ import {
   getWordFontScale,
 } from "@/lib/textTemplatesLibrary";
 import { analyzeCaptionKeywords } from "@/lib/captionKeywords";
+import {
+  CAPTION_QUALITY_PROFILES,
+  CaptionQualityId,
+  DEFAULT_CAPTION_QUALITY,
+  isCaptionQualityId,
+  resolveCaptionProfile,
+} from "@/lib/localTranscribe/modelProfiles";
+
+const CAPTION_QUALITY_KEY = "rv_caption_quality";
+const readCaptionQuality = (): CaptionQualityId => {
+  try {
+    const saved = localStorage.getItem(CAPTION_QUALITY_KEY);
+    return isCaptionQualityId(saved) ? saved : DEFAULT_CAPTION_QUALITY;
+  } catch {
+    return DEFAULT_CAPTION_QUALITY;
+  }
+};
 
 
 interface Props {
@@ -274,342 +291,22 @@ const MOTION_PRESET_TEMPLATES = [
 
 const TEMPLATE_CATEGORIES = [
   { id: "all", labelAr: "الكل 🌟", labelEn: "All 🌟" },
-  { id: "viral", labelAr: "رائج وفيرال 🔥", labelEn: "Viral 🔥" },
-  { id: "reels", labelAr: "ريلز وشورتس 📱", labelEn: "Reels & Shorts 📱" },
-  { id: "minimal", labelAr: "مينيمال وترجمة ✨", labelEn: "Minimal & Subs ✨" },
+  { id: "viral", labelAr: "رائج 🔥", labelEn: "Viral 🔥" },
+  { id: "reels", labelAr: "ريلز 📱", labelEn: "Reels 📱" },
+  { id: "minimal", labelAr: "مينيمال ✨", labelEn: "Minimal ✨" },
   { id: "cinematic", labelAr: "سينمائي 🎬", labelEn: "Cinematic 🎬" },
-  { id: "music", labelAr: "موسيقى وإيقاع 🎵", labelEn: "Music & Rhythm 🎵" },
-  { id: "gaming", labelAr: "ألعاب وميمز 🎮", labelEn: "Gaming & Meme 🎮" },
+  { id: "music", labelAr: "موسيقى 🎵", labelEn: "Music 🎵" },
+  { id: "gaming", labelAr: "ألعاب 🎮", labelEn: "Gaming 🎮" },
+  { id: "meme", labelAr: "ميمز 😂", labelEn: "Meme 😂" },
   { id: "podcast", labelAr: "بودكاست 🎙️", labelEn: "Podcast 🎙️" },
-  { id: "news", labelAr: "أخبار ورياضة 🔴", labelEn: "News & Sports 🔴" },
-  { id: "neon", labelAr: "نيون و 3D ⚡", labelEn: "Neon & 3D ⚡" },
-  { id: "social", labelAr: "شبكات تواصل 📱", labelEn: "Social 📱" },
-  { id: "custom", labelAr: "قوالبي المخصصة ⭐", labelEn: "My Presets ⭐" },
-];
-
-const TEMPLATES: CaptionTemplate[] = [
-  // Social Media
-  {
-    id: "yt-subscribe",
-    name: "يوتيوب اشتراك 🔴",
-    nameEn: "YouTube Subscribe 🔴",
-    category: "social",
-    font: "Cairo",
-    size: 20,
-    color: "#ffffff",
-    bg: "rgba(220, 38, 38, 0.95)",
-    animation: "bounce",
-    badgeIcon: "youtube",
-    bgRadius: 20,
-    strokeColor: "#7f1d1d",
-    strokeWidth: 1,
-    shadowColor: "rgba(220, 38, 38, 0.5)",
-    shadowBlur: 8,
-    sampleTextAr: "اشترك في القناة 🔔",
-    sampleTextEn: "SUBSCRIBE NOW 🔔",
-  },
-  {
-    id: "insta-handle",
-    name: "انستغرام معرّف 📸",
-    nameEn: "Instagram Handle 📸",
-    category: "social",
-    font: "Outfit",
-    size: 19,
-    color: "#ffffff",
-    bg: "rgba(236,72,153,0.95)",
-    animation: "slide-up",
-    badgeIcon: "instagram",
-    bgRadius: 16,
-    shadowColor: "rgba(236,72,153,0.4)",
-    shadowBlur: 10,
-    sampleTextAr: "@username_official",
-    sampleTextEn: "@username_official",
-  },
-  {
-    id: "tiktok-tag",
-    name: "تيك توك ترند 🎵",
-    nameEn: "TikTok Trend 🎵",
-    category: "social",
-    font: "Archivo Black",
-    size: 22,
-    color: "#22d3ee",
-    bg: "rgba(0, 0, 0, 0.85)",
-    animation: "glitch",
-    badgeIcon: "fire",
-    strokeColor: "#ec4899",
-    strokeWidth: 2,
-    shadowColor: "rgba(34, 211, 238, 0.6)",
-    shadowBlur: 12,
-    bgRadius: 12,
-    sampleTextAr: "#ترند_تيك_توك 🔥",
-    sampleTextEn: "#TikTokTrend 🔥",
-  },
-  {
-    id: "breaking-news",
-    name: "خبر عاجل 📺",
-    nameEn: "Breaking News 📺",
-    category: "social",
-    font: "Almarai",
-    size: 22,
-    color: "#ffffff",
-    bg: "rgba(185, 28, 28, 0.95)",
-    animation: "shatter-pop",
-    badgeIcon: "news",
-    bgRadius: 4,
-    strokeColor: "#ffffff",
-    strokeWidth: 1,
-    shadowColor: "rgba(0,0,0,0.8)",
-    shadowBlur: 6,
-    sampleTextAr: "خبر عاجل | تفاصيل جديدة",
-    sampleTextEn: "BREAKING NEWS | Live Updates",
-  },
-  {
-    id: "location-tag",
-    name: "الموقع الجغرافي 📍",
-    nameEn: "Location Badge 📍",
-    category: "social",
-    font: "Tajawal",
-    size: 18,
-    color: "#e0f2fe",
-    bg: "rgba(15, 23, 42, 0.9)",
-    animation: "pop",
-    badgeIcon: "location",
-    bgRadius: 24,
-    shadowColor: "rgba(56, 189, 248, 0.4)",
-    shadowBlur: 8,
-    sampleTextAr: "دبي، الإمارات 🇦🇪",
-    sampleTextEn: "Dubai, UAE 🇦🇪",
-  },
-  {
-    id: "neon",
-    name: "نيون توهج",
-    nameEn: "Neon Glow",
-    font: "Bebas Neue",
-    size: 26,
-    color: "#fde047",
-    bg: "rgba(0,0,0,0.85)",
-    animation: "pop",
-  },
-  {
-    id: "vhs-glitch",
-    name: "جليتش ريترو 📼",
-    nameEn: "VHS Glitch 📼",
-    font: "JetBrains Mono",
-    size: 20,
-    color: "#22d3ee",
-    bg: "rgba(0,0,0,0.85)",
-    animation: "glitch",
-  },
-  {
-    id: "tiktok",
-    name: "تيك توك",
-    nameEn: "TikTok",
-    font: "Archivo Black",
-    size: 22,
-    color: "#ffffff",
-    bg: "rgba(0,0,0,0.0)",
-    animation: "slide-up",
-  },
-  {
-    id: "dreamy-blur",
-    name: "تمويه حالم 🌸",
-    nameEn: "Dreamy Blur 🌸",
-    font: "Outfit",
-    size: 22,
-    color: "#ffffff",
-    bg: "rgba(168,85,247,0.3)",
-    animation: "blur-in",
-  },
-  {
-    id: "elegant",
-    name: "أنيق سينمائي",
-    nameEn: "Elegant Cine",
-    font: "Syne",
-    size: 20,
-    color: "#ffffff",
-    bg: "rgba(59,130,246,0.85)",
-    animation: "fade",
-  },
-  {
-    id: "cinematic-zoom",
-    name: "سينمائي زووم 🎬",
-    nameEn: "Cinematic Zoom 🎬",
-    font: "Playfair Display",
-    size: 24,
-    color: "#ffffff",
-    bg: "rgba(0,0,0,0.0)",
-    animation: "zoom-fade",
-  },
-  {
-    id: "bold-red",
-    name: "أحمر جريء",
-    nameEn: "Bold Red",
-    font: "Archivo Black",
-    size: 24,
-    color: "#ffffff",
-    bg: "rgba(239,68,68,0.9)",
-    animation: "pop",
-  },
-  {
-    id: "subtitle",
-    name: "ترجمة كلاسيكية",
-    nameEn: "Classic Subtitle",
-    font: "Cairo",
-    size: 16,
-    color: "#ffffff",
-    bg: "rgba(0,0,0,0.7)",
-    animation: "fade",
-  },
-  {
-    id: "retro-vhs",
-    name: "ريترو VHS",
-    nameEn: "Retro VHS",
-    font: "JetBrains Mono",
-    size: 17,
-    color: "#22d3ee",
-    bg: "rgba(15,23,42,0.85)",
-    animation: "typewriter",
-  },
-  {
-    id: "outline-yellow",
-    name: "محدد بالأصفر",
-    nameEn: "Yellow Outline",
-    font: "Fredoka",
-    size: 23,
-    color: "#facc15",
-    bg: "rgba(0,0,0,0.8)",
-    animation: "pop",
-  },
-  {
-    id: "royal-gold",
-    name: "ذهبي ملكي",
-    nameEn: "Royal Gold",
-    font: "Cairo",
-    size: 21,
-    color: "#fbbf24",
-    bg: "rgba(45,0,0,0.75)",
-    animation: "fade",
-  },
-  {
-    id: "sweet-pink",
-    name: "وردي ناعم",
-    nameEn: "Sweet Pink",
-    font: "Sacramento",
-    size: 28,
-    color: "#f472b6",
-    bg: "rgba(24,24,27,0.7)",
-    animation: "pop",
-  },
-  {
-    id: "outline-emerald",
-    name: "زمردي محدد",
-    nameEn: "Emerald Outline",
-    font: "Outfit",
-    size: 22,
-    color: "#10b981",
-    bg: "rgba(0,0,0,0.85)",
-    animation: "slide-up",
-  },
-  {
-    id: "arabian-vibes",
-    name: "سحر الشرقي ✨",
-    nameEn: "Arabian Vibes ✨",
-    font: "Vibes",
-    size: 28,
-    color: "#fbbf24",
-    bg: "rgba(88,28,135,0.7)",
-    animation: "swing-in",
-  },
-  {
-    id: "playful-marhey",
-    name: "مرح كرتوني 🎈",
-    nameEn: "Playful Marhey 🎈",
-    font: "Marhey",
-    size: 25,
-    color: "#ffffff",
-    bg: "rgba(249,115,22,0.85)",
-    animation: "elastic-drop",
-  },
-  {
-    id: "modern-alexandria",
-    name: "أليكس المودرن 💎",
-    nameEn: "Modern Alex 💎",
-    font: "Alexandria",
-    size: 21,
-    color: "#22d3ee",
-    bg: "rgba(15,23,42,0.9)",
-    animation: "reveal-left",
-  },
-  {
-    id: "corporate-ibm",
-    name: "احترافي متميز 👔",
-    nameEn: "Professional IBM 👔",
-    font: "IBM Plex Sans Arabic",
-    size: 20,
-    color: "#ffffff",
-    bg: "rgba(30,58,138,0.85)",
-    animation: "reveal-right",
-  },
-  {
-    id: "cyber-glow",
-    name: "سايبر نيون ⚡",
-    nameEn: "Cyber Glow ⚡",
-    font: "Space Grotesk",
-    size: 24,
-    color: "#22d3ee",
-    bg: "rgba(6,182,212,0.25)",
-    animation: "neon-flicker",
-  },
-  {
-    id: "gradient-sunset",
-    name: "غروب الشمس 🌅",
-    nameEn: "Sunset Glow 🌅",
-    font: "Tajawal",
-    size: 23,
-    color: "#f97316",
-    bg: "rgba(124,45,18,0.75)",
-    animation: "wave-bounce",
-  },
-  {
-    id: "bold-journal",
-    name: "عنوان جريء 📰",
-    nameEn: "Bold Header 📰",
-    font: "Archivo Black",
-    size: 25,
-    color: "#ffffff",
-    bg: "rgba(0,0,0,0.95)",
-    animation: "shatter-pop",
-  },
-  {
-    id: "cinema-gold",
-    name: "سينما ذهبية 🏆",
-    nameEn: "Cinema Gold 🏆",
-    font: "Cinzel",
-    size: 22,
-    color: "#f59e0b",
-    bg: "rgba(0,0,0,0.8)",
-    animation: "curtain-reveal",
-  },
-  {
-    id: "comic-pop",
-    name: "كوميكس حركي 💥",
-    nameEn: "Comic Pop 💥",
-    font: "Fredoka",
-    size: 26,
-    color: "#fde047",
-    bg: "rgba(220,38,38,0.9)",
-    animation: "3d-flip",
-  },
-  {
-    id: "minimal-glass",
-    name: "زجاجي ناعم 💎",
-    nameEn: "Minimal Glass 💎",
-    font: "Outfit",
-    size: 21,
-    color: "#ffffff",
-    bg: "rgba(255,255,255,0.2)",
-    animation: "fade",
-  }
+  { id: "news", labelAr: "أخبار 🔴", labelEn: "News 🔴" },
+  { id: "sports", labelAr: "رياضة ⚽", labelEn: "Sports ⚽" },
+  { id: "neon", labelAr: "نيون ⚡", labelEn: "Neon ⚡" },
+  { id: "3d", labelAr: "ثلاثي الأبعاد 🧊", labelEn: "3D 🧊" },
+  { id: "glitch", labelAr: "جليتش 📺", labelEn: "Glitch 📺" },
+  { id: "retro", labelAr: "ريترو 🕹️", labelEn: "Retro 🕹️" },
+  { id: "social", labelAr: "تواصل اجتماعي 📲", labelEn: "Social 📲" },
+  { id: "custom", labelAr: "قوالبي ⭐", labelEn: "My Presets ⭐" },
 ];
 
 const STICKER_CATEGORIES = [
@@ -681,7 +378,8 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
   const [extractProgress, setExtractProgress] = useState(0);
   const [extractMsg, setExtractMsg] = useState("");
   const [extractError, setExtractError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"templates" | "stickers" | "style" | "list">("templates");
+  const [captionQuality, setCaptionQuality] = useState<CaptionQualityId>(() => readCaptionQuality());
+  const [tab, setTab] = useState<"templates" | "motion" | "stickers" | "style" | "list">("templates");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [stickerCategory, setStickerCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -898,6 +596,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
     try {
       const mergedItems = await captionService.transcribe(targetSource, {
         language: captionStyle.language,
+        preferredModel: captionQuality,
         startTime: resolved?.start || 0,
         endTime: resolved ? resolved.start + resolved.duration : undefined,
         onProgress: (p) => {
@@ -922,6 +621,9 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         end: Math.min(totalDuration || c.end, Number(c.end) || 0),
         text: String(c.text || "").trim(),
         confidence: 0.95,
+        words: c.words && c.words.length > 0
+          ? c.words.map((w) => ({ word: w.word, start: w.start, end: w.end }))
+          : undefined,
         animation: captionStyle.animation,
         wordAnimation: captionStyle.wordAnimation ? { ...captionStyle.wordAnimation } : undefined,
         characterAnimation: captionStyle.characterAnimation ? { ...captionStyle.characterAnimation } : undefined,
@@ -990,11 +692,25 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         startTime: start,
         endTime: end,
         language: captionStyle.language,
+        preferredModel: captionQuality,
       });
 
       if (items && items.length > 0) {
         const newText = items.map((i: any) => i.text).join(" ").trim();
-        updateCap(capId, { text: newText, confidence: 0.95 });
+        const words = items.flatMap((i: any) => (i.words && i.words.length > 0 ? i.words : []));
+        updateCap(capId, {
+          text: newText,
+          confidence: 0.95,
+          ...(words.length > 0
+            ? {
+                words: words.map((w: any) => ({
+                  word: String(w.word || ""),
+                  start: Number(w.start) || start,
+                  end: Number(w.end) || start + 0.2,
+                })),
+              }
+            : {}),
+        });
         playSfx("success");
         toast.success(en ? "Segment re-transcribed successfully!" : "تمت إعادة استخراج المقطع بنجاح!");
       } else {
@@ -1285,18 +1001,6 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
     return matchesCategory && matchesSearch;
   });
 
-  const filteredTemplates = TEMPLATES.filter((t) => {
-    const matchesCategory = selectedCategory === "all" || t.category === selectedCategory;
-    const query = searchQuery.trim().toLowerCase();
-    const matchesSearch = !query ||
-      t.name.toLowerCase().includes(query) ||
-      (t.nameEn && t.nameEn.toLowerCase().includes(query)) ||
-      (t.sampleTextAr && t.sampleTextAr.toLowerCase().includes(query)) ||
-      (t.sampleTextEn && t.sampleTextEn.toLowerCase().includes(query)) ||
-      t.font.toLowerCase().includes(query);
-    return matchesCategory && matchesSearch;
-  });
-
   return (
     <DraggableLibrarySheet
       id="caption-panel-root"
@@ -1402,6 +1106,45 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
           />
         </div>
       )}
+
+      {/* Caption transcription quality: three real local configurations */}
+      <div className="mb-2.5 space-y-1" data-caption-quality>
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[10px] font-bold text-muted-foreground">
+            {en ? "Transcription quality" : "جودة تفريغ الكلام"}
+          </span>
+          <span className="text-[9px] text-muted-foreground/80 truncate">
+            {en
+              ? resolveCaptionProfile(captionQuality).hintEn
+              : resolveCaptionProfile(captionQuality).hintAr}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-1 bg-secondary/50 p-1 rounded-xl">
+          {CAPTION_QUALITY_PROFILES.map((profile) => {
+            const selected = captionQuality === profile.id;
+            return (
+              <button
+                key={profile.id}
+                type="button"
+                onClick={() => {
+                  setCaptionQuality(profile.id);
+                  try {
+                    localStorage.setItem(CAPTION_QUALITY_KEY, profile.id);
+                  } catch {}
+                }}
+                className={`py-1.5 rounded-lg text-[11px] font-bold transition-all ${
+                  selected
+                    ? "gradient-primary text-primary-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                title={en ? profile.hintEn : profile.hintAr}
+              >
+                {en ? profile.labelEn : profile.labelAr}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {tab === "templates" && (
         <div className="space-y-3">

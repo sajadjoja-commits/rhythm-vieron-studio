@@ -1,30 +1,23 @@
 import { useRef, useState, useCallback, memo, useEffect } from "react";
 import { useMedia, CaptionAnimation, interpolateKeyframes } from "@/context/MediaContext";
-import { X, FlipHorizontal, FlipVertical, RotateCw, Maximize2, WrapText, Youtube, Instagram, Sparkles, MapPin, AlertTriangle, Quote, Bell, Flame, CheckCircle2, Radio, Tv, Hash, Bookmark, Award, Star } from "lucide-react";
+import { X, RotateCw } from "lucide-react";
 import { snapPreviewTransform } from "@/lib/timelineSnap";
 import { computeWordState, computeCharacterReveal } from "@/lib/textTemplatesLibrary";
 import { hasMask, maskDataUrl, getEffectiveMask } from "@/lib/maskEngine";
+import { computeCaptionAnimation, captionAnimationPreviewStyle } from "@/lib/captionAnimation";
+import { getCaptionBadgeGlyph, isRtlCaptionLanguage } from "@/lib/captionVisuals";
 
-const renderBadgeIcon = (iconName?: string) => {
-  if (!iconName) return null;
-  const props = { className: "w-4 h-4 inline-block shrink-0" };
-  switch (iconName) {
-    case "youtube": return <Youtube {...props} className="w-4 h-4 text-red-500 fill-red-500/20" />;
-    case "instagram": return <Instagram {...props} className="w-4 h-4 text-pink-500" />;
-    case "sparkles": return <Sparkles {...props} className="w-4 h-4 text-amber-400 fill-amber-400/20" />;
-    case "location": return <MapPin {...props} className="w-4 h-4 text-cyan-400 fill-cyan-400/20" />;
-    case "alert": return <AlertTriangle {...props} className="w-4 h-4 text-amber-500 animate-pulse" />;
-    case "quote": return <Quote {...props} className="w-4 h-4 text-purple-400" />;
-    case "bell": return <Bell {...props} className="w-4 h-4 text-yellow-400 fill-yellow-400/20" />;
-    case "fire": return <Flame {...props} className="w-4 h-4 text-orange-500 fill-orange-500/20" />;
-    case "check": return <CheckCircle2 {...props} className="w-4 h-4 text-emerald-400" />;
-    case "news": return <Radio {...props} className="w-4 h-4 text-rose-500 animate-pulse" />;
-    case "tv": return <Tv {...props} className="w-4 h-4 text-indigo-400" />;
-    case "tag": return <Hash {...props} className="w-4 h-4 text-blue-400" />;
-    case "star": return <Star {...props} className="w-4 h-4 text-amber-300 fill-amber-300/30" />;
-    case "award": return <Award {...props} className="w-4 h-4 text-yellow-400" />;
-    default: return null;
-  }
+const renderBadgeGlyph = (iconName?: string) => {
+  const badge = getCaptionBadgeGlyph(iconName);
+  if (!badge) return null;
+  return (
+    <span
+      aria-hidden="true"
+      style={{ color: badge.color, lineHeight: 1, fontSize: "0.95em", display: "inline-block" }}
+    >
+      {badge.glyph}
+    </span>
+  );
 };
 
 interface Props {
@@ -473,6 +466,14 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
         const wordAnimation = active.wordAnimation ?? captionStyle.wordAnimation;
         const characterAnimation = active.characterAnimation ?? captionStyle.characterAnimation;
         const isSelected = selectedId === active.id;
+        const capDuration = Math.max(0.1, active.end - active.start);
+        const animState = computeCaptionAnimation(animation, localTime, capDuration);
+        const wordTokens = active.text.split(/\s+/).filter(Boolean);
+        const wordTimings =
+          active.words && active.words.length === wordTokens.length
+            ? active.words.map((w) => ({ start: w.start - active.start, end: w.end - active.start }))
+            : undefined;
+        const isRtl = isRtlCaptionLanguage(captionStyle.language);
 
         const masked = hasMask(active);
         const effMask = getEffectiveMask(active);
@@ -511,8 +512,15 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
               direction: "ltr",
             }}
           >
-            {/* Animation Wrapper: isolates animation transforms from position */}
-            <div className={`flex justify-center px-1 ${animClass(animation)}`} style={{ width: "max-content", minWidth: "max-content" }}>
+            {/* Animation Wrapper: shared timeline-driven entrance animation (identical in export) */}
+            <div
+              className="flex justify-center px-1"
+              style={{
+                width: "max-content",
+                minWidth: "max-content",
+                ...captionAnimationPreviewStyle(animState),
+              }}
+            >
               <div 
                 className="relative pointer-events-auto group"
                 style={{
@@ -535,7 +543,7 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                       if (e.key === "Enter") commitEdit(active.id, active.text);
                       if (e.key === "Escape") setEditingId(null);
                     }}
-                    dir={captionStyle.language === "ar" ? "rtl" : "ltr"}
+                    dir={isRtl ? "rtl" : "ltr"}
                     style={{
                       fontFamily: font,
                       fontSize: Math.min(size, 28),
@@ -555,7 +563,7 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                     onPointerDown={(e) => startDrag(e, active.id, xPercent, yPercent)}
                     onWheel={(e) => handleWheel(e, active.id, scale, rotation)}
                     onDoubleClick={() => beginEdit(active.id, active.text)}
-                    dir={captionStyle.language === "ar" ? "rtl" : "ltr"}
+                    dir={isRtl ? "rtl" : "ltr"}
                     style={{
                       fontFamily: font,
                       fontSize: Math.min(size, 28),
@@ -583,18 +591,19 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                     }}
                     className={`ring-0 transition-shadow flex items-center justify-center gap-1.5 active:cursor-grabbing ${isSelected ? "ring-2 ring-primary" : "group-hover:ring-2 group-hover:ring-primary/60"}`}
                   >
-                  {renderBadgeIcon(badgeIcon)}
+                  {renderBadgeGlyph(badgeIcon)}
                   {wordAnimation?.enabled ? (
                     <span className="inline-flex flex-nowrap items-center justify-center gap-x-1 gap-y-0.5" style={{ width: "max-content", minWidth: "max-content" }}>
-                      {active.text.split(/\s+/).filter(Boolean).map((word, wIdx, arr) => {
+                      {wordTokens.map((word, wIdx, arr) => {
                         const wState = computeWordState(
                           wIdx,
                           arr.length,
                           localTime,
-                          Math.max(0.1, active.end - active.start),
+                          capDuration,
                           wordAnimation,
                           word,
-                          arr
+                          arr,
+                          wordTimings
                         );
                         return (
                           <span
@@ -610,7 +619,6 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                               borderRadius: wState.highlightBg ? "6px" : undefined,
                               fontSize: `${wState.fontScale ?? 1}em`,
                               lineHeight: 1.1,
-                              transition: "transform 0.08s ease-out, opacity 0.08s ease-out, color 0.08s ease-out, font-size 0.08s ease-out",
                               whiteSpace: "pre",
                             }}
                           >

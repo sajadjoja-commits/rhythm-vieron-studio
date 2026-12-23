@@ -9,7 +9,9 @@ import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, 
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { AIToolsPanel } from "@/components/editor/AIToolsPanel";
+import { analyzeDirectorVideo, describeUnderstanding, suggestFromUnderstanding } from "@/services/agent/videoUnderstanding";
 import { runSmartBeatMontage } from "@/lib/autoMontage";
+import type { DirectorUnderstanding } from "@/services/agent/types";
 import { analyzeAudioTrack, type BeatAnalysisResult } from "@/lib/beatDetector";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
 import { SoundEffectLibrary } from "./SoundEffectLibrary";
@@ -258,6 +260,8 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   const [pendingCoverUrl, setPendingCoverUrl] = useState<string | null>(null);
   const [beatDurationPreset, setBeatDurationPreset] = useState<"auto" | "15" | "30" | "60" | "custom">("auto");
   const [customBeatDuration, setCustomBeatDuration] = useState<number>(30);
+  const [understanding, setUnderstanding] = useState<DirectorUnderstanding | null>(null);
+  const [understandingBusy, setUnderstandingBusy] = useState(false);
   const en = getLang() === "en";
 
   // Filter video and photo media for multi-media beat selection
@@ -583,6 +587,33 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
     updateAudioTrack(t.id, { beats: beatsOnTimeline, bpm: info.bpm });
 
     return { info, beatsOnTimeline, track: t };
+  };
+
+  // 0. Pre-montage understanding: measure real frames and explain what was seen
+  //    before cutting, with concrete suggestions from the measured values.
+  const onAnalyzeFootage = async () => {
+    const targets = targetMedia.length > 0 ? targetMedia : videoAndImageMedia;
+    if (targets.length === 0) {
+      toast.error(en ? "Add video or photos first" : "أضف فيديو أو صوراً أولاً");
+      return;
+    }
+    setUnderstandingBusy(true);
+    try {
+      const result = await analyzeDirectorVideo(targets, []);
+      setUnderstanding(result);
+      if (!result.analyzed) {
+        toast.error(
+          en
+            ? "The footage could not be analysed right now. Nothing was guessed."
+            : "تعذر تحليل الفيديو حالياً. لم يتم تخمين أي نتيجة."
+        );
+      }
+    } catch (e) {
+      console.error(e);
+      toast.error(en ? "Footage analysis failed" : "فشل تحليل الفيديو");
+    } finally {
+      setUnderstandingBusy(false);
+    }
   };
 
   // 1. Detect & Show Beats on Timeline ONLY (No cutting)
@@ -1592,6 +1623,51 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Pre-montage video understanding (measured frames, no guessing) */}
+            <div className="rounded-xl border border-border/50 bg-secondary/20 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-foreground">
+                  {en ? "Understand footage before cutting" : "افهم الفيديو قبل المونتاج"}
+                </p>
+                <button
+                  type="button"
+                  onClick={onAnalyzeFootage}
+                  disabled={understandingBusy || busy || videoAndImageMedia.length === 0}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/30 text-primary text-[10px] font-bold disabled:opacity-40"
+                >
+                  {understandingBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                  {understandingBusy
+                    ? en ? "Analyzing…" : "جارٍ التحليل…"
+                    : understanding?.analyzed
+                    ? en ? "Re-analyze" : "إعادة التحليل"
+                    : en ? "Analyze footage" : "تحليل الفيديو"}
+                </button>
+              </div>
+              {understanding && (
+                <div className="space-y-1.5">
+                  {understanding.analyzed ? (
+                    <>
+                      <p className="text-[10px] text-foreground/90 leading-relaxed">
+                        {describeUnderstanding(understanding, en ? "en" : "ar")}
+                      </p>
+                      {suggestFromUnderstanding(understanding).map((s) => (
+                        <p key={s.id} className="text-[10px] text-muted-foreground leading-snug flex gap-1.5">
+                          <span className="text-primary">•</span>
+                          <span>{en ? s.en : s.ar}</span>
+                        </p>
+                      ))}
+                    </>
+                  ) : (
+                    <p className="text-[10px] text-amber-400 leading-relaxed">
+                      {en
+                        ? "No frames could be read right now; no scores were invented."
+                        : "تعذر قراءة إطارات الفيديو حالياً؛ لم يتم اختراع أي نتائج."}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Action Buttons: Separate Beat Detection vs Auto-Cut */}

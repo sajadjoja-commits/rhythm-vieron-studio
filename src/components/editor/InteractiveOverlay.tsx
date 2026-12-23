@@ -258,7 +258,7 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
       style={{
         left: `${overlay.x}%`,
         top: `${overlay.y}%`,
-        transform: `translate(-50%, -50%) scale(${overlay.scale}) rotate(${overlay.rotation ?? 0}deg)`,
+        transform: `translate(-50%, -50%) scale(${overlay.scale}) rotate(${overlay.rotation ?? 0}deg) scaleX(${overlay.flipH ? -1 : 1}) scaleY(${overlay.flipV ? -1 : 1})`,
         opacity: overlay.opacity ?? 1,
         mixBlendMode: (overlay.blend as any) ?? "normal",
         filter: `brightness(${overlay.brightness ?? 1})`,

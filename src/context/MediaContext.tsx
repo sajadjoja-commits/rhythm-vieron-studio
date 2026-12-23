@@ -56,6 +56,8 @@ export interface Caption {
   start: number;
   end: number;
   text: string;
+  /** Word-level timing (absolute timeline seconds) aligned to whitespace tokens of `text`. */
+  words?: Array<{ word: string; start: number; end: number }>;
   confidence?: number;
   font?: string;
   size?: number;
@@ -493,8 +495,20 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   const [videoAudioFx, setVideoAudioFx] = useState<AudioFxType>("none");
   const [exportPreset, setExportPreset] = useState<ExportPreset>("full");
   const [captionStyle, setCaptionStyle] = useState<CaptionStyle>({
-    font: "Cairo", size: 22, color: "#ffffff", bg: "rgba(0,0,0,0.55)",
-    position: "bottom", language: "ar", animation: "fade",
+    font: "Cairo",
+    size: 22,
+    color: "#ffffff",
+    bg: "rgba(0, 0, 0, 0.62)",
+    position: "bottom",
+    language: "ar",
+    animation: "slide-up",
+    strokeColor: "#000000",
+    strokeWidth: 0,
+    shadowColor: "rgba(0, 0, 0, 0.85)",
+    shadowBlur: 6,
+    lineHeight: 1.35,
+    bgRadius: 12,
+    bgPadding: 8,
   });
 
   const hydratedRef = useRef(false);

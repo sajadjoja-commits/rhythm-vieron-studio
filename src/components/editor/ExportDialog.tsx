@@ -21,6 +21,12 @@ import { computeVfxState } from "@/lib/vfxEngine";
 import { computeWordState, computeCharacterReveal, getWordFontScale } from "@/lib/textTemplatesLibrary";
 import { analyzeCaptionKeywords } from "@/lib/captionKeywords";
 import {
+  computeCaptionAnimation,
+  applyCaptionAnimationToCanvas,
+  captionAnimationFilterCss,
+} from "@/lib/captionAnimation";
+import { getCaptionBadgeGlyph, isRtlCaptionLanguage, applyCaptionTextTransform } from "@/lib/captionVisuals";
+import {
   buildPreloadPlan,
   runWithConcurrency,
   cleanupPreloadedElements,
@@ -1049,7 +1055,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       rectW: number;
       rectH: number;
       radiusVal: number;
-      badgeIconPrefix: string;
+      badgeGlyph: string;
+      badgeColor: string;
+      rtl: boolean;
+      maxLineWidth: number;
+      badgeGlyphW: number;
+      badgeGap: number;
     }
     const captionLayoutCache = new Map<string, CachedCaptionLayout>();
 
@@ -1542,8 +1553,11 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const oOpacity = interpolateKeyframes(o, "opacity", oLocalTime, o.opacity ?? 1);
         if (o.type === "motion" && o.motion) {
           const base = motionBaseSize(o.motion);
-          const drawW = base.w / previewW * exportWidth * oScale;
-          const drawH = base.h / previewH * exportHeight * oScale;
+          // Uniform scale keeps the motion layer's aspect ratio intact even if
+          // the preview stage and the export preset differ slightly.
+          const fitScale = Math.min(scaleFactorX, scaleFactorY);
+          const drawW = base.w * fitScale * oScale;
+          const drawH = base.h * fitScale * oScale;
           ctx.save();
           ctx.translate(oX / 100 * exportWidth, oY / 100 * exportHeight);
           ctx.rotate(oRotation * Math.PI / 180);
@@ -1595,14 +1609,28 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             const rawW = el instanceof HTMLVideoElement ? el.videoWidth : (el as HTMLImageElement).naturalWidth || 200;
             const rawH = el instanceof HTMLVideoElement ? el.videoHeight : (el as HTMLImageElement).naturalHeight || 200;
 
-            // In preview, overlays are bounded by max-w-[200px] / max-h-[200px] in preview container space
+            // In preview, overlays are bounded by max-w-[200px] / max-h-[200px]
+            // in preview container space (explicit width/height are honored too).
             const maxDim = 200;
-            const ovScaleFactor = Math.min(1, maxDim / Math.max(rawW, rawH));
-            const previewBaseW = rawW * ovScaleFactor;
-            const previewBaseH = rawH * ovScaleFactor;
+            let previewBaseW = o.width ? o.width : rawW;
+            let previewBaseH = o.height ? o.height : rawH;
+            if (o.width && !o.height) {
+              previewBaseH = rawH * (o.width / rawW);
+            } else if (o.height && !o.width) {
+              previewBaseW = rawW * (o.height / rawH);
+            }
+            const fitFactor = Math.min(1, maxDim / Math.max(previewBaseW, previewBaseH));
+            previewBaseW *= fitFactor;
+            previewBaseH *= fitFactor;
 
-            const drawW = (previewBaseW / previewW) * exportWidth * oScale;
-            const drawH = (previewBaseH / previewH) * exportHeight * oScale;
+            const fitScale = Math.min(scaleFactorX, scaleFactorY);
+            const drawW = previewBaseW * fitScale * oScale;
+            const drawH = previewBaseH * fitScale * oScale;
+            if (o.brightness !== undefined && o.brightness !== 1) {
+              try {
+                ctx.filter = `brightness(${o.brightness})`;
+              } catch {}
+            }
 
             if (o.shadowBlur && o.shadowBlur > 0) {
               ctx.shadowColor = o.shadowColor || "rgba(0,0,0,0.5)";
@@ -1619,7 +1647,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             if (hasMask(o)) {
               const effMask = getEffectiveMask(o);
               const lw = Math.max(1, Math.round(drawW)), lh = Math.max(1, Math.round(drawH));
-              const pxRatio = drawW / previewBaseW;
+              const pxRatio = drawW / Math.max(1, previewBaseW);
               const featherPx = ((effMask?.maskFeather ?? o.maskFeather ?? 0)) * pxRatio;
               ctx.save();
               ctx.translate(-drawW / 2, -drawH / 2);
@@ -1658,11 +1686,10 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         }
       }
 
-      // Draw Active Captions (Subtitles with Keyframes & Multi-line Support)
+      // Draw Active Captions (Subtitles with Keyframes, Word Timing & Shared Entrance Animations)
       for (let ci = 0; ci < captions.length; ci++) {
         const activeCap = captions[ci];
         if (elapsed < activeCap.start || elapsed > activeCap.end) continue;
-        ctx.save();
         const capLocalTime = elapsed - activeCap.start;
 
         const font = activeCap.font ?? captionStyle.font ?? "Inter";
@@ -1683,27 +1710,50 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const badgeIcon = activeCap.badgeIcon ?? captionStyle.badgeIcon;
         const wordAnimation = activeCap.wordAnimation ?? captionStyle.wordAnimation;
         const characterAnimation = activeCap.characterAnimation ?? captionStyle.characterAnimation;
+        const animation = activeCap.animation ?? captionStyle.animation;
+        const isRtl = isRtlCaptionLanguage(captionStyle.language);
+
+        const capDuration = Math.max(0.1, activeCap.end - activeCap.start);
+        const animState = computeCaptionAnimation(animation, capLocalTime, capDuration);
+        const wordTokens = (activeCap.text || "").trim().split(/\s+/).filter(Boolean);
+        const wordTimings =
+          activeCap.words && activeCap.words.length === wordTokens.length
+            ? activeCap.words.map((w) => ({ start: w.start - activeCap.start, end: w.end - activeCap.start }))
+            : undefined;
 
         const scale = interpolateKeyframes(activeCap, "scale", capLocalTime, activeCap.scale ?? 1);
         const rotation = interpolateKeyframes(activeCap, "rotation", capLocalTime, activeCap.rotation ?? 0);
         const xPercent = interpolateKeyframes(activeCap, "xPercent", capLocalTime, activeCap.xPercent ?? 50);
-        const yPercent = interpolateKeyframes(activeCap, "yPercent", capLocalTime, activeCap.yPercent ?? (captionStyle.position === "top" ? 8 : captionStyle.position === "center" ? 50 : 88));
+        const yPercent = interpolateKeyframes(
+          activeCap,
+          "yPercent",
+          capLocalTime,
+          activeCap.yPercent ?? (captionStyle.position === "top" ? 8 : captionStyle.position === "center" ? 50 : 88)
+        );
         const opacity = interpolateKeyframes(activeCap, "opacity", capLocalTime, 1);
         const flipH = activeCap.flipH ?? false;
         const flipV = activeCap.flipV ?? false;
 
-        const cx = (xPercent / 100) * exportWidth;
-        const cy = (yPercent / 100) * exportHeight;
-
-        ctx.translate(cx, cy);
-        ctx.rotate((rotation * Math.PI) / 180);
-        ctx.scale((flipH ? -1 : 1) * scale, (flipV ? -1 : 1) * scale);
-        ctx.globalAlpha = opacity;
-
-        let layout = captionLayoutCache.get(activeCap.id);
+        const layoutKey = JSON.stringify({
+          text: activeCap.text,
+          isMultiLine: activeCap.isMultiLine,
+          font,
+          size,
+          bgPadding,
+          bgRadius,
+          letterSpacing,
+          lineHeightRatio,
+          textTransform,
+          badgeIcon,
+          exportWidth,
+          exportHeight,
+          scaleFactor,
+        });
+        let layout = captionLayoutCache.get(layoutKey);
         if (!layout) {
           const previewFontSize = Math.min(size, 28);
           const fontSize = previewFontSize * scaleFactor;
+          ctx.save();
           ctx.font = `bold ${fontSize}px ${font}, sans-serif`;
           ctx.textBaseline = "middle";
           ctx.textAlign = "center";
@@ -1717,7 +1767,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           let textLines: string[] = [];
           if (activeCap.isMultiLine) {
             const maxTextWidth = exportWidth * 0.75;
-            const paragraphs = rawText.split("\n");
+            const paragraphs = applyCaptionTextTransform(rawText, textTransform).split("\n");
             for (const para of paragraphs) {
               const words = para.split(" ");
               let currentLine = "";
@@ -1734,7 +1784,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             }
             if (textLines.length === 0) textLines = [""];
           } else {
-            textLines = rawText.split("\n");
+            textLines = applyCaptionTextTransform(rawText, textTransform).split("\n");
           }
 
           const paddingX = (bgPadding !== undefined ? bgPadding * 2 : 12) * scaleFactor;
@@ -1768,16 +1818,22 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
               if (w > maxLineWidth) maxLineWidth = w;
             }
           });
+          ctx.restore();
 
           const lineHeightPx = Math.max(fontSize, maxWordFontSize) * lineHeightRatio;
-
-          const badgeIconPrefix = badgeIcon ? `${badgeIcon} ` : "";
-          if (badgeIconPrefix && textLines.length > 0) {
-            const badgeWidth = ctx.measureText(badgeIconPrefix).width;
-            maxLineWidth += badgeWidth;
+          const badge = getCaptionBadgeGlyph(badgeIcon);
+          const badgeColor = badge?.color || "#ffffff";
+          const badgeGlyph = badge?.glyph || "";
+          const badgeGap = badgeGlyph ? 6 * scaleFactor : 0;
+          let badgeGlyphW = 0;
+          if (badgeGlyph) {
+            ctx.save();
+            ctx.font = `bold ${fontSize * 0.9}px ${font}, sans-serif`;
+            badgeGlyphW = ctx.measureText(badgeGlyph).width;
+            ctx.restore();
           }
-
-          const rectW = Math.max(16, maxLineWidth + paddingX * 2);
+          const badgeBlockW = badgeGlyph ? badgeGlyphW + badgeGap : 0;
+          const rectW = Math.max(16, maxLineWidth + badgeBlockW + paddingX * 2);
           const rectH = Math.max(16, textLines.length * lineHeightPx + paddingY * 2);
           const radiusVal = bgRadius * scaleFactor;
 
@@ -1790,9 +1846,14 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             rectW,
             rectH,
             radiusVal,
-            badgeIconPrefix,
+            badgeGlyph,
+            badgeColor,
+            rtl: isRtl,
+            maxLineWidth,
+            badgeGlyphW,
+            badgeGap,
           };
-          captionLayoutCache.set(activeCap.id, layout);
+          captionLayoutCache.set(layoutKey, layout);
         }
 
         const {
@@ -1802,13 +1863,23 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           rectW,
           rectH,
           radiusVal,
-          badgeIconPrefix,
+          badgeGlyph,
+          badgeColor,
+          badgeGlyphW,
+          badgeGap,
         } = layout;
+        const maxLineWidth = layout.maxLineWidth;
+        const badgeBlockW = badgeGlyph ? badgeGlyphW + badgeGap : 0;
+        const textCenterShift = isRtl ? -badgeBlockW / 2 : badgeBlockW / 2;
+        const badgeCenterX = isRtl
+          ? maxLineWidth / 2 + badgeGap + badgeGlyphW / 2
+          : -maxLineWidth / 2 - badgeGap - badgeGlyphW / 2;
 
         const drawCaptionContent = (targetCtx: CanvasRenderingContext2D, offsetX: number, offsetY: number) => {
           targetCtx.font = `bold ${fontSize}px ${font}, sans-serif`;
           targetCtx.textBaseline = "middle";
           targetCtx.textAlign = "center";
+          targetCtx.direction = isRtl ? "rtl" : "ltr";
           if ("letterSpacing" in targetCtx && letterSpacing) {
             try {
               (targetCtx as any).letterSpacing = `${letterSpacing * scaleFactor}px`;
@@ -1840,19 +1911,17 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           }
 
           const startY = offsetY - ((textLines.length - 1) * lineHeightPx) / 2;
-          const capDuration = Math.max(0.1, activeCap.end - activeCap.start);
+          const textOffsetX = offsetX + textCenterShift;
 
-          const formattedLines = textLines.map((line, idx) => {
-            let lineToRender = line;
-            if (idx === 0 && badgeIconPrefix) {
-              lineToRender = badgeIconPrefix + lineToRender;
-            }
-            return textTransform === "uppercase"
-              ? lineToRender.toUpperCase()
-              : textTransform === "lowercase"
-              ? lineToRender.toLowerCase()
-              : lineToRender;
-          });
+          if (badgeGlyph) {
+            targetCtx.save();
+            targetCtx.font = `bold ${fontSize * 0.9}px ${font}, sans-serif`;
+            targetCtx.fillStyle = badgeColor;
+            targetCtx.fillText(badgeGlyph, offsetX + badgeCenterX, startY);
+            targetCtx.restore();
+          }
+
+          const formattedLines = textLines.map((line) => applyCaptionTextTransform(line, textTransform));
           const wordsByLine = formattedLines.map((line) => line.split(/\s+/).filter(Boolean));
           const allWords = wordsByLine.flat();
           const totalWords = allWords.length;
@@ -1862,7 +1931,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             const currentLineY = startY + idx * lineHeightPx;
 
             if (wordAnimation?.enabled) {
-              // Word-level rendering matching CaptionOverlay (including smart keyword size/color)
+              // Word-level rendering matching CaptionOverlay (RTL order, real word
+              // timestamps and smart keyword size/color).
               const words = wordsByLine[idx];
               const spaceW = targetCtx.measureText(" ").width;
               const wordStates = words.map((word, wIdx) =>
@@ -1873,7 +1943,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
                   capDuration,
                   wordAnimation,
                   word,
-                  allWords
+                  allWords,
+                  wordTimings
                 )
               );
               const baseFont = targetCtx.font;
@@ -1883,13 +1954,14 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
                 return targetCtx.measureText(word).width;
               });
               targetCtx.font = baseFont;
-              const totalLineW = wordWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, words.length - 1) * spaceW;
-              let curX = offsetX - totalLineW / 2;
+              const totalLineW =
+                wordWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, words.length - 1) * spaceW;
+              let curX = isRtl ? textOffsetX + totalLineW / 2 : textOffsetX - totalLineW / 2;
 
               words.forEach((word, wIdx) => {
                 const wState = wordStates[wIdx];
                 const wW = wordWidths[wIdx];
-                const wordCenterX = curX + wW / 2;
+                const wordCenterX = isRtl ? curX - wW / 2 : curX + wW / 2;
 
                 if (wState.isVisible) {
                   const wordFontPx = fontSize * (wState.fontScale ?? 1);
@@ -1912,36 +1984,73 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
                         bgPad * 1.4
                       );
                     } else {
-                      targetCtx.rect(-wW / 2 - bgPad, -wordFontPx / 2 - bgPad * 0.4, wW + bgPad * 2, wordFontPx + bgPad * 0.8);
+                      targetCtx.rect(
+                        -wW / 2 - bgPad,
+                        -wordFontPx / 2 - bgPad * 0.4,
+                        wW + bgPad * 2,
+                        wordFontPx + bgPad * 0.8
+                      );
                     }
                     targetCtx.fill();
                   }
 
                   targetCtx.fillStyle = wState.highlightColor || color;
+                  targetCtx.shadowColor = shadowColor;
+                  targetCtx.shadowBlur = shadowBlur * scaleFactor;
+                  targetCtx.shadowOffsetX = shadowOffsetX * scaleFactor;
+                  targetCtx.shadowOffsetY = shadowOffsetY * scaleFactor;
                   if (strokeWidth > 0) {
+                    targetCtx.strokeStyle = strokeColor;
+                    targetCtx.lineWidth = strokeWidth * scaleFactor;
                     targetCtx.strokeText(word, 0, 0);
                   }
                   targetCtx.fillText(word, 0, 0);
                   targetCtx.restore();
                 }
-                curX += wW + spaceW;
+                curX += (isRtl ? -1 : 1) * (wW + spaceW);
               });
               wordCursor += words.length;
             } else if (characterAnimation?.enabled) {
               // Character-level reveal
               const charResult = computeCharacterReveal(formattedLine, capLocalTime, capDuration, characterAnimation);
               if (strokeWidth > 0) {
-                targetCtx.strokeText(charResult.visibleText, offsetX, currentLineY);
+                targetCtx.strokeText(charResult.visibleText, textOffsetX, currentLineY);
               }
-              targetCtx.fillText(charResult.visibleText, offsetX, currentLineY);
+              targetCtx.fillText(charResult.visibleText, textOffsetX, currentLineY);
             } else {
               if (strokeWidth > 0) {
-                targetCtx.strokeText(formattedLine, offsetX, currentLineY);
+                targetCtx.strokeText(formattedLine, textOffsetX, currentLineY);
               }
-              targetCtx.fillText(formattedLine, offsetX, currentLineY);
+              targetCtx.fillText(formattedLine, textOffsetX, currentLineY);
             }
           });
         };
+
+        const cx = (xPercent / 100) * exportWidth;
+        const cy = (yPercent / 100) * exportHeight;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        // Shared entrance animation (same numeric keyframe tracks as the DOM preview)
+        applyCaptionAnimationToCanvas(ctx, animState, scaleFactor, rectH);
+        ctx.rotate((rotation * Math.PI) / 180);
+        ctx.scale((flipH ? -1 : 1) * scale, (flipV ? -1 : 1) * scale);
+        ctx.globalAlpha = opacity * animState.opacity;
+        const animFilter = captionAnimationFilterCss(animState, scaleFactor);
+        if (animFilter && "filter" in ctx) {
+          try {
+            (ctx as any).filter = animFilter;
+          } catch {}
+        }
+        if (animState.clipInset) {
+          const top = (animState.clipInset.top / 100) * rectH;
+          const bottom = (animState.clipInset.bottom / 100) * rectH;
+          const left = (animState.clipInset.left / 100) * rectW;
+          const right = (animState.clipInset.right / 100) * rectW;
+          ctx.beginPath();
+          ctx.rect(-rectW / 2 + left, -rectH / 2 + top, Math.max(0, rectW - left - right), Math.max(0, rectH - top - bottom));
+          ctx.clip();
+        }
 
         if (hasMask(activeCap)) {
           const effCapMask = getEffectiveMask(activeCap);
