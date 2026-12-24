@@ -27,12 +27,30 @@ const ClipThumbnails = memo(({ clip, media, pxPerSec, isDragging, isInteracting,
 
   const widthPx = Math.max(40, (clip.out - clip.in) * pxPerSec);
   const rawCount = getThumbnailTierCount(widthPx);
+  const frozenLayoutRef = useRef<{ count: number; widthPx: number }>({ count: rawCount, widthPx });
+  const wasInteractingRef = useRef<boolean>(interacting);
 
   if (!interacting) {
+    // Live layout updates only when the user is not dragging a trim/edge handle.
+    frozenLayoutRef.current = { count: rawCount, widthPx };
     frozenCountRef.current = rawCount;
+  } else if (!wasInteractingRef.current) {
+    // Freeze slot geometry at the start of the interaction so images never
+    // stretch or zoom while the clip card is resized by a trim handle.
+    frozenLayoutRef.current = {
+      count: frozenCountRef.current || rawCount,
+      widthPx: frozenLayoutRef.current.widthPx || widthPx,
+    };
+  } else {
+    // Even if the parent recomputes, keep using the frozen width/count pair.
+    frozenLayoutRef.current.count = frozenLayoutRef.current.count || rawCount;
   }
-  const count = interacting ? (frozenCountRef.current || rawCount) : rawCount;
+  wasInteractingRef.current = interacting;
 
+  const count = interacting ? (frozenLayoutRef.current.count || rawCount) : rawCount;
+  const layoutCount = Math.max(1, interacting ? frozenLayoutRef.current.count : count);
+  const layoutWidth = interacting ? frozenLayoutRef.current.widthPx : widthPx;
+  const slotWidth = Math.max(1, layoutWidth / layoutCount);
   const [thumbs, setThumbs] = useState<string[]>(() => Array(count).fill(""));
 
   // Observe visibility within timeline container (+ 100% horizontal margin on each side)
@@ -240,15 +258,15 @@ const ClipThumbnails = memo(({ clip, media, pxPerSec, isDragging, isInteracting,
     >
       {thumbs.map((src, i) => 
         !src ? (
-          <div key={i} className="flex-1 h-full bg-secondary/40 animate-pulse border-r border-background/20 last:border-0" />
+          <div key={i} className="h-full bg-secondary/40 animate-pulse border-r border-background/20 last:border-0 shrink-0" style={{ width: slotWidth, minWidth: slotWidth, maxWidth: slotWidth }} />
         ) : (
           <img
             key={i}
             src={src}
             alt=""
             decoding="async"
-            className="flex-1 h-full object-cover animate-in fade-in duration-200"
-            style={{ minWidth: 0 }}
+            className="h-full object-cover animate-in fade-in duration-200 shrink-0" style={{ width: slotWidth, minWidth: slotWidth, maxWidth: slotWidth }}
+            
             draggable={false}
           />
         )

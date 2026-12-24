@@ -1,4 +1,5 @@
 import type { AudioTrackItem, Clip, MediaItem, OverlayItem } from "@/context/MediaContext";
+import { computeNormalizedGain as computeSharedNormalizedGain } from "@/lib/audio/mixPlan";
 
 export interface AudioUrlCollectionInput {
   clips: Pick<Clip, "mediaId" | "processedAudioUrl" | "muteOriginalAudio" | "volume" | "keyframes" | "in" | "out">[];
@@ -164,13 +165,10 @@ export function calculateBufferRMS(
 export function computeNormalizedGain(
   measuredRmsDb: number,
   targetRmsDb: number = -19,
-  maxBoostDb: number = 4.0,
+  maxBoostDb: number = 12,
   maxCutDb: number = -8.0
 ): number {
-  if (measuredRmsDb <= -45) return 1.0; // Keep silence/noise-floor untouched
-  const deltaDb = targetRmsDb - measuredRmsDb;
-  const clampedDeltaDb = Math.max(maxCutDb, Math.min(maxBoostDb, deltaDb));
-  return Math.pow(10, clampedDeltaDb / 20);
+  return computeSharedNormalizedGain(measuredRmsDb, targetRmsDb, maxBoostDb, maxCutDb);
 }
 
 /**

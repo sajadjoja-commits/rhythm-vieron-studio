@@ -20,6 +20,8 @@ export interface ResolvedAudioSource {
   name: string;
   url: string;
   file?: File | undefined;
+  nativePath?: string | undefined;
+  nativeUri?: string | undefined;
   start: number;
   duration: number;
   offset: number;
@@ -50,6 +52,15 @@ export class AudioSourceResolver {
     return AudioSourceResolver.instance;
   }
 
+  private clipTimelineStart(clips: Clip[], target: Clip): number {
+    let start = 0;
+    for (const clip of clips) {
+      if (clip.id === target.id) break;
+      start += clipTimelineLen(clip);
+    }
+    return start;
+  }
+
   /**
    * Resolves the primary audio source based on the priority hierarchy.
    */
@@ -75,6 +86,8 @@ export class AudioSourceResolver {
           name: track.name || "Audio Track",
           url: track.url,
           file: track.file,
+          nativePath: (track as any).nativePath,
+          nativeUri: (track as any).nativeUri,
           start: track.start,
           duration: track.duration,
           offset: track.offset || 0,
@@ -93,6 +106,8 @@ export class AudioSourceResolver {
           name: track.name || "Audio Track",
           url: track.url,
           file: track.file,
+          nativePath: (track as any).nativePath,
+          nativeUri: (track as any).nativeUri,
           start: track.start,
           duration: track.duration,
           offset: track.offset || 0,
@@ -115,15 +130,16 @@ export class AudioSourceResolver {
 
       if (isVideo && sourceUrl) {
         const speed = targetClip.speed && targetClip.speed > 0 ? targetClip.speed : 1;
-        const duration = Math.max(0.1, (targetClip.out - targetClip.in) / speed);
         return {
           type: "clip-video-audio",
           sourceId: targetClip.id,
           name: mediaItem?.name ? `${mediaItem.name} (Video Audio)` : "Video Audio",
           url: sourceUrl,
           file: mediaItem?.file,
-          start: 0,
-          duration,
+          nativePath: mediaItem?.nativePath || (mediaItem?.file as any)?.nativePath,
+          nativeUri: mediaItem?.nativeUri || (mediaItem?.file as any)?.nativeUri,
+          start: this.clipTimelineStart(clips, targetClip),
+          duration: Math.max(0.1, (targetClip.out - targetClip.in) / speed),
           offset: targetClip.in,
           associatedClipId: targetClip.id,
           clipIn: targetClip.in,
@@ -141,9 +157,11 @@ export class AudioSourceResolver {
           type: "clip-video-audio",
           sourceId: clip.id,
           name: mediaItem.name ? `${mediaItem.name} (Video Audio)` : "Video Audio",
-          url: clip.processedAudioUrl || mediaItem.url,
+          url: clip.processedAudioUrl || clip.processedUrl || mediaItem.url,
           file: mediaItem.file,
-          start: 0,
+          nativePath: mediaItem.nativePath || (mediaItem.file as any)?.nativePath,
+          nativeUri: mediaItem.nativeUri || (mediaItem.file as any)?.nativeUri,
+          start: this.clipTimelineStart(clips, clip),
           duration,
           offset: clip.in,
           associatedClipId: clip.id,
@@ -163,6 +181,8 @@ export class AudioSourceResolver {
           name: ov.name ? `${ov.name} (Overlay Audio)` : "Overlay Video Audio",
           url: ov.url,
           file: ov.file,
+          nativePath: (ov as any).nativePath || (ov.file as any)?.nativePath,
+          nativeUri: (ov as any).nativeUri || (ov.file as any)?.nativeUri,
           start: ov.start,
           duration: Math.max(0.1, ov.end - ov.start),
           offset: 0,
@@ -179,6 +199,8 @@ export class AudioSourceResolver {
         name: videoOverlay.name ? `${videoOverlay.name} (Overlay Audio)` : "Overlay Video Audio",
         url: videoOverlay.url,
         file: videoOverlay.file,
+        nativePath: (videoOverlay as any).nativePath || (videoOverlay.file as any)?.nativePath,
+        nativeUri: (videoOverlay as any).nativeUri || (videoOverlay.file as any)?.nativeUri,
         start: videoOverlay.start,
         duration: Math.max(0.1, videoOverlay.end - videoOverlay.start),
         offset: 0,

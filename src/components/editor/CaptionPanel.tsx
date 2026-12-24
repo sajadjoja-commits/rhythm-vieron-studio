@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from "react";
 import { useMedia, Caption, CaptionAnimation, CaptionTemplate, CaptionStyle } from "@/context/MediaContext";
-import { useAdGate } from "@/context/AdGateContext";
 import { X, Plus, Trash2, Type, Languages, Sparkles, Loader2, Palette, Eye, EyeOff, Check, Music, AlertTriangle, CheckCircle2, RotateCw, RefreshCw, Search, Layers, Sliders, Zap, BookOpen, Radio, Youtube, Instagram, MapPin, Quote, Star, Flame, Award, WrapText, FlipHorizontal, FlipVertical, Upload, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { Capacitor } from "@/lib/native";
@@ -371,7 +370,6 @@ const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
   const { captions, setCaptions, captionStyle, setCaptionStyle, totalDuration, media, clips, audioTracks, overlays } = useMedia();
-  const { requestAccess } = useAdGate();
   const [editingText, setEditingText] = useState("");
   const [extracting, setExtracting] = useState(false);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
@@ -577,9 +575,24 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
     });
 
     const fallbackMediaItem = media.find((m) => m.type === "video" || (m.type as string) === "audio");
-    const targetSource = resolved?.file || resolved?.url || fallbackMediaItem?.file || fallbackMediaItem?.url;
+    const targetSource = resolved
+      ? {
+          file: resolved.file,
+          url: resolved.url,
+          nativePath: resolved.nativePath,
+          nativeUri: resolved.nativeUri,
+          type: resolved.type,
+        }
+      : fallbackMediaItem;
+    const hasSource = Boolean(
+      targetSource &&
+        ((targetSource as any).file ||
+          (targetSource as any).url ||
+          (targetSource as any).nativePath ||
+          (targetSource as any).nativeUri)
+    );
 
-    if (!targetSource) {
+    if (!targetSource || !hasSource) {
       toast.error(
         en
           ? "No audio or video source found for speech recognition"
@@ -594,11 +607,18 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
     setExtractMsg(en ? "Preparing audio for speech extraction..." : "تجهيز مقطع الصوت لاستخراج الكلام...");
 
     try {
+      const sourceOffset = resolved?.offset || 0;
+      const timelineStart = resolved?.start ?? 0;
+      const sourceDuration =
+        resolved?.type === "clip-video-audio" && resolved.clipIn !== undefined && resolved.clipOut !== undefined
+          ? Math.max(0.1, resolved.clipOut - resolved.clipIn)
+          : resolved?.duration;
       const mergedItems = await captionService.transcribe(targetSource, {
         language: captionStyle.language,
         preferredModel: captionQuality,
-        startTime: resolved?.start || 0,
-        endTime: resolved ? resolved.start + resolved.duration : undefined,
+        startTime: sourceOffset,
+        endTime: sourceDuration !== undefined ? sourceOffset + sourceDuration : undefined,
+        timelineOffset: timelineStart,
         onProgress: (p) => {
           setExtractProgress(p.progress);
           setExtractMsg(p.message);
@@ -654,9 +674,21 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
       const isMissingModel =
         e?.code === "model_missing" ||
         (e?.message && e.message.includes("Caption model is not available on this device"));
+      const isDecodeError = e?.code === "decode_error";
+      const isTimeout = e?.code === "transcription_timeout";
 
-      const userDisplayError = isMissingModel
-        ? "Speech caption tool is unavailable."
+      const userDisplayError = isDecodeError
+        ? (en
+            ? "Could not read audio from this file. The file may be unsupported or damaged."
+            : "تعذرت قراءة الصوت من هذا الملف. قد يكون غير مدعوم أو تالفاً.")
+        : isTimeout
+        ? (en
+            ? "Speech recognition stopped responding. Please try again."
+            : "توقف التعرف على الكلام عن الاستجابة. الرجاء المحاولة مرة أخرى.")
+        : isMissingModel
+        ? (en
+            ? "Speech caption model is not available on this device."
+            : "ملف موديل الكلام المحلي غير متوفر على هذا الجهاز.")
         : e?.message || (en ? "Failed to extract speech" : "فشل استخراج الكلام");
 
       setExtractError(userDisplayError);
@@ -677,9 +709,24 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
     });
 
     const fallbackMediaItem = media.find((m) => m.type === "video" || (m.type as string) === "audio");
-    const targetSource = resolved?.file || resolved?.url || fallbackMediaItem?.file || fallbackMediaItem?.url;
+    const targetSource = resolved
+      ? {
+          file: resolved.file,
+          url: resolved.url,
+          nativePath: resolved.nativePath,
+          nativeUri: resolved.nativeUri,
+          type: resolved.type,
+        }
+      : fallbackMediaItem;
+    const hasSource = Boolean(
+      targetSource &&
+        ((targetSource as any).file ||
+          (targetSource as any).url ||
+          (targetSource as any).nativePath ||
+          (targetSource as any).nativeUri)
+    );
 
-    if (!targetSource) {
+    if (!targetSource || !hasSource) {
       toast.error(en ? "No audio source found to re-transcribe" : "لا يوجد مصدر صوت لإعادة استخراج المقطع منه");
       return;
     }
@@ -688,9 +735,13 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
     toast.info(en ? "Re-transcribing segment..." : "جارٍ إعادة استخراج المقطع المحدّد...");
 
     try {
+      const sourceOffset =
+        (resolved?.offset || 0) +
+        (resolved && resolved.start !== undefined ? Math.max(0, start - resolved.start) : 0);
       const items = await captionService.transcribe(targetSource, {
-        startTime: start,
-        endTime: end,
+        startTime: sourceOffset,
+        endTime: sourceOffset + Math.max(0.1, end - start),
+        timelineOffset: start,
         language: captionStyle.language,
         preferredModel: captionQuality,
       });

@@ -27,10 +27,16 @@ const wasm = env.backends.onnx.wasm;
 if (!wasm) throw new Error("Speech transcription is currently unavailable");
 wasm.wasmPaths = "/wasm/transformers/";
 
-// Configure threads based on device concurrency (safe limit 1-2 for mobile/browser stability)
-const hardwareThreads =
-  typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2;
-wasm.numThreads = Math.max(1, Math.min(2, Math.floor(hardwareThreads / 2) || 1));
+// ORT's multi-threaded WASM binary requires SharedArrayBuffer (cross-origin
+// isolation). Mobile WebViews usually don't provide it, and requesting >1
+// thread there can hang model loading. Use a single thread unless fully
+// isolated and SharedArrayBuffer is available.
+const hasSharedArrayBuffer =
+  typeof SharedArrayBuffer !== "undefined" &&
+  typeof crossOriginIsolated !== "undefined" &&
+  crossOriginIsolated === true;
+wasm.numThreads = hasSharedArrayBuffer ? 2 : 1;
+wasm.proxy = false;
 
 env.localModelPath = "/models/";
 

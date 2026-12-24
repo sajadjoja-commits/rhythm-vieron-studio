@@ -30,14 +30,18 @@ const CAMERA_FILTERS = [
 
 const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const portraitBgVideoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const drawLoopRef = useRef<number | null>(null);
+  const cameraRequestRef = useRef(0);
 
   const [active, setActive] = useState(false);
+  const [cameraLoading, setCameraLoading] = useState(true);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [mode, setMode] = useState<"photo" | "video">("video");
   const [recording, setRecording] = useState(false);
@@ -92,36 +96,86 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
     return () => clearInterval(interval);
   }, [teleprompterPlaying, teleprompterSpeed]);
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (facing: "user" | "environment") => {
+    const requestId = ++cameraRequestRef.current;
+    setCameraLoading(true);
+    setCameraError(null);
     try {
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+        throw new Error("CAMERA_UNSUPPORTED");
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
       }
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { 
-          facingMode, 
-          width: { ideal: 1920 }, 
-          height: { ideal: 1080 } 
+        video: {
+          facingMode: facing,
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
         },
-        audio: mode === "video",
+        audio: true,
       });
+      if (requestId !== cameraRequestRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play().catch(() => {});
+      if (portraitBgVideoRef.current) {
+        portraitBgVideoRef.current.srcObject = stream;
+      }
+      const video = videoRef.current;
+      if (video) {
+        video.srcObject = stream;
+        try {
+          await video.play();
+        } catch {
+          // Autoplay can still be fulfilled once metadata is ready.
+        }
       }
       setActive(true);
-    } catch (err) {
-      toast.error(isEn ? "Camera access denied" : "تعذر الوصول إلى الكاميرا");
+      setCameraLoading(false);
+    } catch (err: any) {
+      if (requestId !== cameraRequestRef.current) return;
+      setActive(false);
+      setCameraLoading(false);
+      const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
+      const missing = err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError";
+      const isEnNow = getLang() === "en";
+      const message = denied
+        ? (isEnNow ? "Camera permission is required. Allow camera access and try again." : "\u064a\u0644\u0632\u0645 \u0627\u0644\u0633\u0645\u0627\u062d \u0628\u0627\u0644\u0643\u0627\u0645\u064a\u0631\u0627. \u0627\u0641\u062a\u062d \u0625\u0630\u0646 \u0627\u0644\u0643\u0627\u0645\u064a\u0631\u0627 \u0648\u062d\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.")
+        : missing
+        ? (isEnNow ? "No camera was found on this device." : "\u0644\u0645 \u064a\u062a\u0645 \u0627\u0644\u0639\u062b\u0648\u0631 \u0639\u0644\u0649 \u0643\u0627\u0645\u064a\u0631\u0627 \u0641\u064a \u0647\u0630\u0627 \u0627\u0644\u062c\u0647\u0627\u0632.")
+        : (isEnNow ? "Camera could not be opened. Check the camera and try again." : "\u062a\u0639\u0630\u0631 \u0641\u062a\u062d \u0627\u0644\u0643\u0627\u0645\u064a\u0631\u0627. \u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0643\u0627\u0645\u064a\u0631\u0627 \u0648\u062d\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.");
+      setCameraError(message);
+      toast.error(message);
     }
-  }, [facingMode, mode, isEn]);
+  }, []);
 
   useEffect(() => {
-    startCamera();
-    return () => {
+    if (capturedUrl) {
+      cameraRequestRef.current++;
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      setActive(false);
+      return;
+    }
+    startCamera(facingMode);
+    return () => {
+      cameraRequestRef.current++;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      if (drawLoopRef.current !== null) {
+        cancelAnimationFrame(drawLoopRef.current);
+        drawLoopRef.current = null;
+      }
+      try {
+        if (recorderRef.current && recorderRef.current.state !== "inactive") {
+          recorderRef.current.stop();
+        }
+      } catch {}
     };
-  }, [facingMode, startCamera]);
+  }, [facingMode, capturedUrl, startCamera]);
 
   const flipCamera = () => {
     playSfx("click");
@@ -170,10 +224,34 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
     `saturate(${saturation}%)`,
   ].filter(Boolean).join(" ");
 
+  const isFrameReady = () => {
+    const v = videoRef.current;
+    return Boolean(
+      active &&
+        streamRef.current &&
+        v &&
+        v.readyState >= 2 &&
+        v.videoWidth > 0 &&
+        v.videoHeight > 0
+    );
+  };
+
+  const notifyCameraNotReady = () => {
+    toast.error(
+      isEn
+        ? "Camera is still starting. Please wait a moment and try again."
+        : "الكاميرا قيد التشغيل. انتظر لحظة ثم حاول مرة أخرى."
+    );
+  };
+
   const takePhoto = () => {
     const v = videoRef.current;
     const c = canvasRef.current;
     if (!v || !c) return;
+    if (!isFrameReady()) {
+      notifyCameraNotReady();
+      return;
+    }
     c.width = v.videoWidth || 1080;
     c.height = v.videoHeight || 1920;
     const ctx = c.getContext("2d");
@@ -216,6 +294,14 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
 
   const startRecording = () => {
     if (!streamRef.current) return;
+    if (!isFrameReady()) {
+      notifyCameraNotReady();
+      return;
+    }
+    if (typeof MediaRecorder === "undefined") {
+      toast.error(isEn ? "Video recording is not available on this device." : "تسجيل الفيديو غير متاح على هذا الجهاز.");
+      return;
+    }
     chunksRef.current = [];
     playSfx("click");
 
@@ -307,6 +393,10 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
   };
 
   const handleCaptureClick = () => {
+    if (!active || !streamRef.current) {
+      notifyCameraNotReady();
+      return;
+    }
     if (recording) {
       stopRecording();
       return;
@@ -393,7 +483,7 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
           {mode === "photo" ? (
             <img src={capturedUrl} alt="" className="w-full h-full object-contain" />
           ) : (
-            <video src={capturedUrl} controls autoPlay loop className="w-full h-full object-contain" />
+            <video src={capturedUrl} controls playsInline preload="metadata" autoPlay loop className="w-full h-full object-contain" />
           )}
         </div>
 
@@ -435,7 +525,12 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
         {portraitMode && (
           <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none scale-110">
             <video
-              src={(videoRef.current as any)?.srcObject}
+              ref={(el) => {
+                portraitBgVideoRef.current = el;
+                if (el && streamRef.current && el.srcObject !== streamRef.current) {
+                  el.srcObject = streamRef.current;
+                }
+              }}
               playsInline
               muted
               autoPlay
@@ -460,6 +555,9 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
             playsInline
             muted
             autoPlay
+            onLoadedMetadata={(e) => {
+              e.currentTarget.play().catch(() => {});
+            }}
             style={{ filter: computedFilter }}
             className={`w-full h-full object-cover transition-all ${facingMode === "user" ? "scale-x-[-1]" : ""}`}
           />
@@ -489,6 +587,33 @@ const CameraScreen = ({ onCaptured, onClose }: CameraScreenProps) => {
             </div>
           )}
         </div>
+
+        {/* Camera loading / error state (never a silent gray viewfinder) */}
+        {(cameraLoading || cameraError || !active) && (
+          <div className="absolute inset-0 z-20 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 px-6 text-center">
+            {cameraError ? (
+              <>
+                <div className="w-14 h-14 rounded-full bg-destructive/20 border border-destructive/40 flex items-center justify-center">
+                  <Video className="w-6 h-6 text-destructive" />
+                </div>
+                <p className="text-sm font-bold text-white max-w-xs leading-relaxed">{cameraError}</p>
+                <button
+                  onClick={() => startCamera(facingMode)}
+                  className="px-5 py-2.5 rounded-xl gradient-primary text-white text-xs font-bold"
+                >
+                  {isEn ? "Try Again" : "إعادة المحاولة"}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="w-10 h-10 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+                <p className="text-xs font-bold text-white/80">
+                  {isEn ? "Starting camera..." : "جارٍ تشغيل الكاميرا..."}
+                </p>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Countdown Overlay */}
         {countdown !== null && (

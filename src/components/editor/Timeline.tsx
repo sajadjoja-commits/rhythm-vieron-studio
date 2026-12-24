@@ -3,6 +3,7 @@ import { useMedia, TransitionType } from "@/context/MediaContext";
 import ClipThumbnails from "./ClipThumbnails";
 import TimelineTrimHandle from "./TimelineTrimHandle";
 import MediaPicker from "@/components/MediaPicker";
+import { placeAddButtonOppositePlayhead } from "@/lib/editorAddButton";
 import { Plus, X, Volume2, VolumeX, Image as ImageIcon } from "lucide-react";
 import { getLang } from "@/lib/i18n";
 import { triggerHapticTick, triggerHapticSelection } from "@/lib/haptics";
@@ -463,6 +464,10 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
 
   const halfW = containerW / 2;
   const totalPx = totalDuration * pxPerSec;
+  const addButtonPlacement = placeAddButtonOppositePlayhead({
+    playheadPx: currentTime * pxPerSec,
+    totalPx,
+  });
 
   const tickInterval = pxPerSec >= 80 ? 1 : pxPerSec >= 40 ? 2 : 5;
   const ticks = useMemo(() => {
@@ -1339,7 +1344,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
               data-no-scrub
               className="absolute h-full flex items-center"
               style={{
-                left: Math.min(currentTime * pxPerSec + 56, totalPx + 14),
+                left: addButtonPlacement.left,
                 width: 44,
               }}
               title="إضافة فيديو أو صور جديدة (+)"

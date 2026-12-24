@@ -1,4 +1,4 @@
-import { CaptionTranscriptionProvider, CaptionTranscriptionOptions, CaptionSegment } from "./types";
+import { CaptionTranscriptionProvider, CaptionTranscriptionOptions, CaptionSegment, CaptionSource } from "./types";
 import { transcribeLocally } from "@/lib/localTranscribe";
 
 /**
@@ -25,13 +25,14 @@ export class WebCaptionProvider implements CaptionTranscriptionProvider {
    * Delegates directly to existing transcribeLocally without altering any parameters or pipeline behavior
    */
   public async transcribe(
-    source: File | Blob | Float32Array | string,
+    source: CaptionSource,
     options?: CaptionTranscriptionOptions
   ): Promise<CaptionSegment[]> {
     return transcribeLocally(source, {
       language: options?.language,
       startTime: options?.startTime,
       endTime: options?.endTime,
+      timelineOffset: options?.timelineOffset,
       preferredModel: options?.preferredModel,
       signal: options?.signal,
       onProgress: options?.onProgress,

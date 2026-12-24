@@ -2,22 +2,37 @@ import { useEffect, useRef } from "react";
 import { AudioTrackItem } from "@/context/MediaContext";
 import { attachFxChain } from "@/lib/audioFx";
 import { getAudioContext } from "@/lib/audioAnalysis";
+import {
+  computePlacedTrackGain,
+  MICRO_FADE_SEC,
+  type TimeInterval,
+} from "@/lib/audio/mixPlan";
+import {
+  getPreviewAutoGain,
+  usePreviewAudioInfos,
+} from "@/lib/audio/previewAudioAnalysis";
 
 interface Props {
   tracks: AudioTrackItem[];
   currentTime: number;
   isPlaying: boolean;
+  /** Timeline speech ranges (video voices + voice tracks) used for music ducking. */
+  speechIntervals?: TimeInterval[];
 }
+
+const SPEECH_TRACK_KINDS = new Set(["voice", "video-audio"]);
 
 /**
  * Hidden <audio> elements that play each timeline audio track in sync with
- * the video preview, with per-track FX, volume and mute applied.
+ * the video preview, with per-track FX, shared auto-level, speech-only
+ * ducking and fade/micro-fade envelopes matching the export mix.
  */
-const AudioPlayback = ({ tracks, currentTime, isPlaying }: Props) => {
+const AudioPlayback = ({ tracks, currentTime, isPlaying, speechIntervals = [] }: Props) => {
   const audioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
   const chainRef = useRef<Map<string, ReturnType<typeof attachFxChain>>>(new Map());
+  const infos = usePreviewAudioInfos(tracks.map((t) => t.url));
 
-  // Hook up FX chain whenever fx/volume/muted changes
+  // Hook up FX chain whenever fx changes; gain is driven by the shared mix plan.
   useEffect(() => {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -27,14 +42,29 @@ const AudioPlayback = ({ tracks, currentTime, isPlaying }: Props) => {
       if (!el) return;
       const prev = chainRef.current.get(t.id);
       if (prev) prev.cleanup();
-      const chain = attachFxChain(ctx, el, t.fx, t.volume, t.muted);
-      chainRef.current.set(t.id, chain);
+      try {
+        const chain = attachFxChain(ctx, el, t.fx, 1, t.muted);
+        chainRef.current.set(t.id, chain);
+      } catch {
+        chainRef.current.delete(t.id);
+      }
     });
   }, [tracks]);
 
+  useEffect(() => {
+    return () => {
+      chainRef.current.forEach((chain) => {
+        try {
+          chain.cleanup();
+        } catch {}
+      });
+      chainRef.current.clear();
+    };
+  }, []);
+
   const wasPlayingRef = useRef(false);
 
-  // Sync play/pause + currentTime
+  // Sync play/pause + currentTime + shared preview gain envelope.
   useEffect(() => {
     const justStarted = isPlaying && !wasPlayingRef.current;
     wasPlayingRef.current = isPlaying;
@@ -43,20 +73,42 @@ const AudioPlayback = ({ tracks, currentTime, isPlaying }: Props) => {
       const el = audioRefs.current.get(t.id);
       if (!el) return;
       const localStart = currentTime - t.start;
-      const sourceTime = t.offset + localStart;
+      const sourceTime = (t.offset ?? 0) + localStart;
       const active = localStart >= 0 && localStart < t.duration;
+
+      const info = infos[t.url];
+      const autoGain = getPreviewAutoGain(info, -20, -7.5);
+      const gain = computePlacedTrackGain({
+        trackStart: t.start,
+        trackEnd: t.start + t.duration,
+        volume: t.volume ?? 1,
+        muted: t.muted,
+        autoGain,
+        fadeInSec: t.fadeIn ?? 0,
+        fadeOutSec: t.fadeOut ?? 0,
+        microFadeSec: MICRO_FADE_SEC,
+        isSpeechSource: SPEECH_TRACK_KINDS.has(t.kind),
+        speechIntervals,
+        time: currentTime,
+      });
+
+      const chain = chainRef.current.get(t.id);
+      if (chain) {
+        // WebAudio gain supports boosts above unity (+12 dB cap) without clipping.
+        try {
+          el.volume = 1;
+          chain.gain.gain.value = Math.max(0, gain);
+        } catch {
+          el.volume = Math.max(0, Math.min(1, gain));
+        }
+      } else {
+        el.volume = Math.max(0, Math.min(1, gain));
+      }
+
       if (!active) {
         if (!el.paused) el.pause();
         return;
       }
-      // fade in / out envelope
-      const fIn = t.fadeIn ?? 0;
-      const fOut = t.fadeOut ?? 0;
-      let mul = 1;
-      if (fIn > 0 && localStart < fIn) mul = localStart / fIn;
-      const remaining = t.duration - localStart;
-      if (fOut > 0 && remaining < fOut) mul = Math.min(mul, remaining / fOut);
-      el.volume = Math.max(0, Math.min(1, (t.volume ?? 1) * mul));
 
       if (isPlaying) {
         if (el.paused || justStarted) {
@@ -64,13 +116,13 @@ const AudioPlayback = ({ tracks, currentTime, isPlaying }: Props) => {
           el.playbackRate = 1.0;
           el.play().catch(() => {});
         } else {
-          // Continuous playback: do NOT seek on minor jitter (< 0.45s) to avoid audio stutter ("قطع - يمشي")
+          // Continuous playback: do NOT seek on minor jitter (< 0.45s) to avoid audio stutter
           const drift = Math.abs(el.currentTime - sourceTime);
           if (drift > 0.45) {
             try { el.currentTime = sourceTime; } catch {}
             el.playbackRate = 1.0;
           } else if (drift > 0.08) {
-            // Soft-nudge playback rate by 3% to gently lock back onto timeline clock with 0 buffer dropouts
+            // Soft-nudge playback rate by 3% to gently lock back onto timeline clock
             el.playbackRate = el.currentTime < sourceTime ? 1.03 : 0.97;
           } else {
             el.playbackRate = 1.0;
@@ -90,7 +142,7 @@ const AudioPlayback = ({ tracks, currentTime, isPlaying }: Props) => {
         if (el && !el.paused) el.pause();
       });
     }
-  }, [currentTime, isPlaying, tracks]);
+  }, [currentTime, isPlaying, tracks, infos, speechIntervals]);
 
   return (
     <div className="hidden">

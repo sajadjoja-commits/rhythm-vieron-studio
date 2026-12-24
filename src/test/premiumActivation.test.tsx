@@ -1,16 +1,8 @@
 import React, { useState } from "react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import PaymentPaywall from "@/components/PaymentPaywall";
 import { AdGateProvider, useAdGate } from "@/context/AdGateContext";
-import {
-  DAILY_FREE_LIMIT,
-  isPremium,
-  remainingFree,
-  setPremium,
-} from "@/lib/adManager";
-import { getPaymentSubmissions } from "@/lib/paymentConfig";
-import { toast } from "sonner";
+import SettingsScreen from "@/components/SettingsScreen";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -21,84 +13,38 @@ vi.mock("sonner", () => ({
   },
 }));
 
-function todayKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-}
+vi.mock("@/lib/soundFx", () => ({ playSfx: vi.fn() }));
 
-function exhaustFreeActions() {
-  localStorage.setItem("vireon:usage:day", todayKey());
-  localStorage.setItem("vireon:usage:count", String(DAILY_FREE_LIMIT));
-}
-
-describe("Local Premium activation", () => {
+describe("Free studio access gate", () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem("vireon:lang", "ar");
     vi.clearAllMocks();
   });
 
-  it("persists the Premium flag and notifies listeners", () => {
-    const events: boolean[] = [];
-    const listener = (e: Event) => events.push(Boolean((e as CustomEvent).detail?.premium));
-    window.addEventListener("vireon:premium-changed", listener);
-
-    expect(isPremium()).toBe(false);
-    setPremium(true);
-    expect(isPremium()).toBe(true);
-    expect(remainingFree("export-hd")).toBe(Infinity);
-    expect(events).toEqual([true]);
-
-    setPremium(false);
-    expect(isPremium()).toBe(false);
-    expect(remainingFree("export-hd")).toBeLessThanOrEqual(DAILY_FREE_LIMIT);
-    expect(events).toEqual([true, false]);
-
-    window.removeEventListener("vireon:premium-changed", listener);
-  });
-
-  it("activates Premium immediately when a payment reference is submitted", () => {
-    const onClose = vi.fn();
-    render(<PaymentPaywall onClose={onClose} />);
-
-    const input = screen.getByPlaceholderText("مثال: TX123456789");
-    fireEvent.change(input, { target: { value: "TX-ACTIVATE-1" } });
-    fireEvent.click(screen.getByRole("button", { name: /إرسال/ }));
-
-    expect(isPremium()).toBe(true);
-    const submissions = getPaymentSubmissions();
-    expect(submissions).toHaveLength(1);
-    expect(submissions[0].reference).toBe("TX-ACTIVATE-1");
-    expect(screen.getByText(/تم تفعيل Premium/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "حسناً" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("rejects an empty reference without unlocking Premium", () => {
-    render(<PaymentPaywall onClose={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: /إرسال/ }));
-    expect(isPremium()).toBe(false);
-    expect(toast.error).toHaveBeenCalled();
-  });
-
-  it("resolves a gated request as allowed after activating Premium in the paywall", async () => {
-    exhaustFreeActions();
+  it("always allows every feature without a paywall or daily limit", async () => {
+    localStorage.setItem("vireon:premium", "false");
+    localStorage.setItem("vireon:usage:day", "2026-1-1");
+    localStorage.setItem("vireon:usage:count", "999");
 
     function Harness() {
-      const { requestAccess } = useAdGate();
-      const [result, setResult] = useState("idle");
+      const { requestAccess, openPaywall } = useAdGate();
+      const [results, setResults] = useState<boolean[]>([]);
       return (
         <div>
           <button
             onClick={async () => {
-              const ok = await requestAccess("export-hd");
-              setResult(ok ? "allowed" : "denied");
+              const values: boolean[] = [];
+              values.push(await requestAccess("export-hd"));
+              values.push(await requestAccess("smart-cut", 5));
+              values.push(await requestAccess("caption", 1));
+              openPaywall();
+              setResults(values);
             }}
           >
             gated-action
           </button>
-          <span data-testid="result">{result}</span>
+          <span data-testid="result">{results.map(String).join(",")}</span>
         </div>
       );
     }
@@ -110,57 +56,20 @@ describe("Local Premium activation", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "gated-action" }));
-    expect(screen.getByText("ترقية إلى Premium")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByPlaceholderText("مثال: TX123456789"), {
-      target: { value: "TX-GATED-1" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /إرسال/ }));
-    expect(isPremium()).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "حسناً" }));
 
     await waitFor(() => {
-      expect(screen.getByTestId("result")).toHaveTextContent("allowed");
+      expect(screen.getByTestId("result")).toHaveTextContent("true,true,true");
     });
+    expect(document.querySelector(".fixed.inset-0")).toBeNull();
   });
 
-  it("resolves a gated request as denied when the paywall is closed without activating", async () => {
-    exhaustFreeActions();
-
-    function Harness() {
-      const { requestAccess } = useAdGate();
-      const [result, setResult] = useState("idle");
-      return (
-        <div>
-          <button
-            onClick={async () => {
-              const ok = await requestAccess("export-hd");
-              setResult(ok ? "allowed" : "denied");
-            }}
-          >
-            gated-action
-          </button>
-          <span data-testid="result">{result}</span>
-        </div>
-      );
-    }
-
-    const { container } = render(
-      <AdGateProvider>
-        <Harness />
-      </AdGateProvider>
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "gated-action" }));
-    expect(screen.getByText("ترقية إلى Premium")).toBeInTheDocument();
-
-    const paywall = container.querySelector(".fixed.inset-0") as HTMLElement;
-    const closeButton = paywall.querySelector("button") as HTMLButtonElement;
-    fireEvent.click(closeButton);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("result")).toHaveTextContent("denied");
-    });
-    expect(isPremium()).toBe(false);
+  it("shows no payment, Premium activation or web-link section in Settings", async () => {
+    const { container } = render(<SettingsScreen />);
+    const text = container.textContent || "";
+    expect(text).not.toMatch(/Premium/i);
+    expect(text).not.toMatch(/ترقية/);
+    expect(text).not.toMatch(/rhythm-vieron-studio\.lovable\.app/i);
+    expect(text).not.toMatch(/Web App/i);
+    expect(container.querySelector("input[placeholder*='TX']")).toBeNull();
   });
 });

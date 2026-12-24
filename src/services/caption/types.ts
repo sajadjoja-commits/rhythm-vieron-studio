@@ -3,6 +3,8 @@
  * Decouples the UI from underlying Web WASM or Android Native implementations.
  */
 
+export type CaptionSource = File | Blob | Float32Array | string | Record<string, any>;
+
 export interface CaptionSegment {
   id?: string;
   start: number;
@@ -32,6 +34,8 @@ export interface CaptionTranscriptionOptions {
   language?: string;
   startTime?: number;
   endTime?: number;
+  /** Timeline time (seconds) that the extracted source slice starts at. */
+  timelineOffset?: number;
   modelId?: string;
   preferredModel?: string;
   signal?: AbortSignal;
@@ -54,7 +58,7 @@ export interface CaptionTranscriptionProvider {
    * Transcribe an audio/video source into timestamped caption segments
    */
   transcribe(
-    source: File | Blob | Float32Array | string,
+    source: CaptionSource,
     options?: CaptionTranscriptionOptions
   ): Promise<CaptionSegment[]>;
 }

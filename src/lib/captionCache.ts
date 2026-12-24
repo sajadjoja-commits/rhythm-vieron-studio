@@ -69,6 +69,7 @@ export function computeAudioFingerprint(
     sourceId?: string;
     startTime?: number;
     endTime?: number;
+    timelineOffset?: number;
     language?: string;
     modelId?: string;
   } = {}
@@ -88,6 +89,7 @@ export function computeAudioFingerprint(
     Math.round(duration * 100).toString(16),
     Math.round((options.startTime || 0) * 100).toString(16),
     Math.round((options.endTime || duration) * 100).toString(16),
+    Math.round((options.timelineOffset || 0) * 100).toString(16),
     options.language || "auto",
     options.modelId || "local-whisper-tiny-v1",
     (checksum >>> 0).toString(16),

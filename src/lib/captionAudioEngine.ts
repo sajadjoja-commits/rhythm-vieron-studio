@@ -7,10 +7,12 @@
  */
 
 import { detectSilenceGaps, SilenceGap } from "./vadUtils";
+import { fetchMediaArrayBuffer, type MediaInput } from "./mediaInput";
 
 export interface ExtractedAudioResult {
   hasAudio: boolean;
   reason?: "ok" | "no_source" | "silence" | "decode_error";
+  errorDetail?: string;
   audioData: Float32Array;
   duration: number; // in seconds
   sampleRate: number; // strictly 16000
@@ -184,71 +186,68 @@ export async function decodeAudioDataSafe(
  * Extract 16kHz mono Float32 audio directly from an HTML Media Element or URL
  */
 export async function extractAudioFromUrlOrBlob(
-  input: Blob | string | ArrayBuffer,
+  input: Blob | string | ArrayBuffer | MediaInput,
   timeRange?: { startSec?: number; durationSec?: number }
 ): Promise<ExtractedAudioResult> {
-  let arrayBuffer: ArrayBuffer;
+  const failure = (
+    reason: "no_source" | "decode_error",
+    errorDetail?: string
+  ): ExtractedAudioResult => ({
+    hasAudio: false,
+    reason,
+    errorDetail,
+    audioData: new Float32Array(0),
+    duration: 0,
+    sampleRate: 16000,
+    timelineStartSec: 0,
+    timelineEndSec: 0,
+    silenceGaps: [],
+    rms: 0,
+    peak: 0,
+  });
 
-  if (input instanceof ArrayBuffer) {
-    arrayBuffer = input;
-  } else if (input instanceof Blob) {
-    arrayBuffer = await input.arrayBuffer();
-  } else if (typeof input === "string") {
-    // Fetch URL
-    const res = await fetch(input);
-    if (!res.ok) {
-      return {
-        hasAudio: false,
-        reason: "no_source",
-        audioData: new Float32Array(0),
-        duration: 0,
-        sampleRate: 16000,
-        timelineStartSec: 0,
-        timelineEndSec: 0,
-        silenceGaps: [],
-        rms: 0,
-        peak: 0,
-      };
+  if (!input) {
+    return failure("no_source", "No audio source was provided.");
+  }
+
+  let arrayBuffer: ArrayBuffer;
+  try {
+    if (input instanceof ArrayBuffer) {
+      arrayBuffer = input;
+    } else {
+      arrayBuffer = await fetchMediaArrayBuffer(input as MediaInput);
     }
-    arrayBuffer = await res.arrayBuffer();
-  } else {
-    return {
-      hasAudio: false,
-      reason: "no_source",
-      audioData: new Float32Array(0),
-      duration: 0,
-      sampleRate: 16000,
-      timelineStartSec: 0,
-      timelineEndSec: 0,
-      silenceGaps: [],
-      rms: 0,
-      peak: 0,
-    };
+  } catch (err: any) {
+    const noSource = err?.code === "no_source";
+    console.warn("[CaptionAudioEngine] Could not read media bytes:", err);
+    return failure(noSource ? "no_source" : "decode_error", err?.message || String(err));
+  }
+
+  if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+    return failure("decode_error", "The selected media file contains no data.");
   }
 
   let audioBuffer: AudioBuffer;
   try {
     audioBuffer = await decodeAudioDataSafe(arrayBuffer);
-  } catch (err) {
+  } catch (err: any) {
     console.warn("[CaptionAudioEngine] Audio decode failed:", err);
-    return {
-      hasAudio: false,
-      reason: "decode_error",
-      audioData: new Float32Array(0),
-      duration: 0,
-      sampleRate: 16000,
-      timelineStartSec: 0,
-      timelineEndSec: 0,
-      silenceGaps: [],
-      rms: 0,
-      peak: 0,
-    };
+    return failure(
+      "decode_error",
+      err?.message || "The audio track could not be decoded."
+    );
   }
 
   const startSec = timeRange?.startSec ?? 0;
   const durSec = timeRange?.durationSec ?? audioBuffer.duration - startSec;
 
-  const raw16k = await resampleAudioBufferTo16kMono(audioBuffer, startSec, durSec);
+  let raw16k: Float32Array;
+  try {
+    raw16k = await resampleAudioBufferTo16kMono(audioBuffer, startSec, durSec);
+  } catch (err: any) {
+    console.warn("[CaptionAudioEngine] Audio resampling failed:", err);
+    return failure("decode_error", err?.message || "The audio track could not be resampled.");
+  }
   const { conditioned, rms, peak, isSilent } = conditionAudioData(raw16k, 16000);
 
   const duration = conditioned.length / 16000;

@@ -337,104 +337,101 @@ export async function exportWithWebCodecs(options: WebCodecsExportOptions): Prom
     hardwareAcceleration: "prefer-hardware",
   } as VideoEncoderConfig);
 
+  let audioEncoder: AudioEncoder | null = null;
   try {
-    // 4. Encode audio samples with strict f32-planar alignment and error propagation
-    if (audioEncoderReady && renderedAudioBuffer) {
-      let audioEncoderError: Error | null = null;
+    // 4. Run audio encoding and video frame encoding in parallel. The muxer
+    // accepts interleaved chunks from both tracks, so audio no longer blocks
+    // the first video frame from being rendered.
+    let audioEncoderError: Error | null = null;
+    const audioTask: Promise<void> =
+      audioEncoderReady && renderedAudioBuffer
+        ? (async () => {
+            audioEncoder = new AudioEncoder({
+              output: (chunk, meta) => {
+                try {
+                  muxer.addAudioChunk(chunk, meta);
+                } catch (muxErr: any) {
+                  console.error("[WebCodecs] Audio muxing error:", muxErr);
+                  audioEncoderError = muxErr instanceof Error ? muxErr : new Error(String(muxErr));
+                }
+              },
+              error: (e) => {
+                console.error("[WebCodecs] AudioEncoder error:", e);
+                audioEncoderError = e instanceof Error ? e : new Error(String(e));
+              },
+            });
 
-      const audioEncoder = new AudioEncoder({
-        output: (chunk, meta) => {
-          try {
-            muxer.addAudioChunk(chunk, meta);
-          } catch (muxErr: any) {
-            console.error("[WebCodecs] Audio muxing error:", muxErr);
-            audioEncoderError = muxErr instanceof Error ? muxErr : new Error(String(muxErr));
-          }
-        },
-        error: (e) => {
-          console.error("[WebCodecs] AudioEncoder error:", e);
-          audioEncoderError = e instanceof Error ? e : new Error(String(e));
-        },
-      });
+            audioEncoder.configure({
+              codec: "mp4a.40.2", // AAC LC
+              numberOfChannels: audioChannels,
+              sampleRate: audioSampleRate,
+              bitrate: 192_000,
+            });
 
-      audioEncoder.configure({
-        codec: "mp4a.40.2", // AAC LC
-        numberOfChannels: audioChannels,
-        sampleRate: audioSampleRate,
-        bitrate: 192_000,
-      });
+            const length = renderedAudioBuffer.length;
+            let sampleOffset = 0;
 
-      const length = renderedAudioBuffer.length;
-      let sampleOffset = 0;
+            while (sampleOffset < length) {
+              if (isAborted()) {
+                throw new Error("Export cancelled");
+              }
+              if (audioEncoderError) throw audioEncoderError;
+              if (opfsWriteError) throw opfsWriteError;
 
-      while (sampleOffset < length) {
-        if (isAborted()) {
-          try { audioEncoder.close(); } catch {}
-          try { videoEncoder.close(); } catch {}
-          throw new Error("Export cancelled");
-        }
+              await waitForEncoderDequeue(audioEncoder, 16);
 
-        if (audioEncoderError) {
-          try { audioEncoder.close(); } catch {}
-          throw audioEncoderError;
-        }
-        if (opfsWriteError) {
-          try { audioEncoder.close(); } catch {}
-          throw opfsWriteError;
-        }
+              const framesInChunk = Math.min(frameChunkSize, length - sampleOffset);
+              const planarData = new Float32Array(framesInChunk * audioChannels);
 
-        await waitForEncoderDequeue(audioEncoder, 16);
+              for (let ch = 0; ch < audioChannels; ch++) {
+                const channelData = renderedAudioBuffer.getChannelData(ch);
+                const destOffset = ch * framesInChunk;
+                for (let s = 0; s < framesInChunk; s++) {
+                  const sample = channelData[sampleOffset + s];
+                  if (Number.isNaN(sample) || !Number.isFinite(sample)) {
+                    planarData[destOffset + s] = 0;
+                  } else {
+                    planarData[destOffset + s] = Math.max(-1.0, Math.min(1.0, sample));
+                  }
+                }
+              }
 
-        const framesInChunk = Math.min(frameChunkSize, length - sampleOffset);
-        const planarData = new Float32Array(framesInChunk * audioChannels);
+              const timestampUs = Math.round((sampleOffset / audioSampleRate) * 1_000_000);
+              const audioData = new AudioData({
+                format: "f32-planar",
+                sampleRate: audioSampleRate,
+                numberOfFrames: framesInChunk,
+                numberOfChannels: audioChannels,
+                timestamp: timestampUs,
+                data: planarData,
+              });
 
-        for (let ch = 0; ch < audioChannels; ch++) {
-          const channelData = renderedAudioBuffer.getChannelData(ch);
-          const destOffset = ch * framesInChunk;
-          for (let s = 0; s < framesInChunk; s++) {
-            const sample = channelData[sampleOffset + s];
-            if (Number.isNaN(sample) || !Number.isFinite(sample)) {
-              planarData[destOffset + s] = 0;
-            } else {
-              planarData[destOffset + s] = Math.max(-1.0, Math.min(1.0, sample));
+              audioEncoder.encode(audioData);
+              audioData.close();
+              sampleOffset += framesInChunk;
             }
-          }
-        }
 
-        const timestampUs = Math.round((sampleOffset / audioSampleRate) * 1_000_000);
-        const audioData = new AudioData({
-          format: "f32-planar",
-          sampleRate: audioSampleRate,
-          numberOfFrames: framesInChunk,
-          numberOfChannels: audioChannels,
-          timestamp: timestampUs,
-          data: planarData,
-        });
+            await audioEncoder.flush();
 
-        audioEncoder.encode(audioData);
-        audioData.close();
-        sampleOffset += framesInChunk;
-      }
-
-      await audioEncoder.flush();
-
-      if (audioEncoderError) {
-        try { audioEncoder.close(); } catch {}
-        throw audioEncoderError;
-      }
-
-      audioEncoder.close();
-    }
+            if (audioEncoderError) throw audioEncoderError;
+            audioEncoder.close();
+            audioEncoder = null;
+          })()
+        : Promise.resolve();
+    // Avoid unhandled rejection while the video loop runs.
+    audioTask.catch(() => {});
 
     // 5. Frame-by-frame rendering and hardware encoding loop
     for (let i = 0; i < totalFrames; i++) {
       if (isAborted()) {
-        try { videoEncoder.close(); } catch {}
         throw new Error("Export cancelled");
       }
 
       if (videoEncoderError) {
         throw videoEncoderError;
+      }
+      if (audioEncoderError) {
+        throw audioEncoderError;
       }
       if (opfsWriteError) {
         throw opfsWriteError;
@@ -444,7 +441,7 @@ export async function exportWithWebCodecs(options: WebCodecsExportOptions): Prom
 
       const elapsed = i * frameDurationSec;
 
-      // Render exact frame to canvas
+      // Render exact frame to canvas (decode-ahead prefetching is handled by the caller)
       await renderFrameAtTime(elapsed);
 
       // Create VideoFrame directly from canvas without intermediate JPEG files or RAM memory accumulation
@@ -468,6 +465,16 @@ export async function exportWithWebCodecs(options: WebCodecsExportOptions): Prom
       throw videoEncoderError;
     }
     videoEncoder.close();
+
+    // Make sure the parallel audio pass completed without errors before finalizing.
+    try {
+      await audioTask;
+    } catch (err) {
+      throw err;
+    }
+    if (opfsWriteError) {
+      throw opfsWriteError;
+    }
 
     muxer.finalize();
 
@@ -496,6 +503,9 @@ export async function exportWithWebCodecs(options: WebCodecsExportOptions): Prom
     const { buffer } = muxer.target as ArrayBufferTarget;
     return new Blob([buffer], { type: "video/mp4" }) as WebCodecsExportBlob;
   } catch (err) {
+    try {
+      if (audioEncoder && audioEncoder.state !== "closed") audioEncoder.close();
+    } catch {}
     try {
       if (videoEncoder.state !== "closed") videoEncoder.close();
     } catch {}

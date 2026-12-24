@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { getLang } from "@/lib/i18n";
 import { Wand2, X, Check, AudioWaveform, Scissors, Volume2 } from "lucide-react";
 import { useMedia, Clip, Caption, OverlayItem } from "@/context/MediaContext";
-import { useAdGate } from "@/context/AdGateContext";
 import { detectSilenceSegments, type SilenceSegment } from "@/lib/videoUtils";
 import {
   clipTimelineLen,
@@ -27,8 +27,7 @@ const SENS = [
 ] as const;
 
 const SmartCutOverlay = ({ open, onClose }: Props) => {
-  const {
-    clips,
+  const { clips,
     getMediaById,
     setClips,
     setCaptions,
@@ -37,12 +36,13 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
     setFilters,
     setVfx,
   } = useMedia();
-  const { requestAccess } = useAdGate();
   const [phase, setPhase] = useState<Phase>("config");
   const [progress, setProgress] = useState(0);
   const [foundCount, setFoundCount] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sens, setSens] = useState(1); // index into SENS
   const runningRef = useRef(false);
+  const en = getLang() === "en";
 
   useEffect(() => {
     if (!open) {
@@ -50,8 +50,15 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
       setPhase("config");
       setProgress(0);
       setFoundCount(0);
+      setErrorMessage(null);
     }
   }, [open]);
+
+  const fail = (message: string) => {
+    setErrorMessage(message);
+    setPhase("error");
+    toast.error(message);
+  };
 
   const run = async () => {
     if (runningRef.current) return;
@@ -61,31 +68,56 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
       return m && m.type === "video";
     });
     if (videoMediaIds.length === 0) {
-      toast.error("أضف مقطع فيديو للتحليل");
-      setPhase("error");
+      fail(en ? "No video clips found to analyze." : "لم يتم العثور على مقاطع فيديو لتحليلها.");
       return;
     }
-    const granted = await requestAccess("smart-cut", 5);
-    if (!granted) { onClose(); return; }
+    if (clips.length === 0) {
+      fail(en ? "Add video clips to the timeline first." : "أضف مقاطع فيديو إلى الخط الزمني أولاً.");
+      return;
+    }
 
     runningRef.current = true;
     setPhase("analyzing");
+    setErrorMessage(null);
     setProgress(0);
+    setFoundCount(0);
     const timer = setInterval(() => setProgress((p) => Math.min(0.9, p + 0.03)), 120);
     const { thresholdDb, minSilenceMs } = SENS[sens];
 
     try {
-      // Analyze every unique video clip and remember its real silent ranges.
+      // Analyze every unique video media and remember its real silent ranges.
+      // Decode failures propagate instead of looking like "no silence".
       const silenceByMedia = new Map<string, SilenceSegment[]>();
+      const failures: string[] = [];
       for (const mediaId of videoMediaIds) {
         const media = getMediaById(mediaId);
-        if (!media?.file) continue;
-        try {
-          const segments = await detectSilenceSegments(media.file, { thresholdDb, minSilenceMs });
-          silenceByMedia.set(mediaId, segments);
-        } catch {
-          silenceByMedia.set(mediaId, []);
+        if (!media) {
+          failures.push(`${mediaId}: missing media`);
+          continue;
         }
+        try {
+          const segments = await detectSilenceSegments(media, { thresholdDb, minSilenceMs });
+          silenceByMedia.set(mediaId, segments);
+        } catch (err: any) {
+          console.warn(`[SmartCut] Silence analysis failed for ${media.name || mediaId}:`, err);
+          failures.push(`${media.name || mediaId}: ${err?.message || String(err)}`);
+        }
+      }
+      if (silenceByMedia.size === 0) {
+        clearInterval(timer);
+        fail(
+          en
+            ? "Could not analyze the audio in these video clips. The media may be unsupported or damaged."
+            : "تعذر تحليل الصوت في مقاطع الفيديو هذه. قد يكون الملف غير مدعوم أو تالفاً."
+        );
+        return;
+      }
+      if (failures.length > 0) {
+        toast.warning(
+          en
+            ? `Analyzed ${silenceByMedia.size} of ${videoMediaIds.length} media files; ${failures.length} could not be read.`
+            : `تم تحليل ${silenceByMedia.size} من ${videoMediaIds.length} ملفات؛ تعذرت قراءة ${failures.length}.`
+        );
       }
       clearInterval(timer);
       setPhase("cutting");
@@ -117,7 +149,15 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
         if (cursor < c.out) kept.push([cursor, c.out]);
 
         const usable = kept.filter(([a, b]) => b - a >= 0.06);
-        if (usable.length === 0) { nextClips.push(c); continue; }
+        if (usable.length === 0) {
+          // The whole clip is silent: remove its full timeline span.
+          removals.push({
+            start: clipStart,
+            end: clipStart + clipTimelineLen(c),
+          });
+          removedRanges++;
+          continue;
+        }
 
         // The complement of the kept ranges is what gets removed.
         let complement = c.in;
@@ -156,14 +196,21 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
         });
       }
 
-      setFoundCount(removedRanges);
-      setProgress(1);
-      setPhase("done");
-      try { navigator.vibrate?.(20); } catch { /* ignore */ }
-
-      if (removedRanges === 0) {
-        toast.info("لم يتم اكتشاف فترات صمت كافية");
+      if (removedRanges === 0 || nextClips.length === 0) {
+        setFoundCount(0);
+        setProgress(1);
+        setPhase("done");
+        try { navigator.vibrate?.(20); } catch { /* ignore */ }
+        if (removedRanges === 0) {
+          toast.info(en ? "No silent passages were found in these clips." : "لم يتم اكتشاف فترات صمت كافية");
+        } else {
+          toast.info(en ? "All clips were silent; nothing was removed." : "جميع المقاطع صامتة؛ لم يتم حذف أي شيء.");
+        }
       } else {
+        setFoundCount(removedRanges);
+        setProgress(1);
+        setPhase("done");
+        try { navigator.vibrate?.(20); } catch { /* ignore */ }
         removals.sort((a, b) => a.start - b.start);
         // Maps an old timeline time to the shortened timeline.
         const mapTime = (t: number) => {
@@ -214,11 +261,10 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
 
         toast.success(`تمت إزالة ${removedRanges} فترة صمت وتقصير الفيديو`);
       }
-    } catch (e) {
+    } catch (e: any) {
       clearInterval(timer);
       console.error(e);
-      setPhase("error");
-      toast.error("فشل تحليل الصوت");
+      fail(e?.message || (en ? "Silence analysis failed." : "فشل تحليل الصوت"));
     } finally {
       runningRef.current = false;
     }
@@ -259,9 +305,13 @@ const SmartCutOverlay = ({ open, onClose }: Props) => {
         {phase === "error" && "تعذّر التحليل"}
       </h3>
       <p className="text-xs text-muted-foreground mb-6 text-center max-w-xs">
-        {phase === "done"
-          ? foundCount > 0 ? `تمت إزالة ${foundCount} فترة صمت من الفيديو` : "لا توجد فترات صمت كافية"
-          : "يكتشف الذكاء الاصطناعي لحظات الصمت في كل المقاطع ويقطعها تلقائياً"}
+        {phase === "error" && errorMessage
+          ? errorMessage
+          : phase === "done"
+          ? foundCount > 0
+            ? (en ? `Removed ${foundCount} silent passages and shortened the video` : `تمت إزالة ${foundCount} فترة صمت من الفيديو`)
+            : (en ? "No changes were applied" : "لا توجد فترات صمت كافية")
+          : (en ? "Analyzes your clip audio and cuts silent gaps automatically while preserving clip settings." : "يكتشف الذكاء الاصطناعي لحظات الصمت في كل المقاطع ويقطعها تلقائياً")}
       </p>
 
       {/* Config: sensitivity picker */}

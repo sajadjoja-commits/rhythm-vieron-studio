@@ -4,6 +4,7 @@ import {
   CaptionTranscriptionProvider,
   CaptionTranscriptionOptions,
   CaptionSegment,
+  CaptionSource,
 } from "./types";
 import { WebCaptionProvider } from "./WebCaptionProvider";
 import { processRawSegments } from "../../lib/captionTextProcessor";
@@ -126,7 +127,7 @@ export class AndroidCaptionProvider implements CaptionTranscriptionProvider {
    * Resolve audio source to a native file path or URI suitable for VireonSTT
    */
   private async resolveNativeAudioPath(
-    source: File | Blob | Float32Array | string
+    source: CaptionSource
   ): Promise<{ path: string; isTemp: boolean } | null> {
     // Check if source object has nativePath attached
     if (source && typeof source === "object") {
@@ -193,7 +194,7 @@ export class AndroidCaptionProvider implements CaptionTranscriptionProvider {
    * Try native VireonSTT first -> if any error or missing model -> fallback to Web/WASM
    */
   public async transcribe(
-    source: File | Blob | Float32Array | string,
+    source: CaptionSource,
     options?: CaptionTranscriptionOptions
   ): Promise<CaptionSegment[]> {
     // 1. Check if running on Android and native capability is available

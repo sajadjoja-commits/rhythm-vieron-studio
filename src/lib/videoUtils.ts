@@ -1,6 +1,7 @@
 import { Capacitor } from "@/lib/native";
 import { robustSeekVideo } from "@/lib/videoSeeking";
 import { thumbnailService } from "@/services/media/ThumbnailService";
+import { fetchMediaArrayBuffer, type MediaInput } from "@/lib/mediaInput";
 
 export function getThumbnailTierCount(widthPx: number): number {
   if (widthPx < 100) return 1;
@@ -440,19 +441,51 @@ export interface SilenceSegment {
   end: number;
 }
 
-async function decodeAudioBuffer(file: File): Promise<AudioBuffer | null> {
+async function decodeAudioBuffer(source: MediaInput): Promise<AudioBuffer> {
   const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
-  if (!Ctx) return null;
-  const arrayBuffer = await file.arrayBuffer();
+  if (!Ctx) {
+    throw Object.assign(new Error("Audio decoding is not available on this device."), {
+      code: "audio_unavailable",
+    });
+  }
+  const arrayBuffer = await fetchMediaArrayBuffer(source);
   const tmpCtx = new Ctx();
   try {
     return await new Promise<AudioBuffer>((resolve, reject) => {
-      tmpCtx.decodeAudioData(arrayBuffer.slice(0), resolve, reject);
+      let settled = false;
+      const ok = (buffer: AudioBuffer) => {
+        if (settled) return;
+        settled = true;
+        resolve(buffer);
+      };
+      const fail = (err: any) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      try {
+        const maybePromise = tmpCtx.decodeAudioData(arrayBuffer.slice(0), ok, fail);
+        if (maybePromise && typeof maybePromise.catch === "function") {
+          maybePromise.catch(fail);
+        }
+      } catch (err) {
+        fail(err);
+      }
     });
-  } catch {
-    return null;
+  } catch (err: any) {
+    const error = new Error(
+      err?.message
+        ? `Could not decode audio from this media: ${err.message}`
+        : "Could not decode audio from this media."
+    ) as Error & { code?: string };
+    error.code = err?.code || "decode_failed";
+    throw error;
   } finally {
-    await tmpCtx.close?.().catch(() => {});
+    try {
+      await Promise.resolve(tmpCtx.close?.()).catch(() => {});
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -460,13 +493,16 @@ async function decodeAudioBuffer(file: File): Promise<AudioBuffer | null> {
  * Scans every channel in 20 ms windows and reports silent runs that are at
  * least `minSilenceMs` long. Interior edges are padded so cutting a run does
  * not clip the tail of the previous word or the onset of the next one.
+ *
+ * Throws when the media cannot be read or decoded instead of returning an
+ * empty list, so callers never mistake a decode failure for "no silence".
  */
 export async function detectSilenceSegments(
-  file: File,
+  source: MediaInput,
   opts: SilenceOptions = {},
 ): Promise<SilenceSegment[]> {
   const { thresholdDb = -42, minSilenceMs = 450, paddingMs = 70 } = opts;
-  const audioBuffer = await decodeAudioBuffer(file);
+  const audioBuffer = await decodeAudioBuffer(source);
   if (!audioBuffer || audioBuffer.length === 0) return [];
 
   const sampleRate = audioBuffer.sampleRate;
@@ -537,10 +573,10 @@ export async function detectSilenceSegments(
 
 // Backwards-compatible cut points: midpoint of every detected silent range.
 export async function detectSilenceCutPoints(
-  file: File,
+  source: MediaInput,
   opts: SilenceOptions = {},
 ): Promise<number[]> {
-  const segments = await detectSilenceSegments(file, opts);
+  const segments = await detectSilenceSegments(source, opts);
   return segments
     .map((s) => (s.start + s.end) / 2)
     .sort((a, b) => a - b);

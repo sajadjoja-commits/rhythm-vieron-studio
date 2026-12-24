@@ -1,18 +1,16 @@
 import { useState, useEffect } from "react";
-import { User, Globe, Moon, Sun, Monitor, LogOut, Info, Bell, BellOff, HardDrive, Trash2, Shield, Smartphone, Download, RefreshCw, CheckCircle2, ExternalLink, Copy, Share2, Crown } from "lucide-react";
+import { User, Globe, Moon, Sun, Monitor, Info, Bell, BellOff, HardDrive, Trash2, Shield, Smartphone, Download, RefreshCw, CheckCircle2 } from "lucide-react";
 import { VireonLogo } from "@/components/VireonLogo";
 import { t, setLang as applyLang } from "@/lib/i18n";
 import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 import { getLocalProfile } from "@/lib/localProfile";
-import { useAdGate } from "@/context/AdGateContext";
-import { isPremium } from "@/lib/adManager";
 
 interface SettingsScreenProps {}
 
 import { applyThemeToDOM } from "@/lib/theme";
 import { Capacitor } from "@/lib/native";
 import buildInfo from "@/build_info.json";
-import { WEB_APP_URL, copyText, isHostedWebBuild } from "@/lib/appLinks";
+import { isHostedWebBuild } from "@/lib/appLinks";
 import {
   AppUpdateService,
   describeUpdateError,
@@ -22,8 +20,6 @@ import {
 
 const SettingsScreen = (_props: SettingsScreenProps) => {
   const { installed, install, isNative } = useInstallPrompt();
-  const { openPaywall } = useAdGate();
-  const [premiumActive, setPremiumActive] = useState(() => isPremium());
   const [theme, setTheme] = useState<"dark" | "light" | "auto">(() => (localStorage.getItem("vireon:theme") as any) || "dark");
   const [lang, setLangState] = useState<"ar" | "en">(() => (localStorage.getItem("vireon:lang") as any) || "ar");
   const [notifications, setNotifications] = useState(() => localStorage.getItem("vireon:notifications") !== "0");
@@ -36,39 +32,8 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
   const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [showDebug, setShowDebug] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
 
-  const handleCopyWebLink = async () => {
-    const ok = await copyText(WEB_APP_URL);
-    setLinkCopied(ok);
-    if (ok) window.setTimeout(() => setLinkCopied(false), 2000);
-  };
 
-  const handleShareWebLink = async () => {
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share({
-          title: "VIERON AI Studio",
-          text: lang === "en" ? "Try VIERON AI Studio in the browser" : "جرّب VIERON AI Studio من المتصفح",
-          url: WEB_APP_URL,
-        });
-        return;
-      } catch {
-        /* The user dismissed the share sheet; fall back to copying. */
-      }
-    }
-    await handleCopyWebLink();
-  };
-
-  useEffect(() => {
-    const syncPremium = () => setPremiumActive(isPremium());
-    window.addEventListener("vireon:premium-changed", syncPremium);
-    window.addEventListener("storage", syncPremium);
-    return () => {
-      window.removeEventListener("vireon:premium-changed", syncPremium);
-      window.removeEventListener("storage", syncPremium);
-    };
-  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -221,39 +186,6 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
         </div>
       </div>
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Crown className={`w-4 h-4 shrink-0 ${premiumActive ? "text-amber-400" : "text-muted-foreground"}`} />
-            <div className="text-start min-w-0">
-              <p className="text-sm font-bold text-foreground">
-                {lang === "en" ? "Vireon Premium" : "Vireon Premium"}
-              </p>
-              <p className="text-[10px] text-muted-foreground">
-                {premiumActive
-                  ? (lang === "en"
-                      ? "Active — unlimited tools, no daily limit"
-                      : "مفعّل — أدوات غير محدودة بدون حد يومي")
-                  : (lang === "en"
-                      ? "Free plan: 5 actions per day"
-                      : "الخطة المجانية: 5 إجراءات يومياً")}
-              </p>
-            </div>
-          </div>
-          {premiumActive ? (
-            <span className="shrink-0 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[9px] font-extrabold uppercase border border-emerald-500/30">
-              {lang === "en" ? "Active" : "مفعّل"}
-            </span>
-          ) : (
-            <button
-              onClick={openPaywall}
-              className="shrink-0 px-3 py-1.5 rounded-xl gradient-primary text-primary-foreground text-xs font-bold"
-            >
-              {lang === "en" ? "Activate" : "تفعيل"}
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="bg-card border border-border rounded-2xl p-4 mb-4">
         <p className="text-sm font-bold text-foreground mb-1">{t("settings.theme")}</p>
         <p className="text-[10px] text-muted-foreground mb-3">{t("settings.themeNote")}</p>
         <div className="flex gap-2">
@@ -319,55 +251,6 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
             </span>
           )}
         </button>
-      </div>
-      <div className="bg-card border border-border rounded-2xl p-4 mb-4">
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Globe className="w-4 h-4 shrink-0 text-primary" />
-            <div className="text-start min-w-0">
-              <p className="text-sm font-bold text-foreground">{lang === "en" ? "Web App" : "نسخة الويب"}</p>
-              <p className="text-[10px] text-muted-foreground">
-                {lang === "en" ? "The same studio in any browser" : "نفس الاستوديو من أي متصفح"}
-              </p>
-            </div>
-          </div>
-          <span className="shrink-0 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[9px] font-extrabold uppercase border border-primary/20">
-            {lang === "en" ? "Online" : "مباشر"}
-          </span>
-        </div>
-        <a
-          href={WEB_APP_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="block text-[11px] font-mono text-primary underline underline-offset-2 break-all mb-3"
-        >
-          {WEB_APP_URL}
-        </a>
-        <div className="flex gap-2">
-          <a
-            href={WEB_APP_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl gradient-primary text-primary-foreground text-xs font-bold"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            {lang === "en" ? "Open" : "فتح"}
-          </a>
-          <button
-            onClick={handleCopyWebLink}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-secondary text-foreground text-xs font-bold"
-          >
-            {linkCopied ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-            {linkCopied ? (lang === "en" ? "Copied" : "تم النسخ") : (lang === "en" ? "Copy link" : "نسخ الرابط")}
-          </button>
-          <button
-            onClick={handleShareWebLink}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-secondary text-foreground text-xs font-bold"
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            {lang === "en" ? "Share" : "مشاركة"}
-          </button>
-        </div>
       </div>
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">
         <div className="flex items-center justify-between gap-3">

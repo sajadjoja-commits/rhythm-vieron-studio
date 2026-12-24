@@ -8,6 +8,18 @@ import { drawMotionLayer } from "@/lib/motionLayer";
 import { motionBaseSize } from "@/lib/motionGraphics";
 import { t, isRTL, getLang } from "@/lib/i18n";
 import { applyOfflineFxChain } from "@/lib/audioFx";
+import {
+  masterAudioBuffer,
+  MASTER_TARGET_LUFS,
+  TRUE_PEAK_CEILING_DB,
+} from "@/lib/audio/loudness";
+import {
+  detectSpeechIntervals,
+  buildDuckGainPoints,
+  applyFadeEnvelope,
+  MICRO_FADE_SEC,
+  MAX_TRACK_BOOST_DB,
+} from "@/lib/audio/mixPlan";
 import { Capacitor, Share } from "@/lib/native";
 import { getNativeMediaPlugin } from '@/services/nativeMediaPlugin';
 import { saveVideoToGallery } from "@/services/NativeService";
@@ -68,6 +80,20 @@ const QUALITY_OPTIONS = [
   { labelKey: "export.quality.480p", value: 480, width: 854, height: 480, bitrate: 2_500_000 },
 ];
 const FPS_OPTIONS = [24, 30, 60];
+
+function scheduleGainEnvelope(
+  param: AudioParam,
+  points: Array<{ time: number; value: number }>
+) {
+  if (!points || points.length === 0) return;
+  const first = points[0];
+  param.setValueAtTime(first.value, Math.max(0, first.time));
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i];
+    if (p.time <= points[i - 1].time + 0.001) continue;
+    param.linearRampToValueAtTime(p.value, Math.max(0, p.time));
+  }
+}
 
 // Authentic Brand Icons for Social Sharing
 const TikTokIcon = () => (
@@ -737,13 +763,10 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const sampleRate = 44100;
         const offlineCtx = new OfflineAudioContext(2, Math.max(1, Math.ceil(totalDuration * sampleRate)), sampleRate);
 
-        // Master DynamicsCompressorNode configured as a soft limiter to eliminate distortion/clipping
-        const masterLimiter = offlineCtx.createDynamicsCompressor();
-        masterLimiter.threshold.setValueAtTime(-3, 0);
-        masterLimiter.knee.setValueAtTime(3, 0);
-        masterLimiter.ratio.setValueAtTime(20, 0);
-        masterLimiter.attack.setValueAtTime(0.003, 0);
-        masterLimiter.release.setValueAtTime(0.25, 0);
+        // Sources are summed on a clean master bus; loudness normalization,
+        // true-peak limiting and micro-fades are applied after rendering.
+        const masterLimiter = offlineCtx.createGain();
+        masterLimiter.gain.setValueAtTime(1, 0);
         masterLimiter.connect(offlineCtx.destination);
 
         // Phase A: Pre-decode required audio buffers with bounded concurrency (1 if any source > 50MB, else 2)
@@ -790,18 +813,60 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
                 const clipVol = (clip.volume !== undefined ? clip.volume : 1) * videoVolume;
 
                 if (rmsDb > -42 && clipVol > 0.05) {
-                  activeVoiceIntervals.push({
-                    start: clipStart,
-                    end: clipEnd,
-                    gain: clipVol,
-                  });
+                  // Duck background music only during real speech energy, not for the
+                  // whole duration of every audible clip.
+                  const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1;
+                  const speech = detectSpeechIntervals(
+                    buffer,
+                    startOffset,
+                    srcDuration,
+                    clipStart,
+                    clipSpeed
+                  );
+                  for (const sp of speech) {
+                    activeVoiceIntervals.push({
+                      start: sp.start,
+                      end: sp.end,
+                      gain: clipVol,
+                    });
+                  }
                 }
               }
             }
           }
         }
 
-        // Phase B: Render background music & voiceover tracks with gentle RMS normalization and smooth ducking
+        // Voice-over / video-audio tracks are also speech sources for ducking.
+        for (const track of audioTracks) {
+          if (track.kind !== "voice" && track.kind !== "video-audio") continue;
+          if (track.muted || track.volume <= 0) continue;
+          const buffer = audioBufferCache[track.url];
+          if (!buffer) continue;
+          const startOffset = Math.min(track.offset || 0, buffer.duration);
+          const playDuration = Math.max(0, Math.min(track.duration, buffer.duration - startOffset));
+          if (playDuration <= 0) continue;
+          const { rmsDb } = calculateBufferRMS(buffer, startOffset, playDuration);
+          if (rmsDb <= -42) continue;
+          for (const sp of detectSpeechIntervals(buffer, startOffset, playDuration, track.start, 1)) {
+            activeVoiceIntervals.push({ start: sp.start, end: sp.end, gain: track.volume });
+          }
+        }
+
+        // Merge overlapping speech intervals so ducking curves stay efficient.
+        activeVoiceIntervals.sort((a, b) => a.start - b.start);
+        const mergedSpeech: Array<{ start: number; end: number; gain: number }> = [];
+        for (const iv of activeVoiceIntervals) {
+          const last = mergedSpeech[mergedSpeech.length - 1];
+          if (last && iv.start <= last.end + 0.02) {
+            last.end = Math.max(last.end, iv.end);
+            last.gain = Math.max(last.gain, iv.gain);
+          } else {
+            mergedSpeech.push({ ...iv });
+          }
+        }
+        const speechIntervals = mergedSpeech.map(({ start, end }) => ({ start, end }));
+
+        // Phase B: Render background music & voiceover tracks with gentle RMS normalization and speech-only ducking
         let audioTrackCount = 0;
         for (const track of audioTracks) {
           if (abortControllerRef.current) return;
@@ -814,74 +879,33 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
               if (playDuration > 0) {
                 const { rmsDb: trackRms } = calculateBufferRMS(buffer, startOffset, playDuration);
-                const autoLevelMultiplier = computeNormalizedGain(trackRms, -20.0, 3.5, -7.5);
+                const autoLevelMultiplier = computeNormalizedGain(
+                  trackRms,
+                  -20.0,
+                  MAX_TRACK_BOOST_DB,
+                  -7.5
+                );
                 const nominalGain = track.volume * (track.muted ? 0 : 1) * autoLevelMultiplier;
 
                 const source = offlineCtx.createBufferSource();
                 source.buffer = buffer;
                 const gainNode = offlineCtx.createGain();
 
-                const overlappingSpeech = activeVoiceIntervals.filter(
-                  (interval) => interval.end > track.start && interval.start < trackEnd
-                );
-
-                if (overlappingSpeech.length > 0 && nominalGain > 0.01) {
-                  const duckedGain = nominalGain * 0.42;
-                  const points: Array<{ time: number; value: number }> = [];
-
-                  const isInitiallyInSpeech = overlappingSpeech.some(
-                    (s) => track.start >= s.start && track.start < s.end
-                  );
-                  points.push({
-                    time: Math.max(0, track.start),
-                    value: isInitiallyInSpeech ? duckedGain : nominalGain,
-                  });
-
-                  for (const speech of overlappingSpeech) {
-                    const sStart = Math.max(track.start, speech.start);
-                    const sEnd = Math.min(trackEnd, speech.end);
-
-                    if (sEnd > sStart) {
-                      const rampDownStart = Math.max(track.start, sStart - 0.25);
-                      if (rampDownStart > track.start && !isInitiallyInSpeech) {
-                        points.push({ time: rampDownStart, value: nominalGain });
-                      }
-                      points.push({ time: sStart, value: duckedGain });
-                      points.push({ time: sEnd, value: duckedGain });
-
-                      const rampUpEnd = Math.min(trackEnd, sEnd + 0.35);
-                      if (rampUpEnd > sEnd) {
-                        points.push({ time: rampUpEnd, value: nominalGain });
-                      }
-                    }
-                  }
-
-                  points.push({ time: trackEnd, value: points[points.length - 1]?.value ?? nominalGain });
-
-                  points.sort((a, b) => a.time - b.time);
-                  const sanitizedPoints: Array<{ time: number; value: number }> = [];
-                  for (const p of points) {
-                    if (sanitizedPoints.length === 0) {
-                      sanitizedPoints.push(p);
-                    } else {
-                      const last = sanitizedPoints[sanitizedPoints.length - 1];
-                      if (p.time > last.time + 0.005) {
-                        sanitizedPoints.push(p);
-                      }
-                    }
-                  }
-
-                  if (sanitizedPoints.length > 0) {
-                    gainNode.gain.setValueAtTime(sanitizedPoints[0].value, sanitizedPoints[0].time);
-                    for (let i = 1; i < sanitizedPoints.length; i++) {
-                      gainNode.gain.linearRampToValueAtTime(sanitizedPoints[i].value, sanitizedPoints[i].time);
-                    }
-                  } else {
-                    gainNode.gain.setValueAtTime(nominalGain, track.start);
-                  }
-                } else {
-                  gainNode.gain.setValueAtTime(nominalGain, track.start);
-                }
+                const isMusicOrSfx = track.kind !== "voice" && track.kind !== "video-audio";
+                const duckPoints = buildDuckGainPoints({
+                  trackStart: track.start,
+                  trackEnd,
+                  nominalGain,
+                  speechIntervals: isMusicOrSfx ? speechIntervals : [],
+                });
+                const envelopePoints = applyFadeEnvelope(duckPoints, {
+                  trackStart: track.start,
+                  trackEnd,
+                  fadeInSec: track.fadeIn ?? 0,
+                  fadeOutSec: track.fadeOut ?? 0,
+                  microFadeSec: MICRO_FADE_SEC,
+                });
+                scheduleGainEnvelope(gainNode.gain, envelopePoints);
 
                 source.connect(gainNode);
                 const fxOut = applyOfflineFxChain(offlineCtx, gainNode, track.fx || "none");
@@ -921,7 +945,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
                   if (srcDuration > 0) {
                     const { rmsDb: clipRms } = calculateBufferRMS(buffer, startOffset, srcDuration);
-                    const clipAutoGain = computeNormalizedGain(clipRms, -19.0, 4.5, -6.0);
+                    const clipAutoGain = computeNormalizedGain(
+                      clipRms,
+                      -19.0,
+                      MAX_TRACK_BOOST_DB,
+                      -6.0
+                    );
 
                     const source = offlineCtx.createBufferSource();
                     source.buffer = buffer;
@@ -997,14 +1026,30 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             if (buffer) {
               try {
                 const ovVol = ov.volume !== undefined ? ov.volume : 1;
+                const ovStart = Math.max(0, ov.start);
+                const ovDuration = Math.min(buffer.duration, Math.max(0.1, ov.end - ov.start));
+                const ovEnd = ovStart + ovDuration;
+                const { rmsDb: ovRms } = calculateBufferRMS(buffer, 0, ovDuration);
+                const ovAutoGain = computeNormalizedGain(ovRms, -19.0, MAX_TRACK_BOOST_DB, -6.0);
                 const source = offlineCtx.createBufferSource();
                 source.buffer = buffer;
                 const gainNode = offlineCtx.createGain();
-                gainNode.gain.setValueAtTime(ovVol, Math.max(0, ov.start));
+                const ovDuck = buildDuckGainPoints({
+                  trackStart: ovStart,
+                  trackEnd: ovEnd,
+                  nominalGain: ovVol * ovAutoGain,
+                  speechIntervals: [],
+                });
+                const ovEnvelope = applyFadeEnvelope(ovDuck, {
+                  trackStart: ovStart,
+                  trackEnd: ovEnd,
+                  microFadeSec: MICRO_FADE_SEC,
+                });
+                scheduleGainEnvelope(gainNode.gain, ovEnvelope);
                 source.connect(gainNode);
-                gainNode.connect(masterLimiter);
-                const ovDuration = Math.min(buffer.duration, Math.max(0.1, ov.end - ov.start));
-                source.start(Math.max(0, ov.start), 0, ovDuration);
+                const fxOut = applyOfflineFxChain(offlineCtx, gainNode, "none");
+                fxOut.connect(masterLimiter);
+                source.start(ovStart, 0, ovDuration);
                 scheduledAudioSourcesCount++;
               } catch (ovErr) {
                 console.warn("Video overlay audio scheduling notice:", ovErr);
@@ -1021,8 +1066,15 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         if (scheduledAudioSourcesCount > 0) {
           try {
             const mixedBuffer = await offlineCtx.startRendering();
-            const { rmsDb: mixedRmsDb, peak: mixedPeak } = calculateBufferRMS(mixedBuffer);
-            if (mixedRmsDb > -68 || mixedPeak >= 0.0002) {
+            // Shared preview/export mastering: normalize towards -14 LUFS
+            // (up to +12 dB boost) and enforce a -1 dBTP true-peak ceiling.
+            const masterReport = masterAudioBuffer(mixedBuffer, {
+              targetLufs: MASTER_TARGET_LUFS,
+              ceilingDb: TRUE_PEAK_CEILING_DB,
+              maxBoostDb: MAX_TRACK_BOOST_DB,
+              microFadeMs: 10,
+            });
+            if (!masterReport.silent && Number.isFinite(masterReport.lufsAfter)) {
               renderedAudioBuffer = mixedBuffer;
             } else {
               hasAudioSources = false;
@@ -1064,6 +1116,91 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
     }
     const captionLayoutCache = new Map<string, CachedCaptionLayout>();
 
+    // Decode-ahead pipeline: alternate two video elements per active source so the
+    // next frame seeks/decodes while the current frame paints overlays and encodes.
+    const lookaheadPairs = new Map<string, HTMLVideoElement[]>();
+    interface ScheduledVideoFrame {
+      frameIndex: number;
+      clipId: string | null;
+      videoEl: HTMLVideoElement | null;
+      promise: Promise<void>;
+    }
+    let scheduledVideoFrame: ScheduledVideoFrame | null = null;
+
+    const waitForVideoMetadata = (vid: HTMLVideoElement): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (vid.readyState >= 1) {
+          resolve();
+          return;
+        }
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          vid.removeEventListener("loadedmetadata", finish);
+          vid.removeEventListener("loadeddata", finish);
+          vid.removeEventListener("error", finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, 3000);
+        vid.addEventListener("loadedmetadata", finish);
+        vid.addEventListener("loadeddata", finish);
+        vid.addEventListener("error", finish);
+      });
+
+    const scheduleVideoFrame = (elapsed: number, frameIndex: number): ScheduledVideoFrame => {
+      const res = resolveTimelineTime(elapsed);
+      const mediaItem = res ? mediaById.get(res.clip.mediaId) ?? null : null;
+      if (!res || !mediaItem || mediaItem.type !== "video") {
+        return { frameIndex, clipId: res?.clip.id ?? null, videoEl: null, promise: Promise.resolve() };
+      }
+      const primary = (preloadedMap[res.clip.id] ||
+        preloadedMap[res.clip.mediaId] ||
+        preloadedMap[mediaItem.id] ||
+        preloadedMap[mediaItem.url]) as HTMLVideoElement | undefined;
+      if (!primary) {
+        return { frameIndex, clipId: res.clip.id, videoEl: null, promise: Promise.resolve() };
+      }
+      const pairKey = mediaItem.id || mediaItem.url || res.clip.id;
+      let pair = lookaheadPairs.get(pairKey);
+      if (!pair) {
+        pair = [primary];
+        lookaheadPairs.set(pairKey, pair);
+      }
+      const slot = frameIndex & 1;
+      let vid = pair[slot];
+      if (!vid) {
+        vid = document.createElement("video");
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = "auto";
+        vid.disablePictureInPicture = true;
+        if (primary.crossOrigin) vid.crossOrigin = primary.crossOrigin;
+        hiddenContainer.appendChild(vid);
+        trackedVideos.add(vid);
+        vid.src = primary.currentSrc || primary.src || mediaItem.url;
+        vid.load();
+        pair[slot] = vid;
+      }
+      vid.muted = true;
+      const speed = res.clip.speed && res.clip.speed > 0 ? res.clip.speed : 1;
+      try {
+        vid.playbackRate = speed;
+      } catch {}
+      const promise = (async () => {
+        if (vid!.readyState < 1) await waitForVideoMetadata(vid!);
+        if (seekAbortController.signal.aborted) return;
+        await robustSeekVideo(vid!, res.mediaTime, {
+          timeoutMs: 1500,
+          toleranceSec: seekToleranceSec,
+          fps: fpsVal,
+          signal: seekAbortController.signal,
+        });
+      })();
+      return { frameIndex, clipId: res.clip.id, videoEl: vid, promise };
+    };
+
     // High performance frame renderer function shared by WebCodecs, FFmpeg, and MediaRecorder fallback
     const drawFrameAtTime = async (elapsed: number) => {
       // Pre-compute unified VFX state for this timestamp with exact dimension scaling
@@ -1072,21 +1209,17 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       // Resolve current clip and timing details
       const resClip = resolveTimelineTime(elapsed);
       const activeMedia = resClip ? (mediaById.get(resClip.clip.mediaId) ?? null) : null;
+      const frameIndex = Math.max(0, Math.round(elapsed * fpsVal));
 
-      // Seek active video if needed
-      if (resClip && activeMedia && activeMedia.type === "video") {
-        const preloadedVid = (preloadedMap[resClip.clip.id] || preloadedMap[resClip.clip.mediaId]) as HTMLVideoElement;
-        if (preloadedVid) {
-          preloadedVid.muted = true;
-          preloadedVid.playbackRate = resClip.clip.speed && resClip.clip.speed > 0 ? resClip.clip.speed : 1;
-          await robustSeekVideo(preloadedVid, resClip.mediaTime, {
-            timeoutMs: 1500,
-            toleranceSec: seekToleranceSec,
-            fps: fpsVal,
-            signal: seekAbortController.signal,
-          });
-        }
+      // Wait for the decode-ahead frame if it was already scheduled; otherwise decode now.
+      let preparedFrame = scheduledVideoFrame;
+      if (!preparedFrame || preparedFrame.frameIndex !== frameIndex) {
+        preparedFrame = scheduleVideoFrame(elapsed, frameIndex);
+        scheduledVideoFrame = preparedFrame;
       }
+      await preparedFrame.promise;
+      const activeFrameVideo =
+        preparedFrame.clipId === resClip?.clip.id ? preparedFrame.videoEl : null;
 
       // Clear offscreen canvas with appropriate background color
       let bgFillColor = "#000000";
@@ -1157,7 +1290,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         // 4. Render actual preloaded media layer (with shared WYSIWYG mask support)
         const drawActiveClipMedia = (targetCtx: CanvasRenderingContext2D, centerOrigin: boolean) => {
           if (activeMedia.type === "video") {
-            const preloadedVid = (preloadedMap[clip.id] || preloadedMap[clip.mediaId]) as HTMLVideoElement;
+            const preloadedVid = activeFrameVideo;
             if (preloadedVid && preloadedVid.videoWidth > 0) {
               const vw = preloadedVid.videoWidth;
               const vh = preloadedVid.videoHeight;
@@ -1212,7 +1345,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             ctx.save();
             ctx.filter = `blur(${invTRatio * 24}px)`;
             if (activeMedia.type === "video") {
-              const preloadedVid = (preloadedMap[clip.id] || preloadedMap[clip.mediaId]) as HTMLVideoElement;
+              const preloadedVid = activeFrameVideo;
               if (preloadedVid && preloadedVid.videoWidth > 0) {
                 const vw = preloadedVid.videoWidth;
                 const vh = preloadedVid.videoHeight;
@@ -1536,6 +1669,14 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
           ctx.restore();
         }
+      }
+
+      // Decode-ahead: start seeking/decoding the next frame on the alternate element
+      // while motion/caption overlays paint and the encoder works on this frame.
+      if (frameIndex + 1 < totalFrames && !seekAbortController.signal.aborted) {
+        scheduledVideoFrame = scheduleVideoFrame((frameIndex + 1) / fpsVal, frameIndex + 1);
+      } else {
+        scheduledVideoFrame = null;
       }
 
       // Draw ALL VFX layers using unified VFX engine (guaranteeing 100% WYSIWYG preview parity)

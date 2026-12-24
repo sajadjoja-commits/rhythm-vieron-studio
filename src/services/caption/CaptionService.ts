@@ -4,6 +4,7 @@ import {
   CaptionTranscriptionOptions,
   CaptionSegment,
   CaptionPlatform,
+  CaptionSource,
 } from "./types";
 import { WebCaptionProvider } from "./WebCaptionProvider";
 import { AndroidCaptionProvider } from "./AndroidCaptionProvider";
@@ -69,7 +70,7 @@ export class CaptionService {
    * Transcribe audio/video source using the active platform provider
    */
   public async transcribe(
-    source: File | Blob | Float32Array | string,
+    source: CaptionSource,
     options?: CaptionTranscriptionOptions
   ): Promise<CaptionSegment[]> {
     const provider = this.getProvider();

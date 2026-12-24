@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo, lazy, Suspense } from "react";
 import {
   ArrowRight, Play, Pause, PauseCircle, Scissors, Type, Music, Sparkles, Ratio, Download,
   Image as ImageIcon, Video, Plus, Wand2, Loader2, Palette, Activity, Layers,
@@ -8,7 +8,6 @@ import {
 import { useMedia, TransitionType, Clip, interpolateKeyframes, clipSpeedAtTimeline, OverlayItem, MediaItem } from "@/context/MediaContext";
 import { computeVfxState } from "@/lib/vfxEngine";
 import { hasMask, maskDataUrl, getEffectiveMask, type MaskConfig } from "@/lib/maskEngine";
-import MaskPanel from "@/components/editor/MaskPanel";
 import MaskFreeformOverlay from "@/components/editor/MaskFreeformOverlay";
 import MediaPicker from "@/components/MediaPicker";
 import Timeline from "@/components/editor/Timeline";
@@ -16,27 +15,32 @@ import SpeedPanel from "@/components/editor/SpeedPanel";
 import SmartCutOverlay from "@/components/editor/SmartCutOverlay";
 import CoverPicker from "@/components/editor/CoverPicker";
 import TransitionPanel from "@/components/editor/TransitionPanel";
-import CaptionPanel from "@/components/editor/CaptionPanel";
 import CaptionOverlay from "@/components/editor/CaptionOverlay";
 import CaptionTimeline from "@/components/editor/CaptionTimeline";
 import TransitionFx from "@/components/editor/TransitionFx";
 import AudioTimeline from "@/components/editor/AudioTimeline";
 import AudioPlayback from "@/components/editor/AudioPlayback";
-import MusicPanel from "@/components/editor/MusicPanel";
 import FilterTimeline from "@/components/editor/FilterTimeline";
 import VfxTimeline from "@/components/editor/VfxTimeline";
-import FilterPanel from "@/components/editor/FilterPanel";
-import VfxPanel from "@/components/editor/VfxPanel";
 import OverlayTimeline from "@/components/editor/OverlayTimeline";
-import OverlayPanel from "@/components/editor/OverlayPanel";
-import MotionPanel from "@/components/editor/MotionPanel";
-import AgentPanel from "@/components/editor/AgentPanel";
 import InteractiveOverlay from "@/components/editor/InteractiveOverlay";
-import ExportDialog from "@/components/editor/ExportDialog";
-import PublishTemplateDialog from "@/components/editor/PublishTemplateDialog";
-import RatioPanel from "@/components/editor/RatioPanel";
 import CropOverlay from "@/components/editor/CropOverlay";
-import { AIToolsPanel } from "@/components/editor/AIToolsPanel";
+
+// Heavy editor panels are loaded on demand so startup and playback stay light.
+const MaskPanel = lazy(() => import("@/components/editor/MaskPanel"));
+const CaptionPanel = lazy(() => import("@/components/editor/CaptionPanel"));
+const MusicPanel = lazy(() => import("@/components/editor/MusicPanel"));
+const FilterPanel = lazy(() => import("@/components/editor/FilterPanel"));
+const VfxPanel = lazy(() => import("@/components/editor/VfxPanel"));
+const OverlayPanel = lazy(() => import("@/components/editor/OverlayPanel"));
+const MotionPanel = lazy(() => import("@/components/editor/MotionPanel"));
+const ExportDialog = lazy(() => import("@/components/editor/ExportDialog"));
+const PublishTemplateDialog = lazy(() => import("@/components/editor/PublishTemplateDialog"));
+const AIToolsPanel = lazy(() =>
+  import("@/components/editor/AIToolsPanel").then((m) => ({ default: m.AIToolsPanel }))
+);
+const AgentPanel = lazy(() => import("@/components/editor/AgentPanel"));
+const RatioPanel = lazy(() => import("@/components/editor/RatioPanel"));
 import { toast } from "sonner";
 import { playSfx } from "@/lib/soundFx";
 import { attachFxChain } from "@/lib/audioFx";
@@ -49,6 +53,18 @@ import { verifyProcessedVideoSource } from "@/lib/processedVideoPreview";
 import { readLaunchRequest } from "@/lib/native/launchProject";
 import { callNative } from "@/lib/native";
 import { registerEditorCommandHandler, isEditorPanelCommand } from "@/lib/native/editorCommands";
+import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  getPreviewAutoGain,
+  usePreviewAudioInfo,
+  usePreviewAudioInfos,
+} from "@/lib/audio/previewAudioAnalysis";
+import {
+  mapSpeechIntervalsToTimeline,
+  mergeIntervals,
+  MAX_TRACK_BOOST_DB,
+  type TimeInterval,
+} from "@/lib/audio/mixPlan";
 
 interface EditorScreenProps {
   onBack: () => void;
@@ -246,6 +262,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   const previewRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | undefined>(undefined);
   const lastTickRef = useRef<number>(0);
+  const lastUiStateRef = useRef<number>(0);
   const tracksContainerRef = useRef<HTMLDivElement>(null);
   const pinchRef = useRef<{ 
     dist: number; 
@@ -304,6 +321,69 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     if (!resolved?.clip) return 1;
     return interpolateKeyframes(resolved.clip, "volume", clipLocalTime, resolved.clip.volume ?? 1);
   }, [resolved?.clip, clipLocalTime]);
+
+  const isMobileViewport = useIsMobile();
+
+  // Shared preview audio analysis: auto-level for the active clip + speech
+  // ranges so music ducks only while voice/video speech is audible.
+  const activeClipAudioUrl =
+    resolved?.clip && activeMedia?.type === "video" && !resolved.clip.muteOriginalAudio
+      ? resolved.clip.processedAudioUrl || activeMedia.url
+      : null;
+  const activeClipAudioInfo = usePreviewAudioInfo(activeClipAudioUrl);
+  const clipAutoGain = activeClipAudioInfo
+    ? getPreviewAutoGain(activeClipAudioInfo, -19, -6)
+    : 1;
+  const trackPreviewInfos = usePreviewAudioInfos(audioTracks.map((t) => t.url));
+  const previewSpeechIntervals = useMemo<TimeInterval[]>(() => {
+    const intervals: TimeInterval[] = [];
+    const clip = resolved?.clip;
+    if (clip && activeClipAudioInfo) {
+      const startOffset = Math.min(clip.in ?? 0, activeClipAudioInfo.duration);
+      const srcDuration = Math.max(
+        0,
+        Math.min(clip.out ?? activeClipAudioInfo.duration, activeClipAudioInfo.duration) - startOffset
+      );
+      const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1;
+      intervals.push(
+        ...mapSpeechIntervalsToTimeline(
+          activeClipAudioInfo.speechSourceIntervals,
+          startOffset,
+          srcDuration,
+          resolved.clipStart,
+          clipSpeed
+        )
+      );
+    }
+    for (const track of audioTracks) {
+      if (track.kind !== "voice" && track.kind !== "video-audio") continue;
+      if (track.muted || track.volume <= 0) continue;
+      const info = trackPreviewInfos[track.url];
+      if (!info) continue;
+      const startOffset = Math.min(track.offset || 0, info.duration);
+      const playDuration = Math.min(
+        track.duration,
+        Math.max(0, info.duration - startOffset)
+      );
+      if (playDuration <= 0) continue;
+      intervals.push(
+        ...mapSpeechIntervalsToTimeline(
+          info.speechSourceIntervals,
+          startOffset,
+          playDuration,
+          track.start,
+          1
+        )
+      );
+    }
+    return mergeIntervals(intervals);
+  }, [
+    resolved?.clip?.id,
+    resolved?.clipStart,
+    activeClipAudioInfo,
+    audioTracks,
+    trackPreviewInfos,
+  ]);
 
   const activeFlipH = resolved?.clip.flipH ?? false;
   const activeFlipV = resolved?.clip.flipV ?? false;
@@ -1313,7 +1393,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
 
       // Active element audio setup
       standbyEl.muted = videoMuted;
-      const targetVol = (videoVolume ?? 1) * (activeVolume ?? 1);
+      const targetVol = (videoVolume ?? 1) * (activeVolume ?? 1) * clipAutoGain;
       standbyEl.volume = Math.max(0, Math.min(1, targetVol));
       standbyEl.playbackRate = resolvedClipSpeed && resolvedClipSpeed > 0 ? resolvedClipSpeed : 1;
 
@@ -1360,7 +1440,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
           setMediaError(false);
         }
         activeEl.muted = videoMuted;
-        const targetVol = (videoVolume ?? 1) * (activeVolume ?? 1);
+        const targetVol = (videoVolume ?? 1) * (activeVolume ?? 1) * clipAutoGain;
         activeEl.volume = Math.max(0, Math.min(1, targetVol));
         activeEl.playbackRate = resolvedClipSpeed && resolvedClipSpeed > 0 ? resolvedClipSpeed : 1;
         const target = resolvedMediaTime || 0.001;
@@ -1382,7 +1462,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         else slot0ClipIdRef.current = nextClip.id;
       }
     }
-  }, [resolvedClipId, resolvedClipIndex, resolvedMediaTime, resolvedClipSpeed, activeMedia?.id, activeMedia?.type, clips, videoMuted, videoVolume, activeVolume, preloadSlot, getMediaById, resolvePreviewSource]);
+  }, [resolvedClipId, resolvedClipIndex, resolvedMediaTime, resolvedClipSpeed, activeMedia?.id, activeMedia?.type, clips, videoMuted, videoVolume, activeVolume, clipAutoGain, preloadSlot, getMediaById, resolvePreviewSource]);
 
   // Seamless source swap when toggling between original and processed AI video
   useEffect(() => {
@@ -1403,57 +1483,80 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
     }
   }, [resolvedClipId, resolvePreviewSource]);
 
+  const videoFxChainRef = useRef<ReturnType<typeof attachFxChain> | null>(null);
+
   // Synchronize audio volume and mute across dual slots (standby is always muted)
   useEffect(() => {
     const vA = videoRefA.current;
     const vB = videoRefB.current;
-    const targetVol = (videoVolume ?? 1) * (activeVolume ?? 1);
-    const clampedVol = Math.max(0, Math.min(1, targetVol));
-    const finalVol = Number.isFinite(clampedVol) ? clampedVol : 1;
+    const rawVol = (videoVolume ?? 1) * (activeVolume ?? 1) * clipAutoGain;
+    const effectiveVol = videoMuted ? 0 : Math.max(0, Number.isFinite(rawVol) ? rawVol : 1);
+    const clampedVol = Math.max(0, Math.min(1, effectiveVol));
+    const chain = videoFxChainRef.current;
+
+    const applyActive = (el: HTMLVideoElement | null) => {
+      if (!el) return;
+      el.muted = videoMuted;
+      if (chain) {
+        // WebAudio gain path supports the shared +12 dB auto-level boost.
+        el.volume = 1;
+        try {
+          chain.gain.gain.value = effectiveVol;
+        } catch {
+          el.volume = clampedVol;
+        }
+      } else {
+        el.volume = clampedVol;
+      }
+    };
 
     if (activeSlot === 0) {
-      if (vA) {
-        vA.muted = videoMuted;
-        vA.volume = finalVol;
-      }
-      if (vB) {
-        vB.muted = true;
-      }
+      applyActive(vA);
+      if (vB) vB.muted = true;
     } else {
-      if (vB) {
-        vB.muted = videoMuted;
-        vB.volume = finalVol;
-      }
-      if (vA) {
-        vA.muted = true;
-      }
+      applyActive(vB);
+      if (vA) vA.muted = true;
     }
-  }, [activeSlot, videoMuted, videoVolume, activeVolume]);
-
-  const videoFxChainRef = useRef<ReturnType<typeof attachFxChain> | null>(null);
+  }, [activeSlot, videoMuted, videoVolume, activeVolume, clipAutoGain]);
 
   useEffect(() => {
     const activeEl = activeSlot === 0 ? videoRefA.current : videoRefB.current;
+    if (videoFxChainRef.current) {
+      videoFxChainRef.current.cleanup();
+      videoFxChainRef.current = null;
+    }
     if (!activeEl || activeMedia?.type !== "video") return;
+    const rawVol = (videoVolume ?? 1) * (activeVolume ?? 1) * clipAutoGain;
+    const effectiveVol = videoMuted ? 0 : Math.max(0, Number.isFinite(rawVol) ? rawVol : 1);
     try {
       const ctx = getAudioContext();
-      if (!ctx) return;
+      if (!ctx) {
+        activeEl.volume = Math.max(0, Math.min(1, effectiveVol));
+        return;
+      }
       if (ctx.state === "suspended") ctx.resume().catch(() => {});
-      if (videoFxChainRef.current) {
-        videoFxChainRef.current.cleanup();
-        videoFxChainRef.current = null;
-      }
-      if (videoAudioFx && videoAudioFx !== "none") {
-        videoFxChainRef.current = attachFxChain(ctx, activeEl, videoAudioFx, videoVolume * activeVolume, videoMuted);
-      }
+      const chain = attachFxChain(ctx, activeEl, videoAudioFx || "none", effectiveVol, videoMuted);
+      activeEl.volume = 1;
+      chain.gain.gain.value = effectiveVol;
+      videoFxChainRef.current = chain;
     } catch (e) {
+      activeEl.volume = Math.max(0, Math.min(1, effectiveVol));
       console.warn("videoFxChain error", e);
     }
-  }, [activeSlot, videoAudioFx, videoMuted, videoVolume, activeVolume, activeMedia?.id, activeMedia?.type]);
+    return () => {
+      if (videoFxChainRef.current) {
+        try {
+          videoFxChainRef.current.cleanup();
+        } catch {}
+        videoFxChainRef.current = null;
+      }
+    };
+  }, [activeSlot, videoAudioFx, videoMuted, videoVolume, activeVolume, clipAutoGain, activeMedia?.id, activeMedia?.type, resolvedClipId]);
 
   useEffect(() => {
     if (!isPlaying || !hasMedia) return;
     lastTickRef.current = performance.now();
+    lastUiStateRef.current = performance.now();
     const activeEl = activeSlotRef.current === 0 ? videoRefA.current : videoRefB.current;
     const curR = resolveTimelineTime(currentTimeRef.current);
     const curMedia = curR ? getMediaById(curR.clip.mediaId) : null;
@@ -1483,7 +1586,12 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
       }
 
       currentTimeRef.current = nextTime;
-      setCurrentTime(nextTime);
+      // Keep the clock ref at display refresh rate (audio/video sync) while
+      // publishing React state at ~30 Hz so panels/timelines don't rerender 60x/s.
+      if (now - lastUiStateRef.current >= 32) {
+        lastUiStateRef.current = now;
+        setCurrentTime(nextTime);
+      }
 
       // Soft lock: active video element is kept in close alignment with timeline time
       const curActive = activeSlotRef.current === 0 ? videoRefA.current : videoRefB.current;
@@ -2241,8 +2349,8 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
                     onMouseLeave={onPreviewMouseUp}
                     onWheel={onPreviewWheel}
                   >
-              {/* Blurred Mirror Background Layer for Social Media / YouTube framing */}
-              {fitMode === "blur" && activeMedia && mediaReady && (
+              {/* Blurred Mirror Background Layer for Social Media / YouTube framing (skipped on phones to save a second decoder) */}
+              {!isMobileViewport && fitMode === "blur" && activeMedia && mediaReady && (
                 <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-50 scale-125 blur-xl select-none">
                   {activeMedia.type === "video" ? (
                     <video src={activePreviewUrl || activeMedia.url} className="w-full h-full object-cover" muted playsInline />
@@ -2713,7 +2821,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
 </div>
 
       {/* Audio playback engine */}
-      <AudioPlayback tracks={audioTracks} currentTime={currentTime} isPlaying={isPlaying} />
+      <AudioPlayback tracks={audioTracks} currentTime={currentTime} isPlaying={isPlaying} speechIntervals={previewSpeechIntervals} />
 
       {/* Bottom workspace */}
       <div className="relative z-20 bg-card border-t border-border flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -2959,6 +3067,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
       </div>
 
       {/* Panels — pop from bottom */}
+      <Suspense fallback={null}>
       {tool === "ai" && (
           <AIToolsPanel
             open={tool === "ai"}
@@ -3063,11 +3172,13 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
             }}
           />
         )}
+      </Suspense>
 
       {/* Smart cut animated overlay */}
       <SmartCutOverlay open={showSmartCut} onClose={() => setShowSmartCut(false)} />
 
       {/* Export Dialog */}
+      <Suspense fallback={null}>
       <ExportDialog
         open={showExportDialog}
         onClose={() => setShowExportDialog(false)}
@@ -3082,8 +3193,10 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         initialQuality={NATIVE_LAUNCH.exportQuality}
         initialFps={NATIVE_LAUNCH.exportFps}
       />
+      </Suspense>
 
       {/* Publish Template Dialog */}
+      <Suspense fallback={null}>
       <PublishTemplateDialog
         open={showPublishTemplateDialog}
         onClose={() => setShowPublishTemplateDialog(false)}
@@ -3091,6 +3204,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         videoRef={videoRef as React.RefObject<HTMLVideoElement>}
         activeRatio={activeRatio}
       />
+      </Suspense>
 
       {/* Crop Media Overlay */}
       <CropOverlay
