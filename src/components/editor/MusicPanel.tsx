@@ -2,7 +2,8 @@ import { useRef, useState, useEffect, useMemo } from "react";
 import { useMedia, AudioFxType } from "@/context/MediaContext";
 import { Upload, Music2, Sparkles, Mic, Wand2, X, Loader2, Activity, Scissors, Plus, Check, Play, Pause, Trash2, Image as ImageIcon, Link, Film, Clock, RotateCw } from "lucide-react";
 import { toast } from "sonner";
-import { extractVideoAudioFile } from "@/lib/extractVideoAudio";
+import { describeVideoAudioError } from "@/lib/extractVideoAudio";
+import { extractAndSaveVideoAudio } from "@/lib/extractAudioLibrary";
 import { analyzeBeats, analyzeBeatsFromUrl } from "@/lib/audioAnalysis";
 import { reverseAudioUrl } from "@/lib/audioFx";
 import { BUILTIN_TRACKS, BuiltinTrack, getGenreCoverImage, loadBundledMusicTracks, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, generateSvgCoverFallback } from "@/lib/builtinMusic";
@@ -328,7 +329,16 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const [musicQuery, setMusicQuery] = useState("");
   const [musicGenre, setMusicGenre] = useState("all");
-  const filteredMusic = libraryTracks.filter(tr => (musicGenre === "all" || tr.genre === musicGenre) && `${tr.title} ${tr.titleEn}`.toLowerCase().includes(musicQuery.toLowerCase().trim()));
+  const filteredMusic = useMemo(
+    () =>
+      libraryTracks.filter(
+        (tr) =>
+          (musicGenre === "all" ||
+            (musicGenre === "extracted" ? tr.source === "extracted" : tr.genre === musicGenre)) &&
+          `${tr.title} ${tr.titleEn}`.toLowerCase().includes(musicQuery.toLowerCase().trim())
+      ),
+    [libraryTracks, musicGenre, musicQuery]
+  );
   useEffect(() => {
     if (!open || tab !== "music") { audioPreviewRef.current?.pause(); setPreviewingId(null); }
   }, [open, tab]);
@@ -576,26 +586,79 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
   const onExtractFromVideo = async () => {
     const videos = media.filter((m) => m.type === "video");
-    if (!videos.length) { toast.error(en ? "No videos found to extract audio from" : "لا يوجد فيديو لاستخراج صوته"); return; }
+    if (!videos.length) {
+      toast.error(en ? "No videos found to extract audio from" : "لا يوجد فيديو لاستخراج صوته");
+      return;
+    }
     setBusy(true);
+    let extracted = 0;
+    let failed = 0;
+    let savedToLibrary = 0;
+    let lastError: unknown = null;
     try {
       for (const v of videos) {
-        const file = await extractVideoAudioFile(v.file, `${v.name}.audio.wav`);
-        const url = URL.createObjectURL(file);
-        const dur = await getAudioDuration(url);
-        addAudioTrack({
-          name: en ? `Audio ${v.name}` : `صوت ${v.name}`,
-          url, file, start: 0, offset: 0,
-          duration: dur, sourceDuration: dur,
-          volume: 0.9, muted: false, fx: "none",
-          color: "#10b981", kind: "video-audio",
-        });
+        try {
+          const result = await extractAndSaveVideoAudio({
+            source: {
+              file: v.file,
+              url: v.url,
+              processedUrl: v.processedUrl,
+              originalUrl: v.originalUrl,
+              nativePath: v.nativePath,
+              nativeUri: v.nativeUri,
+            },
+            sourceVideoName: v.name,
+            en,
+            color: "#10b981",
+          });
+          if (result.persisted) savedToLibrary++;
+
+          addAudioTrack({
+            name: result.title,
+            url: result.playableUrl,
+            file: result.file,
+            coverUrl: result.coverUrl,
+            start: currentTime,
+            offset: 0,
+            duration: result.duration,
+            sourceDuration: result.duration,
+            volume: 0.9,
+            muted: false,
+            fx: "none",
+            color: "#10b981",
+            kind: "video-audio",
+          });
+          extracted++;
+        } catch (err) {
+          lastError = err;
+          console.error("Extract video audio failed:", v.name, err);
+          failed++;
+        }
       }
-      toast.success(en ? "Audio extracted successfully — feel free to mute the original video" : "تم استخراج الصوت — يمكنك حذف صوت الفيديو الأصلي إذا أردت");
-    } catch (err) {
-      console.error(err);
-      toast.error(en ? "Failed to extract audio" : "فشل استخراج الصوت");
-    } finally { setBusy(false); }
+
+      if (extracted > 0) {
+        const savedTracks = await loadSavedMusicTracks();
+        setLibraryTracks([...savedTracks, ...BUILTIN_TRACKS]);
+        playSfx("success");
+        if (failed === 0) {
+          toast.success(
+            en
+              ? `Extracted ${extracted} audio track${extracted > 1 ? "s" : ""} — ${savedToLibrary === extracted ? "saved to your library" : "added to timeline"}`
+              : `تم استخراج ${extracted} مقطع صوتي — ${savedToLibrary === extracted ? "وحفظه تلقائياً في مكتبتك" : "وإضافته إلى الشريط الزمني"}`
+          );
+        } else {
+          toast.info(
+            en
+              ? `Extracted ${extracted} of ${videos.length} videos; ${failed} could not be read`
+              : `تم استخراج صوت ${extracted} من ${videos.length} فيديو، وتعذر استخراج ${failed}`
+          );
+        }
+      } else {
+        toast.error(describeVideoAudioError(lastError, en));
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   // Reverse Audio feature
@@ -1030,7 +1093,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
               <Mic className="w-4 h-4 text-emerald-400" />
               <div className="flex-1 text-right">
                 <p className="text-xs font-bold text-foreground">{en ? "Extract audio from video" : "استخراج صوت من الفيديو"}</p>
-                <p className="text-[10px] text-muted-foreground">{en ? "Adds original video audio track on timeline" : "يضيف الصوت كمسار قابل للتحرير"}</p>
+                <p className="text-[10px] text-muted-foreground">{en ? "Adds to timeline and saves to your library" : "يضيفه للشريط الزمني ويحفظه في مكتبتك تلقائياً"}</p>
               </div>
               {busy && <Loader2 className="w-4 h-4 animate-spin text-primary" />}
             </button>
@@ -1048,7 +1111,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
               </div>
 
               <Input aria-label={en ? "Search music" : "بحث الموسيقى"} placeholder={en ? "Search music" : "بحث الموسيقى"} value={musicQuery} onChange={e => setMusicQuery(e.target.value)} className="mb-2" />
-              <div className="mb-2 flex gap-1 overflow-x-auto">{[{ id: "all", ar: "الكل", en: "All" }, { id: "lofi", ar: "لوفي", en: "Lofi" }, { id: "cinematic", ar: "سينمائي", en: "Cinematic" }, { id: "electronic", ar: "إلكتروني", en: "Electronic" }, { id: "acoustic", ar: "هادئ", en: "Calm" }, { id: "arabic", ar: "شرقي", en: "Eastern" }, { id: "pop", ar: "حماسي", en: "Upbeat" }].map(g => <Button key={g.id} size="sm" variant={musicGenre === g.id ? "default" : "outline"} onClick={() => setMusicGenre(g.id)}>{en ? g.en : g.ar}</Button>)}</div>
+              <div className="mb-2 flex gap-1 overflow-x-auto">{[{ id: "all", ar: "الكل", en: "All" }, { id: "extracted", ar: "من فيديو", en: "From video" }, { id: "lofi", ar: "لوفي", en: "Lofi" }, { id: "cinematic", ar: "سينمائي", en: "Cinematic" }, { id: "electronic", ar: "إلكتروني", en: "Electronic" }, { id: "acoustic", ar: "هادئ", en: "Calm" }, { id: "arabic", ar: "شرقي", en: "Eastern" }, { id: "pop", ar: "حماسي", en: "Upbeat" }].map(g => <Button key={g.id} size="sm" variant={musicGenre === g.id ? "default" : "outline"} onClick={() => setMusicGenre(g.id)}>{en ? g.en : g.ar}</Button>)}</div>
               <div className="space-y-2">
                 {filteredMusic.map((tr) => {
                   const coverSrc = tr.coverUrl || getGenreCoverImage(tr.genre, tr.title);
@@ -1067,6 +1130,8 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                           <img
                             src={coverSrc}
                             alt={tr.title}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
                               e.currentTarget.onerror = null;
@@ -1091,8 +1156,13 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
                         {/* Info & Track Path */}
                         <div className="flex-1 min-w-0 text-start space-y-0.5">
-                          <p className="text-xs font-bold text-foreground truncate">
-                            {en ? tr.titleEn || tr.title : tr.title}
+                          <p className="text-xs font-bold text-foreground truncate flex items-center gap-1.5">
+                            <span className="truncate">{en ? tr.titleEn || tr.title : tr.title}</span>
+                            {tr.source === "extracted" && (
+                              <span className="shrink-0 text-[8px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold">
+                                {en ? "From video" : "من فيديو"}
+                              </span>
+                            )}
                           </p>
                           <p className="text-[10px] text-muted-foreground truncate">{tr.artist || (en ? "Audio Track" : "مقطع صوتي")}</p>
                         </div>
@@ -1493,6 +1563,8 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                           <img
                             src={m.thumbnail || m.url}
                             alt={m.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                           />

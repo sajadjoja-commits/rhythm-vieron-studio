@@ -28,11 +28,15 @@ import {
   Flame,
   Volume2,
   VolumeX,
-  Brush
+  Brush,
+  Trash2
 } from "lucide-react";
 import { toast } from "sonner";
 import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
 import { matchesMediaKind, type MediaKind } from "@/lib/mediaValidation";
+import { describeVideoAudioError } from "@/lib/extractVideoAudio";
+import { extractAndSaveVideoAudio } from "@/lib/extractAudioLibrary";
+import { removeSavedMusicTrack } from "@/lib/builtinMusic";
 import { aiRuntime } from "@/ai/runtime/AIRuntime";
 import { aiPlugins } from "@/ai/plugins";
 import { AIJobProgress, DeviceResourceProfile } from "@/ai/runtime/types";
@@ -53,7 +57,7 @@ export interface AIToolConfig {
   category: "image" | "video" | "audio";
   pluginId: string;
   actionName: string;
-  taskType: "background-removal" | "enhance-media" | "noise-reduction" | "vocal-isolation";
+  taskType: "background-removal" | "enhance-media" | "noise-reduction" | "vocal-isolation" | "extract-audio";
   nameAr: string;
   nameEn: string;
   descAr: string;
@@ -180,7 +184,37 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     executionModeLabel: "Local",
     accept: "audio",
   },
+  {
+    id: "aud-extract-video",
+    category: "audio",
+    pluginId: "plugin-audio-enhancement",
+    actionName: "extract-audio",
+    taskType: "extract-audio",
+    nameAr: "استخراج الصوت من الفيديو",
+    nameEn: "Extract Audio from Video",
+    descAr: "استخراج المسار الصوتي من الفيديو كملف WAV وحفظه تلقائياً في مكتبة الصوت",
+    descEn: "Extract the audio track from a video as WAV and auto-save it to your audio library",
+    noteAr: "يحفظ تلقائياً في مكتبتك",
+    noteEn: "Auto-saves to your library",
+    icon: Music,
+    color: "#14b8a6",
+    bg: "rgba(20, 184, 166, 0.12)",
+    executionModeLabel: "Local",
+    accept: "video",
+  },
 ];
+
+/**
+ * Determine which media kind a tool expects as input. Most tools take their
+ * category's media, but the extract-audio tool lives under Audio while taking
+ * a video source.
+ */
+const getToolInputKind = (tool: AIToolConfig | null): MediaKind => {
+  if (tool?.accept === "image") return "image";
+  if (tool?.accept === "video") return "video";
+  if (tool?.accept === "audio") return "audio";
+  return tool?.category === "image" ? "image" : tool?.category === "audio" ? "audio" : "video";
+};
 
 /**
  * Builds a short, fully offline sample clip: a voiced tone plus low-level
@@ -374,13 +408,24 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
       return;
     }
 
-    if (selectedTool.category === "audio" && !audioDenoise && audioSeparationMode === "none") {
+    if (selectedTool.category === "audio" && selectedTool.actionName !== "extract-audio" && !audioDenoise && audioSeparationMode === "none") {
       toast.error(
         en
           ? "Select at least one audio action: denoise or a separation mode."
           : "اختر إجراءً صوتيًا واحدًا على الأقل: تنقية الضوضاء أو وضع الفصل."
       );
       return;
+    }
+
+    if (selectedTool.actionName === "extract-audio") {
+      const isVideoInput =
+        inputMedia.file
+          ? matchesMediaKind(inputMedia.file, "video")
+          : /\.(mp4|webm|mov|m4v|mkv|avi|3gp)(\?|#|$)/i.test(inputMedia.name || inputMedia.url || "");
+      if (!isVideoInput) {
+        toast.error(en ? "Please upload a valid video file (MP4, WEBM, MOV) to extract audio." : "يرجى رفع ملف فيديو صالح (MP4, WEBM, MOV) لاستخراج الصوت.");
+        return;
+      }
     }
 
     playSfx("pop");
@@ -394,6 +439,60 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
     });
 
     try {
+      if (selectedTool.actionName === "extract-audio") {
+        setCurrentProgress({
+          jobId: "extract-audio",
+          percentage: 20,
+          currentStage: en ? "Reading video audio..." : "جاري قراءة صوت الفيديو...",
+          status: "processing",
+        });
+        const startedAt = performance.now();
+        const baseName = (inputMedia.name || "video").replace(/\.[^/.]+$/, "") || "video";
+        const anyFile = inputMedia.file as any;
+        const extracted = await extractAndSaveVideoAudio({
+          source: {
+            file: inputMedia.file,
+            url: inputMedia.url,
+            nativePath: anyFile?.nativePath,
+            nativeUri: anyFile?.nativeUri,
+          },
+          sourceVideoName: inputMedia.name,
+          en,
+          idPrefix: "extract",
+          color: "#14b8a6",
+        });
+
+        setCurrentProgress({
+          jobId: "extract-audio",
+          percentage: 100,
+          currentStage: en ? "Audio extracted" : "تم استخراج الصوت",
+          status: "completed",
+        });
+
+        setResultData({
+          extractedAudioUrl: extracted.playableUrl,
+          extractedAudioTrackId: extracted.track.id,
+          extractedAudioTitle: extracted.title,
+          extractedAudioFileName: `${baseName}-audio.wav`,
+          extractedAudioSaved: extracted.persisted,
+          extractedAudioSourceVideo: inputMedia.name,
+          durationSeconds: extracted.duration,
+          executionTimeMs: Math.round(performance.now() - startedAt),
+          success: true,
+        });
+        playSfx("success");
+        toast.success(
+          extracted.persisted
+            ? en
+              ? "Audio extracted and saved automatically to your library"
+              : "تم استخراج الصوت وحفظه تلقائياً في مكتبتك"
+            : en
+            ? "Audio extracted (could not save to the library on this device)"
+            : "تم استخراج الصوت (تعذر حفظه في المكتبة على هذا الجهاز)"
+        );
+        return;
+      }
+
       if (selectedTool.category === "video") {
         const videoTaskType =
           selectedTool.actionName === "video-bg-removal"
@@ -551,7 +650,11 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         // User cancelled, quiet
       } else {
         console.error("AI Studio execution error:", err);
-        toast.error(err.message || (en ? "An error occurred during AI processing" : "حدث خطأ أثناء معالجة الذكاء الاصطناعي"));
+        const message =
+          selectedTool.actionName === "extract-audio"
+            ? describeVideoAudioError(err, en)
+            : err.message || (en ? "An error occurred during AI processing" : "حدث خطأ أثناء معالجة الذكاء الاصطناعي");
+        toast.error(message);
       }
     } finally {
       setProcessing(false);
@@ -595,9 +698,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   };
 
   const isAcceptedForToolCategory = (file: Pick<File, "type" | "name">) => {
-    const category: MediaKind =
-      selectedTool?.category === "image" ? "image" : selectedTool?.category === "audio" ? "audio" : "video";
-    return matchesMediaKind(file, category);
+    return matchesMediaKind(file, getToolInputKind(selectedTool));
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement> | any) => {
@@ -613,8 +714,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
     if (!file) return;
 
     if (!isAcceptedForToolCategory(file)) {
-      const category = selectedTool?.category || "video";
-      const expected = category === "image" ? "image" : category === "audio" ? "audio" : "video";
+      const expected = getToolInputKind(selectedTool);
       toast.error(
         en
           ? `This file is not supported. Choose a valid ${expected} file.`
@@ -643,8 +743,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
       return;
     }
 
-    const category = selectedTool?.category || "video";
-    const kind = category === "image" ? "image" : category === "audio" ? "audio" : "video";
+    const kind = getToolInputKind(selectedTool);
     const result = await pickNativeMedia(kind, false);
 
     if (result.status === "cancelled") return;
@@ -657,6 +756,8 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
       await handleFileUpload({ file: result.files[0] });
     }
   };
+
+  const selectedInputKind: MediaKind = getToolInputKind(selectedTool);
 
   return (
     <div className="min-h-screen bg-background text-foreground pb-24 px-4 pt-6 select-none" dir={rtl ? "rtl" : "ltr"}>
@@ -899,7 +1000,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
               {inputMedia ? (
                 <div className="relative rounded-2xl border border-border bg-secondary/50 p-3 flex items-center justify-between">
                   <div className="flex items-center gap-3 truncate">
-                    {selectedTool.category === "image" ? (
+                    {selectedInputKind === "image" ? (
                       <img
                         src={inputMedia.url}
                         alt=""
@@ -909,7 +1010,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                         }}
                         className="w-12 h-12 rounded-xl object-cover border"
                       />
-                    ) : selectedTool.category === "video" ? (
+                    ) : selectedInputKind === "video" ? (
                       <div className="w-12 h-12 rounded-xl bg-primary/20 flex items-center justify-center">
                         <Video className="w-6 h-6 text-primary" />
                       </div>
@@ -933,7 +1034,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                   </button>
                 </div>
               ) : (
-                <div className={selectedTool.category === "video" ? "grid grid-cols-1" : "grid grid-cols-2 gap-2.5"}>
+                <div className={selectedInputKind === "video" ? "grid grid-cols-1" : "grid grid-cols-2 gap-2.5"}>
                   <>
                   <button
                     type="button"
@@ -942,16 +1043,16 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                   >
                     <Upload className="w-6 h-6 text-primary mb-1.5" />
                     <span className="text-xs font-bold text-foreground">
-                      {selectedTool.category === "image"
+                      {selectedInputKind === "image"
                         ? (en ? "Upload Image File" : "رفع ملف صورة")
-                        : selectedTool.category === "video"
+                        : selectedInputKind === "video"
                         ? (en ? "Upload Video File" : "رفع ملف فيديو")
                         : (en ? "Upload Audio File" : "رفع ملف صوتي")}
                     </span>
                     <span className="text-[9px] text-muted-foreground mt-0.5">
-                      {selectedTool.category === "image"
+                      {selectedInputKind === "image"
                         ? "PNG, JPG, WEBP"
-                        : selectedTool.category === "video"
+                        : selectedInputKind === "video"
                         ? "MP4, WEBM, MOV"
                         : "WAV, MP3, M4A"}
                     </span>
@@ -961,9 +1062,9 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                     id="ai-studio-file-input"
                     type="file"
                     accept={
-                      selectedTool.category === "image"
+                      selectedInputKind === "image"
                         ? "image/*"
-                        : selectedTool.category === "video"
+                        : selectedInputKind === "video"
                         ? "video/*"
                         : "audio/*"
                     }
@@ -972,7 +1073,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                   />
                   </>
 
-                  {selectedTool.category !== "video" && (
+                  {selectedInputKind !== "video" && (
                     <button
                       onClick={() => handleLoadSampleMedia(selectedTool.category)}
                       className="flex flex-col items-center justify-center p-4 rounded-2xl border border-border hover:border-primary/50 bg-card hover:bg-secondary/40 transition-colors text-center"
@@ -1092,7 +1193,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
               </div>
             )}
 
-            {selectedTool.category === "audio" && (
+            {selectedTool.category === "audio" && selectedTool.actionName !== "extract-audio" && (
               <div className="mb-5 p-3.5 rounded-2xl bg-secondary/30 border border-border space-y-3.5">
                 {/* Denoise toggle + intensity */}
                 <div className="flex items-center justify-between">
@@ -1229,7 +1330,11 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2 text-emerald-500">
                     <CheckCircle2 className="w-5 h-5" />
-                    <span className="text-xs font-bold">{en ? "Processing Completed!" : "تمت المعالجة بنجاح!"}</span>
+                    <span className="text-xs font-bold">
+                      {selectedTool.actionName === "extract-audio"
+                        ? (en ? "Audio Extracted!" : "تم استخراج الصوت!")
+                        : (en ? "Processing Completed!" : "تمت المعالجة بنجاح!")}
+                    </span>
                   </div>
                   {resultData.executionTimeMs !== undefined && (
                     <span className="text-[10px] font-mono text-muted-foreground">
@@ -1397,6 +1502,72 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                     >
                       <Download className="w-4 h-4" />
                       {en ? "Save to Gallery" : "حفظ في الاستوديو"}
+                    </button>
+                  </div>
+                )}
+
+                {resultData.extractedAudioUrl && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-background/60 border border-emerald-500/25">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold text-foreground truncate">
+                            {resultData.extractedAudioTitle || (en ? "Extracted audio" : "الصوت المستخرج")}
+                          </p>
+                          <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                            {resultData.extractedAudioSaved
+                              ? en
+                                ? "Saved automatically to your Music library"
+                                : "تم حفظه تلقائياً في مكتبة الموسيقى"
+                              : en
+                              ? "Ready for this session"
+                              : "جاهز للاستخدام في هذه الجلسة"}
+                          </p>
+                        </div>
+                      </div>
+                      {resultData.extractedAudioTrackId && resultData.extractedAudioSaved && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await removeSavedMusicTrack(resultData.extractedAudioTrackId);
+                              setResultData(null);
+                              toast.success(
+                                en ? "Extracted audio removed from your library" : "تم مسح الصوت المستخرج من مكتبتك"
+                              );
+                            } catch {
+                              toast.error(en ? "Could not remove the track" : "تعذر مسح المقطع");
+                            }
+                          }}
+                          className="shrink-0 p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors"
+                          title={en ? "Remove from library" : "مسح من المكتبة"}
+                          aria-label={en ? "Remove from library" : "مسح من المكتبة"}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    <audio src={resultData.extractedAudioUrl} controls className="w-full" />
+                    <button
+                      onClick={async () => {
+                        try {
+                          const res = await fetch(resultData.extractedAudioUrl);
+                          const blob = await res.blob();
+                          const { saveAudioToGallery } = await import("@/services/NativeService");
+                          await saveAudioToGallery(
+                            blob,
+                            resultData.extractedAudioFileName || "Vireon_Extracted_Audio.wav"
+                          );
+                          toast.success(en ? "Audio saved to Music folder!" : "تم حفظ المقطع في مجلد الموسيقى!");
+                        } catch (err) {
+                          toast.error(en ? "Failed to save audio" : "فشل حفظ المقطع الصوتي");
+                        }
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow"
+                    >
+                      <Download className="w-4 h-4" />
+                      {en ? "Save to Music" : "حفظ في الموسيقى"}
                     </button>
                   </div>
                 )}

@@ -291,6 +291,7 @@ const MOTION_PRESET_TEMPLATES = [
 const TEMPLATE_CATEGORIES = [
   { id: "all", labelAr: "الكل 🌟", labelEn: "All 🌟" },
   { id: "viral", labelAr: "رائج 🔥", labelEn: "Viral 🔥" },
+  { id: "modern", labelAr: "عصري ✨", labelEn: "Modern ✨" },
   { id: "reels", labelAr: "ريلز 📱", labelEn: "Reels 📱" },
   { id: "minimal", labelAr: "مينيمال ✨", labelEn: "Minimal ✨" },
   { id: "cinematic", labelAr: "سينمائي 🎬", labelEn: "Cinematic 🎬" },

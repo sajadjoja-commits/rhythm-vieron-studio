@@ -18,6 +18,10 @@ export interface BuiltinTrack {
   /** Native file handles for Android picks that live outside IndexedDB. */
   nativePath?: string;
   nativeUri?: string;
+  /** Where the track came from (uploads vs extracted video audio). */
+  source?: "upload" | "extracted";
+  /** Original video file name for extracted tracks. */
+  sourceVideoName?: string;
 }
 
 export const DEFAULT_MUSIC_COVER = "/music_album_cover.jpg";

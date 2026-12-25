@@ -384,7 +384,7 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
                             <span className="text-primary text-lg font-black">✦</span>
                           ) : o.type === "image" ? (
                             <>
-                              <img src={o.url} alt="" className="w-full h-full object-cover" />
+                              <img src={o.url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                               <div className="absolute bottom-0.5 right-0.5 bg-black/60 rounded p-0.5">
                                 <ImageIcon className="w-2.5 h-2.5 text-white" />
                               </div>

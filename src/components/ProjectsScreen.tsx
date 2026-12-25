@@ -460,6 +460,8 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
                     <img
                       src={cover.src}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                       onError={(e) => {
                         e.currentTarget.style.display = "none";
@@ -473,6 +475,8 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
                           <img
                             src={cover.src1}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                             onError={(e) => {
                               e.currentTarget.style.display = "none";
@@ -486,6 +490,8 @@ const ProjectsScreen = ({ onStartEditor }: ProjectsScreenProps) => {
                           <img
                             src={cover.src2}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                             onError={(e) => {
                               e.currentTarget.style.display = "none";

@@ -240,7 +240,7 @@ const TemplatesScreen = ({ onStartEditor, onSelectPublishedTemplate }: Templates
             >
               <div className="relative h-40 bg-black overflow-hidden">
                 {tpl.cover_url ? (
-                  <img src={tpl.cover_url} alt={tpl.title} className="w-full h-full object-cover" />
+                  <img src={tpl.cover_url} alt={tpl.title} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground bg-gradient-to-br from-primary/20 via-secondary to-accent/20">
                     <Film className="w-8 h-8 opacity-50 mb-1" />

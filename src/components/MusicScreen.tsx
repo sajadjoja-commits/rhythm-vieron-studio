@@ -1,5 +1,5 @@
-import React, { useRef, useState, useEffect } from "react";
-import { Search, Play, Pause, Upload, Music2, Headphones, Guitar, Film, Volume2, Image as ImageIcon, Link, Trash2, Sparkles, Mic, Zap } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Search, Play, Pause, Upload, Music2, Headphones, Guitar, Film, Volume2, Trash2, Sparkles, Mic, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { BUILTIN_TRACKS, BuiltinTrack, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
 import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
@@ -15,6 +15,7 @@ const genres = [
   { id: "acoustic", label: "أكوستيك / هادئ", labelEn: "Acoustic / Calm", icon: Guitar },
   { id: "electronic", label: "إلكتروني", labelEn: "Electronic", icon: Headphones },
   { id: "rock", label: "روك / حماسي", labelEn: "Rock / Energetic", icon: Zap },
+  { id: "extracted", label: "مستخرج من فيديو", labelEn: "Extracted from video", icon: Film },
 ];
 
 interface UserTrack extends BuiltinTrack {
@@ -28,6 +29,94 @@ const fmt = (s: number) => {
   return `${m}:${sec.toString().padStart(2, "0")}`;
 };
 
+interface TrackRowProps {
+  track: UserTrack;
+  index: number;
+  en: boolean;
+  isPlaying: boolean;
+  canRemove: boolean;
+  onToggle: (track: UserTrack) => void;
+  onRemove: (trackId: string) => void;
+}
+
+/**
+ * Memoized list row so playback progress/volume updates (which re-render the
+ * screen) do not rebuild every track card.
+ */
+const TrackRow = React.memo(function TrackRow({
+  track,
+  index,
+  en,
+  isPlaying,
+  canRemove,
+  onToggle,
+  onRemove,
+}: TrackRowProps) {
+  const coverSrc = track.coverUrl || getGenreCoverImage(track.genre, track.title);
+  return (
+    <div
+      className={`p-3 rounded-2xl border transition-all animate-fade-in ${
+        isPlaying ? "bg-primary/10 border-primary/40 shadow-md" : "bg-card border-border hover:border-primary/30"
+      }`}
+      style={{ animationDelay: `${Math.min(index, 12) * 0.03}s` }}
+    >
+      <div className="flex items-center gap-3">
+        {/* Cover Image + Overlaid Play/Pause button */}
+        <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-secondary border border-border shrink-0 group flex items-center justify-center shadow-inner">
+          <img
+            src={coverSrc}
+            alt={track.title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = generateSvgCoverFallback(track.title, track.genre);
+            }}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+
+          <button
+            onClick={() => onToggle(track)}
+            className="absolute inset-0 bg-black/40 hover:bg-black/60 flex items-center justify-center transition-all opacity-90 group-hover:opacity-100"
+            title={en ? "Play / Pause Preview" : "زر الاستماع وتشغيل الصوت"}
+          >
+            {isPlaying ? (
+              <Pause className="w-5 h-5 text-white animate-pulse" />
+            ) : (
+              <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+            )}
+          </button>
+        </div>
+
+        {/* Title & Artist */}
+        <div className="flex-1 min-w-0 text-start space-y-0.5">
+          <p className="text-sm font-semibold text-foreground truncate flex items-center gap-1.5">
+            <span className="truncate">{en ? track.titleEn || track.title : track.title}</span>
+            {track.source === "extracted" && (
+              <span className="shrink-0 text-[8px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold">
+                {en ? "From video" : "من فيديو"}
+              </span>
+            )}
+          </p>
+          <p className="text-[10px] text-muted-foreground truncate">{track.artist}</p>
+        </div>
+        {canRemove && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onRemove(track.id); }}
+            className="p-2 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
+            title={en ? "Remove from library" : "إزالة من المكتبة"}
+            aria-label={en ? "Remove from library" : "إزالة من المكتبة"}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
 const MusicScreen = () => {
   const en = getLang() === "en";
   const [playing, setPlaying] = useState<string | null>(null);
@@ -40,6 +129,7 @@ const MusicScreen = () => {
   const [volume, setVolume] = useState(0.8);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const lastProgressPushRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -52,20 +142,32 @@ const MusicScreen = () => {
     return () => {
       active = false;
       audioRef.current?.pause();
+      audioRef.current = null;
     };
   }, []);
 
-  const trackMap = new Map<string, BuiltinTrack>();
-  [...savedTracks, ...bundledTracks].forEach((t) => trackMap.set(t.id, t));
-  const all: UserTrack[] = Array.from(trackMap.values());
-  const filtered = all.filter((t2) => {
-    const okGenre = activeGenre === "all" || t2.genre === activeGenre;
-    const name = (en ? t2.titleEn || t2.title : t2.title).toLowerCase();
-    const okQuery = !query || name.includes(query.toLowerCase()) || (t2.artist && t2.artist.toLowerCase().includes(query.toLowerCase()));
-    return okGenre && okQuery;
-  });
+  const all = useMemo<UserTrack[]>(() => {
+    const trackMap = new Map<string, BuiltinTrack>();
+    [...savedTracks, ...bundledTracks].forEach((tr) => trackMap.set(tr.id, tr));
+    return Array.from(trackMap.values());
+  }, [savedTracks, bundledTracks]);
 
-  const toggle = (track: UserTrack) => {
+  const builtinIds = useMemo(() => new Set(BUILTIN_TRACKS.map((b) => b.id)), []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return all.filter((tr) => {
+      const okGenre =
+        activeGenre === "all" ||
+        (activeGenre === "extracted" ? tr.source === "extracted" : tr.genre === activeGenre);
+      if (!okGenre) return false;
+      if (!q) return true;
+      const name = (en ? tr.titleEn || tr.title : tr.title).toLowerCase();
+      return name.includes(q) || (tr.artist && tr.artist.toLowerCase().includes(q));
+    });
+  }, [all, activeGenre, query, en]);
+
+  const toggle = useCallback((track: UserTrack) => {
     playSfx("click");
     if (playing === track.id) {
       audioRef.current?.pause();
@@ -75,16 +177,23 @@ const MusicScreen = () => {
     audioRef.current?.pause();
     const a = new Audio(track.url);
     a.volume = Math.max(0, Math.min(1, volume));
+    lastProgressPushRef.current = 0;
     a.ontimeupdate = () => {
+      const now = performance.now();
+      // Throttle UI progress updates (~8 Hz) so rows aren't re-rendered per frame.
+      if (now - lastProgressPushRef.current < 120) return;
+      lastProgressPushRef.current = now;
       setProgress(a.currentTime);
       setDuration(a.duration || 0);
     };
+    a.onloadedmetadata = () => setDuration(a.duration || 0);
     a.onended = () => setPlaying(null);
     audioRef.current = a;
     void a.play().catch(() => {});
     setPlaying(track.id);
     setProgress(0);
-  };
+    setDuration(track.duration || 0);
+  }, [playing, volume]);
 
   const addUploadedFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -98,7 +207,8 @@ const MusicScreen = () => {
       }
       try {
         const cleanTitle = file.name.replace(/\.[^/.]+$/, "");
-        const iconicCover = getGenreCoverImage(activeGenre !== "all" ? activeGenre : "other", cleanTitle);
+        const uploadGenre = activeGenre !== "all" && activeGenre !== "extracted" ? activeGenre : "other";
+        const iconicCover = getGenreCoverImage(uploadGenre, cleanTitle);
         const media = createFileMediaUrl(file);
         const anyFile = file as any;
         const newTrack: BuiltinTrack = {
@@ -109,8 +219,9 @@ const MusicScreen = () => {
           url: media.url,
           coverUrl: iconicCover,
           bpm: 0,
-          genre: (activeGenre !== "all" ? activeGenre : "other") as any,
+          genre: uploadGenre as any,
           color: "#f59e0b",
+          source: "upload",
           ...(anyFile.nativePath ? { nativePath: anyFile.nativePath as string } : {}),
           ...(anyFile.nativeUri ? { nativeUri: anyFile.nativeUri as string } : {}),
         };
@@ -173,7 +284,7 @@ const MusicScreen = () => {
     }
   };
 
-  const handleRemoveTrack = async (trackId: string) => {
+  const handleRemoveTrack = useCallback(async (trackId: string) => {
     if (playing === trackId) {
       audioRef.current?.pause();
       audioRef.current = null;
@@ -187,7 +298,7 @@ const MusicScreen = () => {
     } catch {
       toast.error(en ? "Could not remove the track" : "تعذرت إزالة المقطع");
     }
-  };
+  }, [playing, en]);
 
   const seek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = parseFloat(e.target.value);
@@ -257,65 +368,18 @@ const MusicScreen = () => {
 
       {/* Track List */}
       <div className="space-y-2">
-        {filtered.map((track, i) => {
-          const coverSrc = track.coverUrl || getGenreCoverImage(track.genre, track.title);
-          return (
-            <div
-              key={track.id}
-              className={`p-3 rounded-2xl border transition-all animate-fade-in ${
-                playing === track.id ? "bg-primary/10 border-primary/40 shadow-md" : "bg-card border-border hover:border-primary/30"
-              }`}
-              style={{ animationDelay: `${i * 0.03}s` }}
-            >
-              <div className="flex items-center gap-3">
-                {/* Cover Image + Overlaid Play/Pause button */}
-                <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-secondary border border-border shrink-0 group flex items-center justify-center shadow-inner">
-                  <img
-                    src={coverSrc}
-                    alt={track.title}
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = generateSvgCoverFallback(track.title, track.genre);
-                    }}
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-
-                  <button
-                    onClick={() => toggle(track)}
-                    className="absolute inset-0 bg-black/40 hover:bg-black/60 flex items-center justify-center transition-all opacity-90 group-hover:opacity-100"
-                    title={en ? "Play / Pause Preview" : "زر الاستماع وتشغيل الصوت"}
-                  >
-                    {playing === track.id ? (
-                      <Pause className="w-5 h-5 text-white animate-pulse" />
-                    ) : (
-                      <Play className="w-5 h-5 text-white fill-white ml-0.5" />
-                    )}
-                  </button>
-                </div>
-
-              {/* Title & Artist */}
-              <div className="flex-1 min-w-0 text-start space-y-0.5">
-                <p className="text-sm font-semibold text-foreground truncate">
-                  {en ? track.titleEn || track.title : track.title}
-                </p>
-                <p className="text-[10px] text-muted-foreground truncate">{track.artist}</p>
-              </div>
-              {!BUILTIN_TRACKS.some((b) => b.id === track.id) && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); void handleRemoveTrack(track.id); }}
-                  className="p-2 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
-                  title={en ? "Remove from library" : "إزالة من المكتبة"}
-                  aria-label={en ? "Remove from library" : "إزالة من المكتبة"}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+        {filtered.map((track, i) => (
+          <TrackRow
+            key={track.id}
+            track={track}
+            index={i}
+            en={en}
+            isPlaying={playing === track.id}
+            canRemove={!builtinIds.has(track.id)}
+            onToggle={toggle}
+            onRemove={handleRemoveTrack}
+          />
+        ))}
 
         {filtered.length === 0 && (
           <div className="text-center py-10 px-4 rounded-2xl bg-card/40 border border-dashed border-border space-y-2">

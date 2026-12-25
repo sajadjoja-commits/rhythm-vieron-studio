@@ -228,7 +228,7 @@ export default function TemplateUseScreen({ templateId, templateObj, onBack, onO
       <div className="flex-1 overflow-y-auto p-4 max-w-lg w-full mx-auto space-y-5">
         <div className="relative rounded-2xl overflow-hidden border border-border bg-black aspect-[9/13] max-h-[38vh] mx-auto w-full max-w-[240px] shadow-xl">
           {template.cover_url ? (
-            <img src={template.cover_url} alt={template.title} className="w-full h-full object-cover" />
+            <img src={template.cover_url} alt={template.title} loading="lazy" decoding="async" className="w-full h-full object-cover" />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground gap-2 bg-gradient-to-br from-primary/20 via-secondary to-accent/20">
               <Film className="w-10 h-10 opacity-50" />

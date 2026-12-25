@@ -62,6 +62,8 @@ export const RecentAIActivity: React.FC<RecentAIActivityProps> = ({
                     <img
                       src={coverSrc}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                       onError={(e) => {
                         e.currentTarget.style.display = "none";

@@ -18,7 +18,8 @@ export type TextTemplateCategory =
   | "retro"
   | "glitch"
   | "3d"
-  | "social";
+  | "social"
+  | "modern";
 
 export type TextTemplateEasing =
   | "linear"
