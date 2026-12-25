@@ -1,8 +1,8 @@
-VIERON 1.1.12
+VIERON 1.1.14
 
-• Stronger captions: three transcription quality levels (Fast / Balanced / Accurate), word-timed grouping into short phrases, improved Arabic punctuation and numbers, and better splitting of long text.
-• Caption animation now matches between preview and export: entrance motions (pop, slide, bounce, reveal, rotate), word highlighting and right-to-left text direction render identically in the exported video.
-• Ready-made graphics bundled with the app: subscribe button, like heart, alert bell, fire badge, new star burst, curved arrow, comment bubble, location pin and lower-third bar — added with one tap and shown in both preview and export.
-• Understand footage before cutting: an analysis button shows measured frame metrics (motion, brightness, colour, faces) with practical editing suggestions, and never invents results when frames cannot be read.
-• Video and overlay export fixes: consistent sizing for motion and image layers, horizontal/vertical flip and brightness honoured in preview and export, and the timeline add button fixed at the end of the video.
-• Smart Director improvements: picks the strongest moments inside each shot using motion and rhythm.
+- Fixed file, image, video and audio uploads on Android: native picker without loading full video bytes into memory, reliable file type validation even with empty MIME types, and removed the nested upload button that caused the square/box visual defect.
+- Fixed overlays: better video/image sync in preview, correct start/end bounds, timer and listener cleanup on close, overlay video audio in export, and no duplicate files when restoring a project.
+- Music library: uploaded tracks are now stored and remain after reopening the app, with a clear remove button and honest messages when saving fails.
+- Filters: each color filter now has its own local promo image with a toggle to compare against one unified reference photo; lighter filter panel updates.
+- Performance and stability: lighter panels, clean drag-sheet cleanup, a friendly bilingual error screen without technical details, and per-tool error protection.
+- No cloud storage changes: all editing stays local on the device.
