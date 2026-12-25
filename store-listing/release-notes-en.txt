@@ -1,8 +1,8 @@
-VIERON 1.1.14
+VIERON 1.1.15
 
-- Fixed file, image, video and audio uploads on Android: native picker without loading full video bytes into memory, reliable file type validation even with empty MIME types, and removed the nested upload button that caused the square/box visual defect.
-- Fixed overlays: better video/image sync in preview, correct start/end bounds, timer and listener cleanup on close, overlay video audio in export, and no duplicate files when restoring a project.
-- Music library: uploaded tracks are now stored and remain after reopening the app, with a clear remove button and honest messages when saving fails.
-- Filters: each color filter now has its own local promo image with a toggle to compare against one unified reference photo; lighter filter panel updates.
-- Performance and stability: lighter panels, clean drag-sheet cleanup, a friendly bilingual error screen without technical details, and per-tool error protection.
-- No cloud storage changes: all editing stays local on the device.
+- New modern caption templates: 10 fresh styles (glass card, neo-brutal, karaoke pill, editorial, mono tech, quote card, kinetic minimal, soft pop, lower third, vivid pop) in a new "Modern" category, fully supported in preview and export.
+- Extract audio from video: fixed the extraction feature in the Music section for local and imported videos, with clear messages when a video has no audio or cannot be read.
+- AI Studio: new "Extract Audio from Video" tool that automatically saves the extracted audio to your Music library, with playback, save-to-gallery and remove-from-library actions.
+- Music library: new "From video" filter and badge for extracted tracks, with permanent removal support.
+- Performance: faster Music, Templates and Projects screens via lazy image loading, memoized rows and throttled progress updates.
+- No cloud storage changes: all editing and files stay local on your device.

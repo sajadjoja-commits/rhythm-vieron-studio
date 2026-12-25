@@ -1,4 +1,4 @@
-﻿# Release Signing — 1.1.14
+﻿# Release Signing — 1.1.15
 
 The APK is signed with the project's own release keystore. Keep the keystore and
 its passwords safe: every future update for `com.vireon.ai` must be signed with
@@ -40,7 +40,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-21.0.12.8-hotspot'
 ```
 
 Check that the printed SHA-256 matches the fingerprint above, and that
-`versionName` is `1.1.14` / `versionCode` is `24`.
+`versionName` is `1.1.15` / `versionCode` is `25`.
 
 ## Upgrade note
 
