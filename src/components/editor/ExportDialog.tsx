@@ -728,8 +728,9 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         return;
       }
 
-      // Pre-index media items by id for O(1) lookup during audio & frame rendering
+      // Pre-index media items by id and url for O(1) lookup during audio & frame rendering
       const mediaById = new Map(media.map((m) => [m.id, m]));
+      const mediaByUrl = new Map(media.map((m) => [m.url, m]));
 
       // 5. Setup OfflineAudioContext and render only audible background music / voiceover / video audio
       const requiredAudioUrls = collectRequiredAudioUrls({
@@ -1020,7 +1021,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         // Phase D: Render audible video overlay tracks (overlay audio is on by default; only explicit muted === true silences it)
         for (const ov of overlays) {
           if (ov.type === "video" && ov.muted !== true && (ov.volume === undefined || ov.volume > 0)) {
-            const ovMedia = mediaById.get(ov.url);
+            const ovMedia = (ov.mediaId ? mediaById.get(ov.mediaId) : undefined) || mediaByUrl.get(ov.url);
             const ovAudioUrl = ovMedia ? ovMedia.url : ov.url;
             const buffer = audioBufferCache[ovAudioUrl] || audioBufferCache[ov.url];
             if (buffer) {
@@ -1713,7 +1714,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         }
         let el = preloadedMap[o.url] || preloadedMap[o.id];
         if (!el) {
-          const m = mediaById.get(o.url);
+          const m = (o.mediaId ? mediaById.get(o.mediaId) : undefined) || mediaByUrl.get(o.url);
           if (m) el = preloadedMap[m.url] || preloadedMap[m.id];
         }
 

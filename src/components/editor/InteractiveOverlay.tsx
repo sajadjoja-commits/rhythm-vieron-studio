@@ -30,6 +30,34 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
   } | null>(null);
 
   const [showHandles, setShowHandles] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const hideHandlesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mouseCleanupRef = useRef<(() => void) | null>(null);
+  const liveRef = useRef({ overlay, onUpdate });
+  liveRef.current = { overlay, onUpdate };
+
+  const clearHideHandlesTimer = useCallback(() => {
+    if (hideHandlesTimerRef.current !== null) {
+      clearTimeout(hideHandlesTimerRef.current);
+      hideHandlesTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideHandles = useCallback(() => {
+    clearHideHandlesTimer();
+    hideHandlesTimerRef.current = setTimeout(() => {
+      hideHandlesTimerRef.current = null;
+      setShowHandles(false);
+    }, 2000);
+  }, [clearHideHandlesTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearHideHandlesTimer();
+      mouseCleanupRef.current?.();
+      mouseCleanupRef.current = null;
+    };
+  }, [clearHideHandlesTimer]);
 
   const getDistance = (touches: React.TouchList): number => {
     const dx = touches[0].clientX - touches[1].clientX;
@@ -45,6 +73,7 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
 
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     e.stopPropagation();
+    clearHideHandlesTimer();
     onSelect(overlay.id);
     setShowHandles(true);
 
@@ -81,7 +110,7 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
         startAngle: angle,
       };
     }
-  }, [overlay, containerRef, onSelect]);
+  }, [overlay, containerRef, onSelect, clearHideHandlesTimer]);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
     e.stopPropagation();
@@ -118,8 +147,8 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
       const rawRotation = gesture.startRotation + angleDelta;
 
       const snapped = snapPreviewTransform({
-        x: overlay.x,
-        y: overlay.y,
+        x: gesture.startXPercent,
+        y: gesture.startYPercent,
         rotation: rawRotation,
         scale: rawScale,
       });
@@ -134,17 +163,19 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
   const handleTouchEnd = useCallback((e: React.TouchEvent) => {
     e.stopPropagation();
     gestureRef.current = null;
-    setTimeout(() => setShowHandles(false), 2000);
-  }, []);
+    scheduleHideHandles();
+  }, [scheduleHideHandles]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
+    clearHideHandlesTimer();
     onSelect(overlay.id);
     setShowHandles(true);
 
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    mouseCleanupRef.current?.();
 
     gestureRef.current = {
       mode: "drag",
@@ -166,33 +197,46 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
       const dy = ev.clientY - gesture.startY;
       const rawX = Math.max(0, Math.min(100, gesture.startXPercent + (dx / rect.width) * 100));
       const rawY = Math.max(0, Math.min(100, gesture.startYPercent + (dy / rect.height) * 100));
-      const snapped = snapPreviewTransform({ x: rawX, y: rawY, rotation: overlay.rotation });
-      onUpdate(overlay.id, {
+      const snapped = snapPreviewTransform({ x: rawX, y: rawY, rotation: liveRef.current.overlay.rotation });
+      liveRef.current.onUpdate(overlay.id, {
         x: snapped.x,
         y: snapped.y,
         rotation: snapped.rotation,
       });
     };
 
-    const upHandler = () => {
-      gestureRef.current = null;
+    const cleanup = () => {
       window.removeEventListener("mousemove", moveHandler);
       window.removeEventListener("mouseup", upHandler);
-      setTimeout(() => setShowHandles(false), 2000);
+      if (mouseCleanupRef.current === cleanup) mouseCleanupRef.current = null;
     };
 
+    const upHandler = () => {
+      gestureRef.current = null;
+      cleanup();
+      scheduleHideHandles();
+    };
+
+    mouseCleanupRef.current = cleanup;
     window.addEventListener("mousemove", moveHandler);
     window.addEventListener("mouseup", upHandler);
-  }, [overlay, containerRef, onSelect, onUpdate]);
+  }, [overlay, containerRef, onSelect, clearHideHandlesTimer, scheduleHideHandles]);
 
-  // Mouse wheel for scaling
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.05 : 0.05;
-    const newScale = Math.max(0.1, Math.min(3, overlay.scale + delta));
-    onUpdate(overlay.id, { scale: newScale });
-  }, [overlay, onUpdate]);
+  // Mouse wheel scaling uses a non-passive native listener so preventDefault works.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof el.addEventListener !== "function") return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const live = liveRef.current;
+      const delta = e.deltaY > 0 ? -0.05 : 0.05;
+      const newScale = Math.max(0.1, Math.min(3, live.overlay.scale + delta));
+      live.onUpdate(live.overlay.id, { scale: newScale });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [overlay.id]);
 
   // Synchronize video overlay playback and timing with main timeline
   useEffect(() => {
@@ -210,12 +254,21 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
       vid.volume = Math.max(0, Math.min(1, overlay.volume ?? 1));
 
       if (isPlaying) {
-        vid.play().catch(() => {});
-      } else {
+        if (vid.paused) vid.play().catch(() => {});
+      } else if (!vid.paused) {
         vid.pause();
       }
     }
-  }, [currentTime, isPlaying, overlay.type, overlay.start, overlay.muted, overlay.volume]);
+  }, [
+    currentTime,
+    isPlaying,
+    overlay.type,
+    overlay.start,
+    overlay.end,
+    overlay.muted,
+    overlay.volume,
+    overlay.url,
+  ]);
 
   const contentRef = useRef<HTMLElement | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -254,6 +307,7 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
 
   return (
     <div
+      ref={rootRef}
       className={`absolute z-10 transition-shadow ${selected ? "" : ""}`}
       style={{
         left: `${overlay.x}%`,
@@ -268,8 +322,8 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
       onMouseDown={handleMouseDown}
-      onWheel={handleWheel}
       data-interactive-overlay={overlay.id}
     >
       {/* Content */}
@@ -310,6 +364,7 @@ const InteractiveOverlay = memo(({ overlay, selected, containerRef, currentTime 
           }}
           muted={overlay.muted === true}
           playsInline
+          preload="auto"
         />
       )}
 

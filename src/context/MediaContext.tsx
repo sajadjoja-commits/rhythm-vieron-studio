@@ -8,7 +8,8 @@ import { mediaService } from "@/services/media";
 import { projectRecoveryService } from "@/services/recovery/ProjectRecoveryService";
 import { buildSmartTemplateStyle } from "@/lib/smartTemplates";
 import { STORE_PROJECTS, STORE_FILES, idbPut, idbGet, idbAll, idbDel } from "@/lib/idbStore";
-import { isValidMediaFile } from "@/lib/mediaValidation";
+import { isValidMediaFile, classifyMediaFile } from "@/lib/mediaValidation";
+import { resolveNativeFileUrl } from "@/lib/nativeMediaPick";
 import {
   deleteProjectForever,
   duplicateProjectRecord,
@@ -179,6 +180,8 @@ export interface AudioTrackItem {
   fx: AudioFxType;
   color: string;
   kind: "music" | "sfx" | "voice" | "video-audio";
+  nativePath?: string;
+  nativeUri?: string;
   clipId?: string;
   fadeIn?: number;
   fadeOut?: number;
@@ -257,6 +260,10 @@ export interface OverlayItem {
   cropH?: number;
   muted?: boolean; // for video overlays
   volume?: number; // 0..1 for video overlays
+  nativePath?: string;
+  nativeUri?: string;
+  /** Source media item id when the overlay reuses a timeline clip's media. */
+  mediaId?: string;
   audioAction?: "mix" | "mute" | "solo";
   zIndex?: number;
   flipH?: boolean;
@@ -276,6 +283,141 @@ export interface OverlayItem {
   maskKeyframes?: import("@/lib/maskEngine").MaskKeyframe[];
   maskPath?: string;
   customPoints?: Array<{ x: number; y: number }>;
+}
+
+/** Native handles (zero-RAM File with empty bytes) live outside IndexedDB. */
+function isNativeBackedFile(file: any, source?: { nativePath?: string; nativeUri?: string } | null): boolean {
+  if (!Capacitor.isNativePlatform()) return false;
+  return Boolean(
+    source?.nativePath ||
+      source?.nativeUri ||
+      (file && (file.nativePath || file.nativeUri))
+  );
+}
+
+function attachNativeHandleProps(file: File, source?: { nativePath?: string; nativeUri?: string } | null): void {
+  try {
+    if (source?.nativePath) Object.defineProperty(file, "nativePath", { value: source.nativePath, configurable: true });
+    if (source?.nativeUri) Object.defineProperty(file, "nativeUri", { value: source.nativeUri, configurable: true });
+  } catch {
+    // best-effort metadata
+  }
+}
+
+function nativeHandleUrl(source?: { nativePath?: string; nativeUri?: string } | null): string | null {
+  if (!Capacitor.isNativePlatform() || !source) return null;
+  if (!source.nativePath && !source.nativeUri) return null;
+  return resolveNativeFileUrl(source.nativePath, source.nativeUri);
+}
+
+async function restoreProjectFiles(proj: any, storedKeys: Set<string>) {
+  const restoredMedia: MediaItem[] = [];
+  for (const m of proj.media || []) {
+    const blob = m.fileKey ? await idbGet<Blob>(STORE_FILES, m.fileKey) : null;
+    const nativeUrl = nativeHandleUrl(m);
+    if (!blob && !nativeUrl) continue;
+    if (blob && m.fileKey) storedKeys.add(m.fileKey);
+    const file = blob
+      ? new File([blob], m.name || "media", { type: m.mime || blob.type || "" })
+      : new File([], m.name || "media", { type: m.mime || "" });
+    if (!blob && m.size) {
+      try { Object.defineProperty(file, "size", { value: m.size, configurable: true }); } catch {}
+    }
+    attachNativeHandleProps(file, m);
+    const url = nativeUrl || URL.createObjectURL(blob!);
+    restoredMedia.push({ ...m, url, file });
+  }
+
+  const restoredOverlays: OverlayItem[] = [];
+  for (const o of proj.overlays || []) {
+    const blob = o.fileKey ? await idbGet<Blob>(STORE_FILES, o.fileKey) : null;
+    const nativeUrl = nativeHandleUrl(o);
+    if (blob && o.fileKey) storedKeys.add(o.fileKey);
+    const hasBlob = Boolean(blob && blob.size > 0);
+    const url = nativeUrl || (hasBlob ? URL.createObjectURL(blob!) : o.url);
+    if (!url || (!nativeUrl && !hasBlob && String(url).startsWith("blob:"))) continue;
+    let file: File | undefined;
+    if (hasBlob) {
+      file = new File([blob!], o.name || "overlay", { type: blob!.type || "" });
+      attachNativeHandleProps(file, o);
+    }
+    restoredOverlays.push({ ...o, url, file });
+  }
+
+  const restoredAudio: AudioTrackItem[] = [];
+  for (const a of proj.audioTracks || []) {
+    const blob = a.fileKey ? await idbGet<Blob>(STORE_FILES, a.fileKey) : null;
+    const nativeUrl = nativeHandleUrl(a);
+    if (blob && a.fileKey) storedKeys.add(a.fileKey);
+    const hasBlob = Boolean(blob && blob.size > 0);
+    const url = nativeUrl || (hasBlob ? URL.createObjectURL(blob!) : a.url);
+    if (!url || (!nativeUrl && !hasBlob && String(url).startsWith("blob:"))) continue;
+    let file: File | undefined;
+    if (hasBlob) {
+      file = new File([blob!], a.name || "audio", { type: blob!.type || "" });
+      attachNativeHandleProps(file, a);
+    }
+    restoredAudio.push({ ...a, url, file });
+  }
+
+  return { restoredMedia, restoredOverlays, restoredAudio };
+}
+
+function buildSavedProjectPayload(projectId: string, data: {
+  name: string;
+  exportPreset: string;
+  videoMuted: boolean;
+  videoVolume: number;
+  videoAudioFx: string;
+  captions: any[];
+  captionStyle: any;
+  coverImage: string | null;
+  clips: any[];
+  filters: any[];
+  vfx: any[];
+  overlays: OverlayItem[];
+  media: MediaItem[];
+  audioTracks: AudioTrackItem[];
+}) {
+  const effectiveCover = sanitizeCoverUrl(data.coverImage) || sanitizeCoverUrl(data.media[0]?.thumbnail) || null;
+  return {
+    id: projectId,
+    name: data.name,
+    updatedAt: Date.now(),
+    exportPreset: data.exportPreset,
+    videoMuted: data.videoMuted,
+    videoVolume: data.videoVolume,
+    videoAudioFx: data.videoAudioFx,
+    captions: data.captions,
+    captionStyle: data.captionStyle,
+    coverImage: effectiveCover,
+    clips: data.clips,
+    filters: data.filters,
+    vfx: data.vfx,
+    overlays: data.overlays.map(({ file, ...o }) => ({
+      ...o,
+      fileKey: file && !isNativeBackedFile(file, o) ? `overlay:${o.id}` : null,
+      url: file && !isNativeBackedFile(file, o) ? null : o.url,
+    })),
+    media: data.media.map((m) => ({
+      id: m.id,
+      name: m.name,
+      type: m.type,
+      size: m.size,
+      duration: m.duration,
+      width: m.width,
+      height: m.height,
+      nativePath: m.nativePath,
+      nativeUri: m.nativeUri,
+      mime: m.file?.type || (m as any).mime || "",
+      fileKey: m.file && !isNativeBackedFile(m.file, m) ? `media:${m.id}` : null,
+    })),
+    audioTracks: data.audioTracks.map(({ file, ...a }) => ({
+      ...a,
+      fileKey: file && !isNativeBackedFile(file, a) ? `audio:${a.id}` : null,
+      url: file && !isNativeBackedFile(file, a) ? null : a.url,
+    })),
+  };
 }
 
 interface MediaContextType {
@@ -622,37 +764,15 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           setCaptions(proj.captions || []);
           setCaptionStyle(proj.captionStyle || captionStyleRef.current);
           setCoverImage(sanitizeCoverUrl(proj.coverImage));
-          const restoredMedia: MediaItem[] = [];
-          for (const m of proj.media || []) {
-            const blob = await idbGet<Blob>(STORE_FILES, m.fileKey);
-            if (!blob) continue;
-            if (m.fileKey) storedFileKeysRef.current.add(m.fileKey);
-            const file = new File([blob], m.name, { type: m.mime });
-            if (m.nativePath) {
-              Object.defineProperty(file, "nativePath", { value: m.nativePath });
-              Object.defineProperty(file, "nativeUri", { value: m.nativeUri });
-            }
-            restoredMedia.push({ ...m, url: m.nativePath && Capacitor.isNativePlatform() ? Capacitor.convertFileSrc(m.nativePath) : URL.createObjectURL(blob), file });
-          }
+          const { restoredMedia, restoredOverlays, restoredAudio } = await restoreProjectFiles(
+            proj,
+            storedFileKeysRef.current
+          );
           setMedia(restoredMedia);
           setClips(proj.clips || []);
           setFilters(proj.filters || []);
           setVfx(proj.vfx || []);
-          const restoredOverlays: OverlayItem[] = [];
-          for (const o of proj.overlays || []) {
-            const blob = o.fileKey ? await idbGet<Blob>(STORE_FILES, o.fileKey) : null;
-            if (blob && o.fileKey) storedFileKeysRef.current.add(o.fileKey);
-            const url = blob ? URL.createObjectURL(blob) : o.url;
-            restoredOverlays.push({ ...o, url, file: blob ? new File([blob], o.name, { type: blob.type }) : undefined });
-          }
           setOverlays(restoredOverlays);
-          const restoredAudio: AudioTrackItem[] = [];
-          for (const a of proj.audioTracks || []) {
-            const blob = a.fileKey ? await idbGet<Blob>(STORE_FILES, a.fileKey) : null;
-            if (blob && a.fileKey) storedFileKeysRef.current.add(a.fileKey);
-            const url = blob ? URL.createObjectURL(blob) : a.url;
-            restoredAudio.push({ ...a, url, file: blob ? new File([blob], a.name, { type: blob.type }) : undefined });
-          }
           setAudioTracks(restoredAudio);
           console.log("[MediaContext] project state restored successfully.");
         } else {
@@ -679,6 +799,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     const t = setTimeout(async () => {
       try {
         for (const m of media) {
+          if (!m.file || isNativeBackedFile(m.file, m)) continue;
           const fileKey = `media:${m.id}`;
           if (!storedFileKeysRef.current.has(fileKey)) {
             await idbPut(STORE_FILES, fileKey, m.file);
@@ -686,7 +807,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           }
         }
         for (const a of audioTracks) {
-          if (!a.file) continue;
+          if (!a.file || isNativeBackedFile(a.file, a)) continue;
           const fileKey = `audio:${a.id}`;
           if (!storedFileKeysRef.current.has(fileKey)) {
             await idbPut(STORE_FILES, fileKey, a.file);
@@ -694,23 +815,29 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
           }
         }
         for (const o of overlays) {
-          if (!o.file) continue;
+          if (!o.file || isNativeBackedFile(o.file, o)) continue;
           const fileKey = `overlay:${o.id}`;
           if (!storedFileKeysRef.current.has(fileKey)) {
             await idbPut(STORE_FILES, fileKey, o.file);
             storedFileKeysRef.current.add(fileKey);
           }
         }
-        const effectiveCover = sanitizeCoverUrl(coverImage) || sanitizeCoverUrl(media[0]?.thumbnail) || null;
-
-        const payload = {
-          id: projectId, name: projectName, updatedAt: Date.now(),
-          exportPreset, videoMuted, videoVolume, videoAudioFx, captions, captionStyle, coverImage: effectiveCover, clips,
-          filters, vfx,
-          overlays: overlays.map(({ file, ...o }) => ({ ...o, fileKey: file ? `overlay:${o.id}` : null, url: file ? null : o.url })),
-          media: media.map((m) => ({ id: m.id, name: m.name, type: m.type, size: m.size, duration: m.duration, width: m.width, height: m.height, nativePath: m.nativePath, nativeUri: m.nativeUri, mime: m.file.type, fileKey: `media:${m.id}` })),
-          audioTracks: audioTracks.map(({ file, ...a }) => ({ ...a, fileKey: file ? `audio:${a.id}` : null, url: file ? null : a.url })),
-        };
+        const payload = buildSavedProjectPayload(projectId, {
+          name: projectName,
+          exportPreset,
+          videoMuted,
+          videoVolume,
+          videoAudioFx,
+          captions,
+          captionStyle,
+          coverImage,
+          clips,
+          filters,
+          vfx,
+          overlays,
+          media,
+          audioTracks,
+        });
         const saved = { ...payload };
         await idbPut(STORE_PROJECTS, undefined, saved);
         localStorage.setItem(ACTIVE_KEY, projectId);
@@ -751,21 +878,15 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     if (valid.length === 0) { toast.error(t("toast.selectValidFiles")); return []; }
 
     const items: MediaItem[] = valid.map((file) => {
-      let type: MediaType = "image";
-      if (file.type && file.type.startsWith("video/")) {
-        type = "video";
-      } else if (file.type && file.type.startsWith("image/")) {
-        type = "image";
-      } else {
-        const isVideoExt = /\.(mp4|mov|avi|m4v|webm|mkv|3gp)$/i.test((file.name || "").toLowerCase());
-        type = isVideoExt ? "video" : "image";
-      }
+      const kind = classifyMediaFile(file);
+      const type: MediaType = kind === "video" ? "video" : "image";
 
       const nativePath = (file as any).nativePath as string | undefined;
       const nativeUri = (file as any).nativeUri as string | undefined;
-      const url = nativePath && Capacitor.isNativePlatform()
-        ? Capacitor.convertFileSrc(nativePath)
-        : URL.createObjectURL(file);
+      const nativeUrl = Capacitor.isNativePlatform()
+        ? resolveNativeFileUrl(nativePath, nativeUri)
+        : null;
+      const url = nativeUrl || URL.createObjectURL(file);
 
       return {
         id: uid(),
@@ -1175,7 +1296,9 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     if (!proj) return false;
     const missing: Array<{ name: string; size?: number; fileKey: string }> = [];
     for (const source of [...(proj.media || []), ...(proj.audioTracks || []), ...(proj.overlays || [])]) {
-      if (source.fileKey && !await idbGet<Blob>(STORE_FILES, source.fileKey)) missing.push(source);
+      if (source.fileKey && !source.nativePath && !source.nativeUri && !await idbGet<Blob>(STORE_FILES, source.fileKey)) {
+        missing.push(source);
+      }
     }
     if (missing.length) {
       toast.info(getLang() === "en" ? "Select this project's original files from your device" : "اختر ملفات المشروع الأصلية من جهازك؛ الفيديوهات غير مرفوعة إلى لوفبل");
@@ -1195,36 +1318,14 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     setVideoAudioFx(proj.videoAudioFx || "none");
     setCaptions(proj.captions || []); setCaptionStyle(proj.captionStyle || captionStyleRef.current);
     setCoverImage(sanitizeCoverUrl(proj.coverImage));
-    const restoredMedia: MediaItem[] = [];
-    for (const m of proj.media || []) {
-      const blob = await idbGet<Blob>(STORE_FILES, m.fileKey);
-      if (!blob) continue;
-      if (m.fileKey) storedFileKeysRef.current.add(m.fileKey);
-      const file = new File([blob], m.name, { type: m.mime });
-      if (m.nativePath) {
-        Object.defineProperty(file, "nativePath", { value: m.nativePath });
-        Object.defineProperty(file, "nativeUri", { value: m.nativeUri });
-      }
-      restoredMedia.push({ ...m, url: m.nativePath && Capacitor.isNativePlatform() ? Capacitor.convertFileSrc(m.nativePath) : URL.createObjectURL(blob), file });
-    }
+    const { restoredMedia, restoredOverlays, restoredAudio } = await restoreProjectFiles(
+      proj,
+      storedFileKeysRef.current
+    );
     setMedia(restoredMedia); setClips(proj.clips || []);
     setFilters(proj.filters || []);
     setVfx(proj.vfx || []);
-    const restoredOverlays: OverlayItem[] = [];
-    for (const o of proj.overlays || []) {
-      const blob = o.fileKey ? await idbGet<Blob>(STORE_FILES, o.fileKey) : null;
-      if (blob && o.fileKey) storedFileKeysRef.current.add(o.fileKey);
-      const url = blob ? URL.createObjectURL(blob) : o.url;
-      restoredOverlays.push({ ...o, url, file: blob ? new File([blob], o.name, { type: blob.type }) : undefined });
-    }
     setOverlays(restoredOverlays);
-    const restoredAudio: AudioTrackItem[] = [];
-    for (const a of proj.audioTracks || []) {
-      const blob = a.fileKey ? await idbGet<Blob>(STORE_FILES, a.fileKey) : null;
-      if (blob && a.fileKey) storedFileKeysRef.current.add(a.fileKey);
-      const url = blob ? URL.createObjectURL(blob) : a.url;
-      restoredAudio.push({ ...a, url, file: blob ? new File([blob], a.name, { type: blob.type }) : undefined });
-    }
     setAudioTracks(restoredAudio); resetHistory();
     toast.success(t("toast.projectLoaded"));
     return true;
@@ -1475,12 +1576,20 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   const removeVfx = useCallback((id: string) => { setVfx((prev) => prev.filter((v) => v.id !== id)); }, []);
 
   const addOverlay = useCallback(async (file: File): Promise<string> => {
-    const id = uid(); const url = URL.createObjectURL(file);
-    const type: "image" | "video" = file.type.startsWith("video/") ? "video" : "image";
+    const id = uid();
+    const nativePath = (file as any).nativePath as string | undefined;
+    const nativeUri = (file as any).nativeUri as string | undefined;
+    const nativeUrl = Capacitor.isNativePlatform() ? resolveNativeFileUrl(nativePath, nativeUri) : null;
+    const url = nativeUrl || URL.createObjectURL(file);
+    const kind = classifyMediaFile(file);
+    const type: "image" | "video" =
+      kind === "video" || (file.type || "").toLowerCase().startsWith("video/") ? "video" : "image";
     // Video overlays are audible by default (muted only when the user explicitly mutes them).
     const item: OverlayItem = {
       id, url, type, name: file.name, file, start: 0, end: 3, x: 50, y: 50, scale: 0.4, opacity: 1,
       rotation: 0, blend: "normal", brightness: 1,
+      ...(nativePath ? { nativePath } : {}),
+      ...(nativeUri ? { nativeUri } : {}),
       ...(type === "video" ? { muted: false, volume: 1 } : {}),
     };
     setOverlays((prev) => [...prev, item]);
@@ -1491,7 +1600,17 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   const removeOverlay = useCallback((id: string) => {
     setOverlays((prev) => {
       const item = prev.find((o) => o.id === id);
-      if (item) URL.revokeObjectURL(item.url);
+      if (item) {
+        const url = item.url;
+        const sharedWithMedia = mediaRef.current.some(
+          (m) => m.url === url || m.processedUrl === url || m.originalUrl === url
+        );
+        const sharedWithAudio = audioTracksRef.current.some((a) => a.url === url);
+        const sharedWithOverlay = prev.some((o) => o.id !== id && o.url === url);
+        if (url.startsWith("blob:") && !sharedWithMedia && !sharedWithAudio && !sharedWithOverlay) {
+          URL.revokeObjectURL(url);
+        }
+      }
       return prev.filter((o) => o.id !== id);
     });
     const fileKey = `overlay:${id}`;

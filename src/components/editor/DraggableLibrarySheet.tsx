@@ -44,12 +44,26 @@ export default function DraggableLibrarySheet({
     startVh: number;
     moved: boolean;
   } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (open) {
       setHeightVh(defaultVh);
+    } else {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+      dragStateRef.current = null;
+      setIsDragging(false);
     }
   }, [open, defaultVh]);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+      dragStateRef.current = null;
+    };
+  }, []);
 
   const startResizeDrag = useCallback(
     (e: React.PointerEvent<HTMLDivElement>, allowTapCycle: boolean) => {
@@ -59,10 +73,18 @@ export default function DraggableLibrarySheet({
 
       e.stopPropagation();
       e.preventDefault();
+      dragCleanupRef.current?.();
       const startY = e.clientY;
       const startVh = heightVh;
       dragStateRef.current = { startY, startVh, moved: false };
       setIsDragging(true);
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerCancel);
+        if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+      };
 
       const onPointerMove = (ev: PointerEvent) => {
         if (!dragStateRef.current) return;
@@ -76,10 +98,14 @@ export default function DraggableLibrarySheet({
         setHeightVh(Math.max(10, Math.min(maxVh, nextVh)));
       };
 
+      const onPointerCancel = () => {
+        cleanup();
+        setIsDragging(false);
+        dragStateRef.current = null;
+      };
+
       const onPointerUp = (ev: PointerEvent) => {
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerup", onPointerUp);
-        window.removeEventListener("pointercancel", onPointerUp);
+        cleanup();
         setIsDragging(false);
 
         const state = dragStateRef.current;
@@ -118,9 +144,10 @@ export default function DraggableLibrarySheet({
         setHeightVh(Math.max(minVh, Math.min(maxVh, Math.round(finalVh))));
       };
 
+      dragCleanupRef.current = cleanup;
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
-      window.addEventListener("pointercancel", onPointerUp);
+      window.addEventListener("pointercancel", onPointerCancel);
     },
     [heightVh, maxVh, minVh, onClose]
   );

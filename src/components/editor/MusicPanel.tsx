@@ -5,7 +5,9 @@ import { toast } from "sonner";
 import { extractVideoAudioFile } from "@/lib/extractVideoAudio";
 import { analyzeBeats, analyzeBeatsFromUrl } from "@/lib/audioAnalysis";
 import { reverseAudioUrl } from "@/lib/audioFx";
-import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, removeLibraryTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { BUILTIN_TRACKS, BuiltinTrack, getGenreCoverImage, loadBundledMusicTracks, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
+import { matchesAccept } from "@/lib/mediaValidation";
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { AIToolsPanel } from "@/components/editor/AIToolsPanel";
@@ -321,10 +323,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   }, [media]);
 
   // Music library state with iconic genre covers and audio preview player
-  const [libraryTracks, setLibraryTracks] = useState<BuiltinTrack[]>(() => [
-    ...getSavedLibraryTracks(),
-    ...BUILTIN_TRACKS,
-  ]);
+  const [libraryTracks, setLibraryTracks] = useState<BuiltinTrack[]>(() => [...BUILTIN_TRACKS]);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const [musicQuery, setMusicQuery] = useState("");
@@ -337,13 +336,13 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    loadBundledMusicTracks().then((bundledTracks) => {
-      if (active) {
-        const saved = getSavedLibraryTracks();
-        const map = new Map<string, BuiltinTrack>();
-        [...bundledTracks, ...saved].forEach((t) => map.set(t.id, t));
-        setLibraryTracks(Array.from(map.values()));
-      }
+    Promise.all([loadBundledMusicTracks(), loadSavedMusicTracks()]).then(([bundledTracks, savedTracks]) => {
+      if (!active) return;
+      const map = new Map<string, BuiltinTrack>();
+      [...bundledTracks, ...savedTracks].forEach((t) => map.set(t.id, t));
+      setLibraryTracks(Array.from(map.values()));
+    }).catch(() => {
+      if (active) setLibraryTracks([...BUILTIN_TRACKS]);
     });
 
     return () => {
@@ -396,8 +395,12 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
   const onCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
-    if (!f) return;
     e.target.value = "";
+    if (!f) return;
+    if (!matchesAccept(f, "image")) {
+      toast.error(en ? "Please choose a valid image file" : "يرجى اختيار ملف صورة صالح");
+      return;
+    }
     if (f.size > 2 * 1024 * 1024) {
       toast.error(en ? "Cover image must be under 2 MB" : "يجب أن تكون صورة الغلاف أقل من 2 ميجابايت");
       return;
@@ -419,40 +422,58 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
   if (!open) return null;
 
-  const onUploadClick = () => fileRef.current?.click();
+  const stopPreview = () => {
+    if (previewingId) {
+      if (audioPreviewRef.current) {
+        try {
+          audioPreviewRef.current.pause();
+          audioPreviewRef.current.removeAttribute("src");
+          audioPreviewRef.current.load();
+        } catch {}
+        audioPreviewRef.current = null;
+      }
+      setPreviewingId(null);
+    }
+  };
 
-  const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    e.target.value = "";
+  const processUploadFile = async (f: File) => {
+    if (!matchesAccept(f, "audio")) {
+      toast.error(en ? "This file is not supported. Choose a valid audio file." : "الملف غير مدعوم. اختر ملف صوت صالح.");
+      return;
+    }
     setBusy(true);
+    let tempUrl: string | null = null;
     try {
-      const url = URL.createObjectURL(f);
-      const dur = await getAudioDuration(url);
+      const media = createFileMediaUrl(f);
+      tempUrl = media.isBlob ? media.url : null;
+      const dur = await getAudioDuration(media.url);
       const cleanTitle = f.name.replace(/\.[^/.]+$/, "");
-      
       const iconicCover = pendingCoverUrl || getGenreCoverImage("other", cleanTitle);
-      
+      const anyFile = f as any;
+
       const newTrack: BuiltinTrack = {
-        id: `track-${Date.now()}`,
+        id: `track-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         title: cleanTitle,
         titleEn: cleanTitle,
         artist: en ? "Uploaded Track" : "أغنية مضافة",
-        url,
+        url: media.url,
         coverUrl: iconicCover,
         bpm: 120,
         duration: dur,
         genre: "other",
         color: "#a855f7",
+        ...(anyFile.nativePath ? { nativePath: anyFile.nativePath as string } : {}),
+        ...(anyFile.nativeUri ? { nativeUri: anyFile.nativeUri as string } : {}),
       };
 
-      saveLibraryTrack(newTrack);
-      setLibraryTracks([...getSavedLibraryTracks(), ...BUILTIN_TRACKS]);
+      const { track: savedTrack, persisted } = await persistUploadedMusicTrack(newTrack, f);
+      const savedTracks = await loadSavedMusicTracks();
+      setLibraryTracks(persisted ? [...savedTracks, ...BUILTIN_TRACKS] : [newTrack, ...savedTracks, ...BUILTIN_TRACKS]);
       setPendingCoverUrl(null);
 
       addAudioTrack({
         name: cleanTitle,
-        url,
+        url: savedTrack.url || newTrack.url,
         file: f,
         coverUrl: iconicCover,
         start: currentTime,
@@ -465,11 +486,62 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
         color: "#a855f7",
         kind: "music",
       });
-      toast.success(en ? "Saved track to library and added to timeline" : "تمت إضافة الموسيقى للمكتبة والشريط الزمني");
+      if (persisted) {
+        toast.success(en ? "Saved track to library and added to timeline" : "تمت إضافة الموسيقى للمكتبة والشريط الزمني");
+      } else {
+        toast.info(
+          en
+            ? "Track added to timeline (could not be saved to the library on this device)"
+            : "تمت إضافة المقطع إلى الشريط الزمني (تعذر حفظه في المكتبة على هذا الجهاز)"
+        );
+      }
     } catch (err) {
       console.error(err);
-      toast.error(en ? "Failed to upload audio file" : "فشل تحميل ملف الصوت");
+      if (tempUrl && tempUrl.startsWith("blob:")) {
+        try { URL.revokeObjectURL(tempUrl); } catch {}
+      }
+      toast.error(en ? "Could not read this audio file. Please try another one." : "تعذر قراءة ملف الصوت. يرجى تجربة ملف آخر.");
     } finally { setBusy(false); }
+  };
+
+  const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    await processUploadFile(f);
+  };
+
+  const onUploadClick = async () => {
+    playSfx("click");
+    if (!isNativePlatform()) {
+      if (fileRef.current) {
+        fileRef.current.value = "";
+        fileRef.current.click();
+      }
+      return;
+    }
+    const result = await pickNativeMedia("audio", false);
+    if (result.status === "cancelled") return;
+    if (result.status === "error") {
+      toast.error(en ? "Could not open the file picker. Please try again." : "تعذر فتح منتقي الملفات. حاول مرة أخرى.");
+      if (fileRef.current) {
+        fileRef.current.value = "";
+        fileRef.current.click();
+      }
+      return;
+    }
+    if (result.files[0]) await processUploadFile(result.files[0]);
+  };
+
+  const handleRemoveSavedTrack = async (tr: BuiltinTrack) => {
+    if (previewingId === tr.id) stopPreview();
+    try {
+      const saved = await removeSavedMusicTrack(tr.id);
+      setLibraryTracks([...saved, ...BUILTIN_TRACKS]);
+      toast.success(en ? "Track removed from library" : "تمت إزالة المقطع من المكتبة");
+    } catch {
+      toast.error(en ? "Could not remove the track" : "تعذرت إزالة المقطع");
+    }
   };
 
   const onAddBuiltin = async (track: BuiltinTrack) => {
@@ -1027,6 +1099,18 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
                         {/* Controls: Add to timeline button */}
                         <div className="flex items-center gap-1 shrink-0">
+                          {!BUILTIN_TRACKS.some((b) => b.id === tr.id) && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleRemoveSavedTrack(tr)}
+                              className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                              title={en ? "Remove from library" : "إزالة من المكتبة"}
+                              aria-label={en ? "Remove from library" : "إزالة من المكتبة"}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             disabled={busy}
                             onClick={() => onAddBuiltin(tr)}
@@ -1276,7 +1360,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                   </p>
                   <button
                     type="button"
-                    onClick={() => fileRef.current?.click()}
+                    onClick={() => void onUploadClick()}
                     className="px-3 py-1 rounded-lg gradient-primary text-primary-foreground text-[10px] font-bold shadow-sm transition-all flex items-center gap-1"
                   >
                     <Plus className="w-3 h-3" />
@@ -1377,7 +1461,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                   </p>
                   <button
                     type="button"
-                    onClick={() => fileRef.current?.click()}
+                    onClick={() => void onUploadClick()}
                     className="px-3 py-1 rounded-lg gradient-primary text-primary-foreground text-[10px] font-bold shadow-sm transition-all flex items-center gap-1"
                   >
                     <Plus className="w-3 h-3" />

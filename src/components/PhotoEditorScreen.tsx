@@ -36,6 +36,8 @@ import { playSfx } from "@/lib/soundFx";
 import { t, getLang } from "@/lib/i18n";
 import PhotoExportDialog from "@/components/photo/PhotoExportDialog";
 import { ImageAITaskType } from "@/ai/image/types";
+import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
+import { matchesAccept } from "@/lib/mediaValidation";
 
 // Lazy-load AI components on demand: no AI bundle is downloaded until AI tab is accessed
 const ImageAIHub = lazy(() => import("@/components/imageAi/ImageAIHub"));
@@ -231,11 +233,13 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
 
   const filterCss = `${FILTERS.find((f) => f.id === filter)?.css === "none" ? "" : FILTERS.find((f) => f.id === filter)?.css} brightness(${brightness}%) contrast(${contrast}%) saturate(${saturate}%) blur(${blurVal}px) hue-rotate(${hueVal}deg)`;
 
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const loadImageFile = (file: File) => {
+    if (!matchesAccept(file, "image")) {
+      toast.error(en ? "Please choose a valid image file" : "يرجى اختيار ملف صورة صالح");
+      return;
+    }
 
-    // Revoke previous URLs before uploading new photo
+    // Release previous URLs before loading a new photo
     createdBlobUrlsRef.current.forEach((u) => {
       try {
         if (u.startsWith("blob:")) URL.revokeObjectURL(u);
@@ -243,8 +247,8 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
     });
     createdBlobUrlsRef.current.clear();
 
-    const url = URL.createObjectURL(file);
-    createdBlobUrlsRef.current.add(url);
+    const { url, isBlob } = createFileMediaUrl(file);
+    if (isBlob) createdBlobUrlsRef.current.add(url);
     setImgUrl(url);
     setImageHistory([url]);
     setHistoryIndex(0);
@@ -268,6 +272,34 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
     setLayers([]);
     setSelectedLayerId(null);
     setSelectedAITool(null);
+  };
+
+  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    loadImageFile(file);
+  };
+
+  const handlePickImage = async () => {
+    if (!isNativePlatform()) {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+        fileInputRef.current.click();
+      }
+      return;
+    }
+    const result = await pickNativeMedia("image", false);
+    if (result.status === "cancelled") return;
+    if (result.status === "error") {
+      console.warn("[PhotoEditor] Native pick failed, falling back to input:", result.message);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+        fileInputRef.current.click();
+      }
+      return;
+    }
+    if (result.files[0]) loadImageFile(result.files[0]);
   };
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
@@ -368,11 +400,13 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
     toast.success(en ? "Sticker added" : "تمت إضافة الملصق");
   };
 
-  const handleAddPipImage = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    createdBlobUrlsRef.current.add(url);
+  const addPipImageFile = (file: File) => {
+    if (!matchesAccept(file, "image")) {
+      toast.error(en ? "Please choose a valid image file" : "يرجى اختيار ملف صورة صالح");
+      return;
+    }
+    const { url, isBlob } = createFileMediaUrl(file);
+    if (isBlob) createdBlobUrlsRef.current.add(url);
     const newLayer: EditorLayer = {
       id: `image-${Date.now()}`,
       type: "image",
@@ -388,8 +422,34 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
     };
     setLayers((prev) => [...prev, newLayer]);
     setSelectedLayerId(newLayer.id);
-    e.target.value = "";
     toast.success(en ? "PIP image overlay added" : "تمت إضافة صورة التراكب");
+  };
+
+  const handleAddPipImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    addPipImageFile(file);
+  };
+
+  const handlePickPipImage = async () => {
+    if (!isNativePlatform()) {
+      if (pipInputRef.current) {
+        pipInputRef.current.value = "";
+        pipInputRef.current.click();
+      }
+      return;
+    }
+    const result = await pickNativeMedia("image", false);
+    if (result.status === "cancelled") return;
+    if (result.status === "error") {
+      if (pipInputRef.current) {
+        pipInputRef.current.value = "";
+        pipInputRef.current.click();
+      }
+      return;
+    }
+    if (result.files[0]) addPipImageFile(result.files[0]);
   };
 
   const addShapeLayer = (shapeType: "rect" | "circle" | "triangle" | "star") => {
@@ -650,6 +710,7 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
               alt="edit"
               crossOrigin="anonymous"
               onLoad={handleImageLoad}
+              onError={() => toast.error(en ? "Could not open this image. Please choose another file." : "تعذر فتح هذه الصورة. يرجى اختيار ملف آخر.")}
               className={`max-w-full max-h-[50dvh] transition-all duration-150 select-none pointer-events-none ${
                 cropRatio === "free" ? "object-contain" : "w-full h-full object-cover"
               }`}
@@ -843,7 +904,7 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
           </div>
         ) : (
           <button
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handlePickImage}
             className="flex flex-col items-center gap-4 text-muted-foreground p-8 rounded-3xl bg-[#131924]/60 border border-white/5 hover:border-blue-500/20 active:scale-95 transition-all duration-300 shadow-xl"
           >
             <div className="w-24 h-24 rounded-[2.5rem] bg-gradient-to-tr from-blue-600/20 to-purple-600/20 flex items-center justify-center border border-blue-500/10 shadow-inner">
@@ -1303,7 +1364,7 @@ const PhotoEditorScreen = ({ onClose }: PhotoEditorScreenProps) => {
                 <div>
                   <p className="text-[11px] font-bold text-muted-foreground mb-2">{en ? "Picture-in-Picture Image Overlay (PIP)" : "تراكب صور ثانوية (صورة داخل صورة / PIP)"}</p>
                   <button
-                    onClick={() => pipInputRef.current?.click()}
+                    onClick={handlePickPipImage}
                     className="flex items-center justify-center gap-2 w-full p-2.5 rounded-xl bg-[#1d2636] hover:bg-[#253147] border border-white/5 hover:border-blue-500/30 text-xs font-bold text-blue-400 active:scale-[0.98] transition-transform"
                   >
                     <ImageIcon className="w-4 h-4" />

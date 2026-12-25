@@ -14,6 +14,8 @@ import DraggableLibrarySheet from "./DraggableLibrarySheet";
 import MotionLibrary from "./MotionLibrary";
 import { Button } from "@/components/ui/button";
 import { Sparkles } from "lucide-react";
+import { isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
+import { matchesAccept } from "@/lib/mediaValidation";
 
 interface Props {
   open: boolean;
@@ -77,6 +79,9 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
       rotation: 0,
       blend: "normal" as const,
       brightness: 1,
+      mediaId: mediaItem.id,
+      ...(mediaItem.nativePath ? { nativePath: mediaItem.nativePath } : {}),
+      ...(mediaItem.nativeUri ? { nativeUri: mediaItem.nativeUri } : {}),
     };
 
     setOverlays(prev => [...prev, newOverlay]);
@@ -161,24 +166,62 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
     toast.success(en ? "Sent layer to back" : "تم إرسال الطبقة للمؤخرة");
   };
 
-  // Handle local file uploads
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files?.length) return;
+  // Add validated overlay files from either the native picker or browser input.
+  const addOverlayFiles = async (files: File[]) => {
     let addedCount = 0;
-    for (const file of Array.from(files)) {
-      if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) continue;
-      const id = await addOverlay(file);
-      // Give a default length of 4 seconds or remaining duration
-      const duration = Math.min(4, Math.max(1, totalDuration - currentTime));
-      updateOverlay(id, { start: currentTime, end: currentTime + duration });
-      setSelectedId(id);
-      addedCount++;
+    let skippedCount = 0;
+    for (const file of files) {
+      if (!matchesAccept(file, "both")) {
+        skippedCount++;
+        continue;
+      }
+      try {
+        const id = await addOverlay(file);
+        // Give a default length of 4 seconds or remaining duration
+        const duration = Math.min(4, Math.max(1, totalDuration - currentTime));
+        const start = Math.max(0, currentTime);
+        updateOverlay(id, { start, end: Math.min(totalDuration, start + duration) });
+        setSelectedId(id);
+        addedCount++;
+      } catch (err) {
+        console.warn("[OverlayPanel] Failed to add overlay:", err);
+        skippedCount++;
+      }
     }
     if (inputRef.current) inputRef.current.value = "";
     if (addedCount > 0) {
       setActiveTab("layers");
     }
+    if (skippedCount > 0) {
+      toast.error(
+        en
+          ? `${skippedCount} unsupported file${skippedCount > 1 ? "s were" : " was"} ignored. Choose images or videos only.`
+          : `تم تجاهل ${skippedCount} ملف غير مدعوم. اختر صوراً أو فيديوهات فقط.`
+      );
+    }
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files?.length) return;
+    await addOverlayFiles(Array.from(files));
+  };
+
+  const handlePickOverlays = async () => {
+    playSfx("click");
+    if (!isNativePlatform()) {
+      inputRef.current?.click();
+      return;
+    }
+    const result = await pickNativeMedia("media", true);
+    if (result.status === "cancelled") return;
+    if (result.status === "error") {
+      console.warn("[OverlayPanel] Native pick failed, falling back to input:", result.message);
+      toast.error(en ? "Could not open the file picker. Please try again." : "تعذر فتح منتقي الملفات. حاول مرة أخرى.");
+      inputRef.current?.click();
+      return;
+    }
+    await addOverlayFiles(result.files);
   };
 
   return (
@@ -198,7 +241,7 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
       headerActions={
         <button
           type="button"
-          onClick={() => { playSfx("click"); inputRef.current?.click(); }}
+          onClick={handlePickOverlays}
           className="h-7 px-2.5 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-[11px] font-bold border border-primary/30 flex items-center gap-1 transition-all active:scale-95"
         >
           <Plus className="w-3 h-3" />
@@ -297,7 +340,7 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
               {/* Action Buttons Grid */}
               <div className="grid grid-cols-2 gap-2">
                 <button
-                  onClick={() => { playSfx("click"); inputRef.current?.click(); }}
+                  onClick={handlePickOverlays}
                   className="w-full py-2.5 px-3 rounded-xl border border-dashed border-primary/40 bg-primary/5 hover:bg-primary/10 flex items-center justify-center gap-1.5 text-primary font-bold text-xs transition-all active:scale-[0.98]"
                 >
                   <Plus className="w-3.5 h-3.5" />

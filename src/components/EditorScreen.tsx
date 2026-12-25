@@ -25,6 +25,7 @@ import VfxTimeline from "@/components/editor/VfxTimeline";
 import OverlayTimeline from "@/components/editor/OverlayTimeline";
 import InteractiveOverlay from "@/components/editor/InteractiveOverlay";
 import CropOverlay from "@/components/editor/CropOverlay";
+import { PanelErrorBoundary, PanelFallback } from "@/components/PanelErrorBoundary";
 
 // Heavy editor panels are loaded on demand so startup and playback stay light.
 const MaskPanel = lazy(() => import("@/components/editor/MaskPanel"));
@@ -100,6 +101,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [fitMode, setFitMode] = useState<"contain" | "cover" | "blur">("contain");
   const [tool, setTool] = useState<Tool>(null);
+  const closeTool = useCallback(() => setTool(null), []);
   const [focusedTrack, setFocusedTrack] = useState<FocusedTrack>(null);
   const [transitionClipId, setTransitionClipId] = useState<string | null>(null);
   const [tlWidth, setTlWidth] = useState(360);
@@ -3067,11 +3069,12 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
       </div>
 
       {/* Panels — pop from bottom */}
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelFallback open={!!tool} />}>
       {tool === "ai" && (
+          <PanelErrorBoundary resetKey="ai" onReset={closeTool}>
           <AIToolsPanel
             open={tool === "ai"}
-            onClose={() => setTool(null)}
+            onClose={closeTool}
             mediaType={activeMedia?.type === "image" ? "image" : "video"}
             targetClipId={resolved?.clip?.id}
             targetMediaId={resolved?.clip?.mediaId || activeMedia?.id}
@@ -3112,33 +3115,37 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
               return false;
             }}
           />
+          </PanelErrorBoundary>
         )}
         {tool === "agent" && (
+          <PanelErrorBoundary resetKey="agent" onReset={closeTool}>
           <AgentPanel
             open={tool === "agent"}
-            onClose={() => setTool(null)}
+            onClose={closeTool}
             onApplyAspect={(aspect) => {
               const idx = ASPECT_RATIOS.findIndex((r) => r.id === aspect);
               if (idx >= 0) handleRatioChange(idx);
             }}
             onOpenExport={() => setShowExportDialog(true)}
           />
+          </PanelErrorBoundary>
         )}
-        {tool === "speed" && <SpeedPanel open={tool === "speed"} onClose={() => setTool(null)} currentTime={currentTime} />}
-        {tool === "cover" && <CoverPicker open={tool === "cover"} onClose={() => setTool(null)} videoRef={videoRef as React.RefObject<HTMLVideoElement>} />}
-        {tool === "transition" && <TransitionPanel open={tool === "transition"} clipId={transitionClipId} onClose={() => setTool(null)} />}
-        {tool === "caption" && <CaptionPanel open={tool === "caption"} onClose={() => setTool(null)} currentTime={currentTime} />}
-        {tool === "music" && <MusicPanel open={tool === "music"} onClose={() => setTool(null)} currentTime={currentTime} />}
-        {tool === "filter" && <FilterPanel open={tool === "filter"} onClose={() => setTool(null)} currentTime={currentTime} />}
-        {tool === "vfx" && <VfxPanel open={tool === "vfx"} onClose={() => setTool(null)} currentTime={currentTime} />}
-        {tool === "overlay" && <OverlayPanel open={tool === "overlay"} onClose={() => setTool(null)} currentTime={currentTime} />}
-        {tool === "motion" && <MotionPanel currentTime={currentTime} onClose={() => setTool(null)} />}
+        {tool === "speed" && <PanelErrorBoundary resetKey="speed" onReset={closeTool}><SpeedPanel open={tool === "speed"} onClose={closeTool} currentTime={currentTime} /></PanelErrorBoundary>}
+        {tool === "cover" && <PanelErrorBoundary resetKey="cover" onReset={closeTool}><CoverPicker open={tool === "cover"} onClose={closeTool} videoRef={videoRef as React.RefObject<HTMLVideoElement>} /></PanelErrorBoundary>}
+        {tool === "transition" && <PanelErrorBoundary resetKey="transition" onReset={closeTool}><TransitionPanel open={tool === "transition"} clipId={transitionClipId} onClose={closeTool} /></PanelErrorBoundary>}
+        {tool === "caption" && <PanelErrorBoundary resetKey="caption" onReset={closeTool}><CaptionPanel open={tool === "caption"} onClose={closeTool} currentTime={currentTime} /></PanelErrorBoundary>}
+        {tool === "music" && <PanelErrorBoundary resetKey="music" onReset={closeTool}><MusicPanel open={tool === "music"} onClose={closeTool} currentTime={currentTime} /></PanelErrorBoundary>}
+        {tool === "filter" && <PanelErrorBoundary resetKey="filter" onReset={closeTool}><FilterPanel open={tool === "filter"} onClose={closeTool} currentTime={currentTime} /></PanelErrorBoundary>}
+        {tool === "vfx" && <PanelErrorBoundary resetKey="vfx" onReset={closeTool}><VfxPanel open={tool === "vfx"} onClose={closeTool} currentTime={currentTime} /></PanelErrorBoundary>}
+        {tool === "overlay" && <PanelErrorBoundary resetKey="overlay" onReset={closeTool}><OverlayPanel open={tool === "overlay"} onClose={closeTool} currentTime={currentTime} /></PanelErrorBoundary>}
+        {tool === "motion" && <PanelErrorBoundary resetKey="motion" onReset={closeTool}><MotionPanel currentTime={currentTime} onClose={closeTool} /></PanelErrorBoundary>}
         {tool === "mask" && (
+          <PanelErrorBoundary resetKey="mask" onReset={closeTool}>
           <MaskPanel
             open={tool === "mask"}
             onClose={() => {
               setIsFreeformMaskDraw(false);
-              setTool(null);
+              closeTool();
             }}
             currentTime={currentTime}
             focusedTrack={focusedTrack}
@@ -3148,11 +3155,13 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
             isFreeformDrawing={isFreeformMaskDraw}
             onToggleFreeformDraw={setIsFreeformMaskDraw}
           />
+          </PanelErrorBoundary>
         )}
         {tool === "ratio" && (
+          <PanelErrorBoundary resetKey="ratio" onReset={closeTool}>
           <RatioPanel
             open={tool === "ratio"}
-            onClose={() => setTool(null)}
+            onClose={closeTool}
             activeRatio={activeRatio}
             onRatioChange={handleRatioChange}
             onOpenCrop={() => setShowCropOverlay(true)}
@@ -3171,6 +3180,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
               toast.success(isRTL() ? "تم ضبط الأبعاد تلقائياً حسب المقطع الأصلي" : "Auto-detected original aspect ratio");
             }}
           />
+          </PanelErrorBoundary>
         )}
       </Suspense>
 
@@ -3178,7 +3188,8 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
       <SmartCutOverlay open={showSmartCut} onClose={() => setShowSmartCut(false)} />
 
       {/* Export Dialog */}
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelFallback open={showExportDialog} />}>
+      <PanelErrorBoundary resetKey={showExportDialog ? "export-open" : "export-closed"} onReset={() => setShowExportDialog(false)}>
       <ExportDialog
         open={showExportDialog}
         onClose={() => setShowExportDialog(false)}
@@ -3193,10 +3204,12 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         initialQuality={NATIVE_LAUNCH.exportQuality}
         initialFps={NATIVE_LAUNCH.exportFps}
       />
+      </PanelErrorBoundary>
       </Suspense>
 
       {/* Publish Template Dialog */}
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelFallback open={showPublishTemplateDialog} />}>
+      <PanelErrorBoundary resetKey={showPublishTemplateDialog ? "publish-open" : "publish-closed"} onReset={() => setShowPublishTemplateDialog(false)}>
       <PublishTemplateDialog
         open={showPublishTemplateDialog}
         onClose={() => setShowPublishTemplateDialog(false)}
@@ -3204,6 +3217,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         videoRef={videoRef as React.RefObject<HTMLVideoElement>}
         activeRatio={activeRatio}
       />
+      </PanelErrorBoundary>
       </Suspense>
 
       {/* Crop Media Overlay */}

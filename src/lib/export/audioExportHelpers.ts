@@ -5,7 +5,7 @@ export interface AudioUrlCollectionInput {
   clips: Pick<Clip, "mediaId" | "processedAudioUrl" | "muteOriginalAudio" | "volume" | "keyframes" | "in" | "out">[];
   media: Pick<MediaItem, "id" | "url" | "type">[];
   audioTracks: Pick<AudioTrackItem, "url" | "muted" | "volume" | "duration">[];
-  overlays: Pick<OverlayItem, "url" | "type" | "muted" | "volume" | "start" | "end">[];
+  overlays: Pick<OverlayItem, "url" | "type" | "muted" | "volume" | "start" | "end"> & { mediaId?: string }[];
   videoMuted: boolean;
   videoVolume: number;
 }
@@ -76,7 +76,7 @@ export function collectRequiredAudioUrls(input: AudioUrlCollectionInput): string
     if (ovVol <= 0) continue;
     if (ov.end !== undefined && ov.start !== undefined && ov.end <= ov.start) continue;
 
-    const mItem = mediaById.get(ov.url);
+    const mItem = (ov.mediaId ? mediaById.get(ov.mediaId) : undefined) || mediaById.get(ov.url);
     const resolvedUrl = mItem ? mItem.url : ov.url;
     if (resolvedUrl) {
       urls.add(resolvedUrl);

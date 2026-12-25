@@ -4,6 +4,7 @@ import { useMedia } from "@/context/MediaContext";
 import { toast } from "sonner";
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
+import { matchesAccept } from "@/lib/mediaValidation";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
 
 interface Props {
@@ -41,10 +42,16 @@ const CoverPicker = ({ open, onClose, videoRef }: Props) => {
 
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
+    e.target.value = "";
     if (!f) return;
+    if (!matchesAccept(f, "image")) {
+      toast.error(en ? "Please choose a valid image file" : "يرجى اختيار صورة صالحة");
+      return;
+    }
     playSfx("click");
     const reader = new FileReader();
     reader.onload = () => setDraft(reader.result as string);
+    reader.onerror = () => toast.error(en ? "Could not read this image" : "تعذر قراءة الصورة");
     reader.readAsDataURL(f);
   };
 

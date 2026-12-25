@@ -1,4 +1,7 @@
 // Royalty-Free Background Music Library for Vireon AI.
+import { STORE_FILES, idbDel, idbGet, idbPut } from "@/lib/idbStore";
+import { resolveNativeFileUrl } from "@/lib/nativeMediaPick";
+
 export interface BuiltinTrack {
   id: string;
   title: string;
@@ -10,6 +13,11 @@ export interface BuiltinTrack {
   duration?: number;
   genre: "electronic" | "acoustic" | "cinematic" | "hiphop" | "lofi" | "rock" | "arabic" | "pop" | "other";
   color: string;
+  /** IndexedDB file key (`music:<id>`) for uploaded tracks persisted on-device. */
+  sourceKey?: string;
+  /** Native file handles for Android picks that live outside IndexedDB. */
+  nativePath?: string;
+  nativeUri?: string;
 }
 
 export const DEFAULT_MUSIC_COVER = "/music_album_cover.jpg";
@@ -101,49 +109,175 @@ export async function loadBundledMusicTracks(): Promise<BuiltinTrack[]> {
 
 const LS_KEY = "vireon_custom_music_library";
 
-export function getSavedLibraryTracks(): BuiltinTrack[] {
+const readStoredLibraryTracks = (): BuiltinTrack[] => {
   if (typeof localStorage === "undefined") return [];
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    // Blob URLs die with the page that created them, and they carry no audio
-    // after a reload. Dropping them keeps the library free of dead entries.
-    return parsed.filter(
-      (t: any) => t && typeof t.url === "string" && t.url.length > 0 && !t.url.startsWith("blob:")
-    ) as BuiltinTrack[];
+    return parsed.filter((t: any) => t && typeof t.id === "string");
   } catch {
     return [];
   }
+};
+
+const writeStoredLibraryTracks = (tracks: BuiltinTrack[]): void => {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(tracks.slice(0, 100)));
+  } catch {
+    // storage unavailable — caller falls back to session-only behavior
+  }
+};
+
+const isRestorableTrack = (t: BuiltinTrack): boolean => {
+  if (typeof t.url === "string" && t.url.length > 0 && !t.url.startsWith("blob:")) return true;
+  return Boolean(t.sourceKey || t.nativePath || t.nativeUri);
+};
+
+export function getSavedLibraryTracks(): BuiltinTrack[] {
+  return readStoredLibraryTracks().filter(isRestorableTrack);
 }
 
 export function saveLibraryTrack(track: BuiltinTrack): BuiltinTrack[] {
-  if (typeof localStorage === "undefined") return [track];
-  // Session-only sources cannot be restored, so they are never persisted.
-  if (typeof track.url === "string" && track.url.startsWith("blob:")) {
+  // Session-only blob sources without a persisted backing key are never persisted.
+  if (
+    typeof track.url === "string" &&
+    track.url.startsWith("blob:") &&
+    !track.sourceKey &&
+    !track.nativePath &&
+    !track.nativeUri
+  ) {
     return [track, ...getSavedLibraryTracks()];
   }
-  try {
-    const current = getSavedLibraryTracks();
-    const updated = [track, ...current.filter((t) => t.id !== track.id)];
-    localStorage.setItem(LS_KEY, JSON.stringify(updated.slice(0, 100)));
-    return updated;
-  } catch {
-    return [track];
-  }
+  const current = getSavedLibraryTracks();
+  const updated = [track, ...current.filter((t) => t.id !== track.id)];
+  writeStoredLibraryTracks(updated);
+  return updated;
 }
 
 export function removeLibraryTrack(trackId: string): BuiltinTrack[] {
-  if (typeof localStorage === "undefined") return [];
-  try {
-    const current = getSavedLibraryTracks();
-    const updated = current.filter((t) => t.id !== trackId);
-    localStorage.setItem(LS_KEY, JSON.stringify(updated));
-    return updated;
-  } catch {
-    return [];
+  const current = getSavedLibraryTracks();
+  const updated = current.filter((t) => t.id !== trackId);
+  writeStoredLibraryTracks(updated);
+  return updated;
+}
+
+// Keep object URLs hydrated per stored track so repeated panel openings reuse
+// the same playable URL instead of leaking a new blob URL each time.
+const hydratedTrackUrls = new Map<string, string>();
+
+function hydrateTrackUrl(track: BuiltinTrack): BuiltinTrack | null {
+  if (track.sourceKey) {
+    return hydratedTrackUrls.has(track.sourceKey)
+      ? { ...track, url: hydratedTrackUrls.get(track.sourceKey)! }
+      : null;
   }
+  if (track.nativePath || track.nativeUri) {
+    const url = resolveNativeFileUrl(track.nativePath, track.nativeUri);
+    return url ? { ...track, url } : null;
+  }
+  if (typeof track.url === "string" && track.url.length > 0 && !track.url.startsWith("blob:")) {
+    return track;
+  }
+  return null;
+}
+
+/** Restore uploaded music from local IndexedDB/native storage with playable URLs. */
+export async function loadSavedMusicTracks(): Promise<BuiltinTrack[]> {
+  const stored = readStoredLibraryTracks();
+  const restored: BuiltinTrack[] = [];
+  for (const track of stored) {
+    if (track.sourceKey) {
+      let url = hydratedTrackUrls.get(track.sourceKey);
+      if (!url) {
+        try {
+          const blob = await idbGet<Blob>(STORE_FILES, track.sourceKey);
+          if (!blob || blob.size <= 0) continue;
+          url = URL.createObjectURL(blob);
+          hydratedTrackUrls.set(track.sourceKey, url);
+        } catch {
+          continue;
+        }
+      }
+      restored.push({ ...track, url });
+    } else {
+      const hydrated = hydrateTrackUrl(track);
+      if (hydrated) restored.push(hydrated);
+    }
+  }
+  return restored;
+}
+
+export interface PersistMusicResult {
+  track: BuiltinTrack;
+  persisted: boolean;
+}
+
+/**
+ * Persist an uploaded audio track locally. On web the original bytes go into
+ * IndexedDB so the track survives reloads; on Android the native file path is
+ * stored so no file bytes are copied into the JS heap or IndexedDB.
+ */
+export async function persistUploadedMusicTrack(
+  track: BuiltinTrack,
+  file?: File | null
+): Promise<PersistMusicResult> {
+  const anyFile = file as any;
+  const nativePath = track.nativePath || (anyFile?.nativePath as string | undefined);
+  const nativeUri = track.nativeUri || (anyFile?.nativeUri as string | undefined);
+
+  if (nativePath || nativeUri) {
+    const url = resolveNativeFileUrl(nativePath, nativeUri) || track.url;
+    const record: BuiltinTrack = {
+      ...track,
+      url: "",
+      nativePath,
+      nativeUri,
+      sourceKey: undefined,
+    };
+    const rest = readStoredLibraryTracks().filter((t) => t.id !== track.id);
+    writeStoredLibraryTracks([record, ...rest]);
+    return { track: { ...record, url }, persisted: true };
+  }
+
+  if (file && file.size > 0) {
+    const sourceKey = `music:${track.id}`;
+    try {
+      await idbPut(STORE_FILES, sourceKey, file);
+    } catch {
+      return { track, persisted: false };
+    }
+    const sessionUrl = track.url && track.url.startsWith("blob:")
+      ? track.url
+      : URL.createObjectURL(file);
+    hydratedTrackUrls.set(sourceKey, sessionUrl);
+    const record: BuiltinTrack = { ...track, url: "", sourceKey };
+    const rest = readStoredLibraryTracks().filter((t) => t.id !== track.id);
+    writeStoredLibraryTracks([record, ...rest]);
+    return { track: { ...record, url: sessionUrl }, persisted: true };
+  }
+
+  const saved = saveLibraryTrack(track);
+  return { track, persisted: saved.some((t) => t.id === track.id) };
+}
+
+/** Remove an uploaded track from the library and delete its stored audio bytes. */
+export async function removeSavedMusicTrack(trackId: string): Promise<BuiltinTrack[]> {
+  const stored = readStoredLibraryTracks();
+  const target = stored.find((t) => t.id === trackId);
+  if (target?.sourceKey) {
+    const key = target.sourceKey;
+    const cached = hydratedTrackUrls.get(key);
+    if (cached && cached.startsWith("blob:")) {
+      try { URL.revokeObjectURL(cached); } catch {}
+    }
+    hydratedTrackUrls.delete(key);
+    try { await idbDel(STORE_FILES, key); } catch {}
+  }
+  writeStoredLibraryTracks(stored.filter((t) => t.id !== trackId));
+  return loadSavedMusicTracks();
 }
 
 

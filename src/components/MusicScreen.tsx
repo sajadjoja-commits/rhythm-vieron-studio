@@ -1,8 +1,9 @@
 import React, { useRef, useState, useEffect } from "react";
-import { Capacitor } from "@/lib/native";
-import { getNativeMediaPlugin } from "@/services/nativeMediaPlugin";
 import { Search, Play, Pause, Upload, Music2, Headphones, Guitar, Film, Volume2, Image as ImageIcon, Link, Trash2, Sparkles, Mic, Zap } from "lucide-react";
-import { BUILTIN_TRACKS, BuiltinTrack, getSavedLibraryTracks, saveLibraryTrack, removeLibraryTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { toast } from "sonner";
+import { BUILTIN_TRACKS, BuiltinTrack, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
+import { matchesAccept } from "@/lib/mediaValidation";
 import { getLang, t } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 
@@ -32,7 +33,7 @@ const MusicScreen = () => {
   const [playing, setPlaying] = useState<string | null>(null);
   const [activeGenre, setActiveGenre] = useState("all");
   const [query, setQuery] = useState("");
-  const [savedTracks, setSavedTracks] = useState<BuiltinTrack[]>(() => getSavedLibraryTracks());
+  const [savedTracks, setSavedTracks] = useState<BuiltinTrack[]>([]);
   const [bundledTracks, setBundledTracks] = useState<BuiltinTrack[]>(() => BUILTIN_TRACKS);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -45,6 +46,9 @@ const MusicScreen = () => {
     loadBundledMusicTracks().then((tracks) => {
       if (active) setBundledTracks(tracks);
     });
+    loadSavedMusicTracks().then((tracks) => {
+      if (active) setSavedTracks(tracks);
+    }).catch(() => {});
     return () => {
       active = false;
       audioRef.current?.pause();
@@ -82,64 +86,106 @@ const MusicScreen = () => {
     setProgress(0);
   };
 
-  const onUpload = async (e: React.ChangeEvent<HTMLInputElement> | any) => {
-    let tracksToAdd: { file?: File; url: string; name: string }[] = [];
-    
-    if (e.target && e.target.files) {
-      tracksToAdd = Array.from(e.target.files as FileList).map(f => ({
-        file: f,
-        url: URL.createObjectURL(f),
-        name: f.name
-      }));
-      e.target.value = "";
-    } else if (e.nativeFiles) {
-      tracksToAdd = e.nativeFiles;
+  const addUploadedFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    let added = 0;
+    let ignored = 0;
+    let notPersisted = 0;
+    for (const file of files) {
+      if (!matchesAccept(file, "audio")) {
+        ignored++;
+        continue;
+      }
+      try {
+        const cleanTitle = file.name.replace(/\.[^/.]+$/, "");
+        const iconicCover = getGenreCoverImage(activeGenre !== "all" ? activeGenre : "other", cleanTitle);
+        const media = createFileMediaUrl(file);
+        const anyFile = file as any;
+        const newTrack: BuiltinTrack = {
+          id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          title: cleanTitle,
+          titleEn: cleanTitle,
+          artist: en ? "My Library" : "مكتبتي الخاصة",
+          url: media.url,
+          coverUrl: iconicCover,
+          bpm: 0,
+          genre: (activeGenre !== "all" ? activeGenre : "other") as any,
+          color: "#f59e0b",
+          ...(anyFile.nativePath ? { nativePath: anyFile.nativePath as string } : {}),
+          ...(anyFile.nativeUri ? { nativeUri: anyFile.nativeUri as string } : {}),
+        };
+        const { persisted } = await persistUploadedMusicTrack(newTrack, file);
+        if (persisted) added++;
+        else notPersisted++;
+      } catch {
+        ignored++;
+      }
     }
-
-    if (tracksToAdd.length === 0) return;
-
-    for (const track of tracksToAdd) {
-      const cleanTitle = track.name.replace(/\.[^/.]+$/, "");
-      const iconicCover = getGenreCoverImage(activeGenre !== "all" ? activeGenre : "other", cleanTitle);
-
-      const newTrack: BuiltinTrack = {
-        id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        title: cleanTitle,
-        titleEn: cleanTitle,
-        artist: en ? "My Library" : "مكتبتي الخاصة",
-        url: track.url,
-        coverUrl: iconicCover,
-        bpm: 0,
-        genre: (activeGenre !== "all" ? activeGenre : "other") as any,
-        color: "#f59e0b",
-      };
-
-      saveLibraryTrack(newTrack);
+    setSavedTracks(await loadSavedMusicTracks());
+    if (ignored > 0) {
+      toast.error(
+        en
+          ? `${ignored} unsupported file${ignored > 1 ? "s were" : " was"} ignored. Choose valid audio files.`
+          : `تم تجاهل ${ignored} ملف غير مدعوم. اختر ملفات صوت صالحة.`
+      );
     }
+    if (notPersisted > 0) {
+      toast.error(
+        en
+          ? `${notPersisted} file${notPersisted > 1 ? "s" : ""} could not be saved on this device`
+          : `تعذر حفظ ${notPersisted} ملف على هذا الجهاز`
+      );
+    }
+    if (added > 0) {
+      playSfx("success");
+      toast.success(
+        en
+          ? `${added} track${added > 1 ? "s" : ""} added to your library`
+          : `تمت إضافة ${added} مقطع إلى مكتبتك`
+      );
+    }
+  };
 
-    setSavedTracks(getSavedLibraryTracks());
-    playSfx("success");
+  const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    await addUploadedFiles(files);
   };
 
   const handleNativeUpload = async () => {
-    if (Capacitor.isNativePlatform()) {
-      const VireonMedia = getNativeMediaPlugin();
-
-      try {
-        const result = await VireonMedia.pickAudio({ multiple: true });
-        if (result && result.success && result.files) {
-          const nativeFiles = result.files.map((f: any) => ({
-            name: f.name,
-            url: Capacitor.convertFileSrc(f.webPath)
-          }));
-          onUpload({ nativeFiles });
+    if (isNativePlatform()) {
+      const result = await pickNativeMedia("audio", true);
+      if (result.status === "cancelled") return;
+      if (result.status === "error") {
+        toast.error(en ? "Could not open the file picker. Please try again." : "تعذر فتح منتقي الملفات. حاول مرة أخرى.");
+        if (fileRef.current) {
+          fileRef.current.value = "";
+          fileRef.current.click();
         }
-      } catch (err) {
-        console.warn("Native audio pick failed, falling back to input:", err);
-        fileRef.current?.click();
+        return;
       }
+      await addUploadedFiles(result.files);
     } else {
-      fileRef.current?.click();
+      if (fileRef.current) {
+        fileRef.current.value = "";
+        fileRef.current.click();
+      }
+    }
+  };
+
+  const handleRemoveTrack = async (trackId: string) => {
+    if (playing === trackId) {
+      audioRef.current?.pause();
+      audioRef.current = null;
+      setPlaying(null);
+    }
+    try {
+      const saved = await removeSavedMusicTrack(trackId);
+      setSavedTracks(saved);
+      playSfx("click");
+      toast.success(en ? "Track removed from library" : "تمت إزالة المقطع من المكتبة");
+    } catch {
+      toast.error(en ? "Could not remove the track" : "تعذرت إزالة المقطع");
     }
   };
 
@@ -255,6 +301,17 @@ const MusicScreen = () => {
                 </p>
                 <p className="text-[10px] text-muted-foreground truncate">{track.artist}</p>
               </div>
+              {!BUILTIN_TRACKS.some((b) => b.id === track.id) && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); void handleRemoveTrack(track.id); }}
+                  className="p-2 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
+                  title={en ? "Remove from library" : "إزالة من المكتبة"}
+                  aria-label={en ? "Remove from library" : "إزالة من المكتبة"}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
         );

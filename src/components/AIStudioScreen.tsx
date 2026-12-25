@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Sparkles,
   Wand2,
@@ -31,8 +31,8 @@ import {
   Brush
 } from "lucide-react";
 import { toast } from "sonner";
-import { Capacitor } from "@/lib/native";
-import { getNativeMediaPlugin } from "@/services/nativeMediaPlugin";
+import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
+import { matchesMediaKind, type MediaKind } from "@/lib/mediaValidation";
 import { aiRuntime } from "@/ai/runtime/AIRuntime";
 import { aiPlugins } from "@/ai/plugins";
 import { AIJobProgress, DeviceResourceProfile } from "@/ai/runtime/types";
@@ -253,6 +253,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   const [selectedTool, setSelectedTool] = useState<AIToolConfig | null>(null);
   const [inputMedia, setInputMedia] = useState<{ url: string; file?: File; name: string } | null>(null);
   const ownedInputUrlRef = React.useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   /** Replaces the selected input and releases any blob URL this screen created. */
   const replaceInputMedia = React.useCallback(
@@ -593,57 +594,67 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
     }
   };
 
+  const isAcceptedForToolCategory = (file: Pick<File, "type" | "name">) => {
+    const category: MediaKind =
+      selectedTool?.category === "image" ? "image" : selectedTool?.category === "audio" ? "audio" : "video";
+    return matchesMediaKind(file, category);
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement> | any) => {
     let file: File | null = null;
 
-    if (e.target && e.target.files) {
+    if (e?.target && e.target.files) {
       file = e.target.files[0];
       e.target.value = "";
-    } else if (e.file) {
+    } else if (e?.file) {
       file = e.file;
     }
 
     if (!file) return;
 
-    const url = URL.createObjectURL(file);
+    if (!isAcceptedForToolCategory(file)) {
+      const category = selectedTool?.category || "video";
+      const expected = category === "image" ? "image" : category === "audio" ? "audio" : "video";
+      toast.error(
+        en
+          ? `This file is not supported. Choose a valid ${expected} file.`
+          : `الملف غير مدعوم. اختر ملف ${expected === "image" ? "صورة" : expected === "audio" ? "صوت" : "فيديو"} صالح.`
+      );
+      return;
+    }
+
+    const { url, isBlob } = createFileMediaUrl(file);
     const previous = ownedInputUrlRef.current;
-    ownedInputUrlRef.current = url;
+    ownedInputUrlRef.current = isBlob ? url : null;
     setInputMedia({ url, file, name: file.name });
     if (previous) URL.revokeObjectURL(previous);
     toast.success(en ? `File ${file.name} ready` : `الملف ${file.name} جاهز للمعالجة`);
   };
 
+  const openHiddenFileInput = () => {
+    if (!fileInputRef.current) return;
+    fileInputRef.current.value = "";
+    fileInputRef.current.click();
+  };
+
   const handleNativeUpload = async () => {
-    if (Capacitor.isNativePlatform()) {
-      const VireonMedia = getNativeMediaPlugin();
+    if (!isNativePlatform()) {
+      openHiddenFileInput();
+      return;
+    }
 
-      try {
-        let method = "pickImage";
-        if (selectedTool?.category === "video") method = "pickVideo";
-        else if (selectedTool?.category === "audio") method = "pickAudio";
+    const category = selectedTool?.category || "video";
+    const kind = category === "image" ? "image" : category === "audio" ? "audio" : "video";
+    const result = await pickNativeMedia(kind, false);
 
-        const result = await VireonMedia[method]({ multiple: false });
-        if (result && result.success && result.files && result.files.length > 0) {
-          const fileInfo = result.files[0];
-          try {
-            const response = await fetch(Capacitor.convertFileSrc(fileInfo.webPath));
-            const blob = await response.blob();
-            const pickedFile = new File([blob], fileInfo.name, { type: fileInfo.mimeType });
-            Object.defineProperty(pickedFile, "nativePath", { value: fileInfo.path, writable: false });
-            Object.defineProperty(pickedFile, "nativeUri", { value: fileInfo.webPath, writable: false });
-            handleFileUpload({ file: pickedFile });
-          } catch (e) {
-            console.warn("Failed to convert native path:", e);
-          }
-        }
-      } catch (err) {
-        console.warn("Native pick failed, falling back to input:", err);
-        const input = document.getElementById('ai-studio-file-input') as HTMLInputElement;
-        input?.click();
-      }
-    } else {
-      const input = document.getElementById('ai-studio-file-input') as HTMLInputElement;
-      input?.click();
+    if (result.status === "cancelled") return;
+    if (result.status === "error") {
+      console.warn("[AIStudio] Native pick failed, falling back to input:", result.message);
+      openHiddenFileInput();
+      return;
+    }
+    if (result.files.length > 0) {
+      await handleFileUpload({ file: result.files[0] });
     }
   };
 
@@ -923,12 +934,20 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 </div>
               ) : (
                 <div className={selectedTool.category === "video" ? "grid grid-cols-1" : "grid grid-cols-2 gap-2.5"}>
+                  <>
                   <button
+                    type="button"
                     onClick={handleNativeUpload}
                     className="flex flex-col items-center justify-center p-4 rounded-2xl border-2 border-dashed border-border hover:border-primary/50 bg-secondary/30 cursor-pointer transition-colors text-center"
                   >
                     <Upload className="w-6 h-6 text-primary mb-1.5" />
-                    <span className="text-xs font-bold text-foreground">{en ? "Upload Real Video File" : "رفع ملف فيديو حقيقي"}</span>
+                    <span className="text-xs font-bold text-foreground">
+                      {selectedTool.category === "image"
+                        ? (en ? "Upload Image File" : "رفع ملف صورة")
+                        : selectedTool.category === "video"
+                        ? (en ? "Upload Video File" : "رفع ملف فيديو")
+                        : (en ? "Upload Audio File" : "رفع ملف صوتي")}
+                    </span>
                     <span className="text-[9px] text-muted-foreground mt-0.5">
                       {selectedTool.category === "image"
                         ? "PNG, JPG, WEBP"
@@ -936,20 +955,22 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                         ? "MP4, WEBM, MOV"
                         : "WAV, MP3, M4A"}
                     </span>
-                    <input
-                      id="ai-studio-file-input"
-                      type="file"
-                      accept={
-                        selectedTool.category === "image"
-                          ? "image/*"
-                          : selectedTool.category === "video"
-                          ? "video/*"
-                          : "audio/*"
-                      }
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
                   </button>
+                  <input
+                    ref={fileInputRef}
+                    id="ai-studio-file-input"
+                    type="file"
+                    accept={
+                      selectedTool.category === "image"
+                        ? "image/*"
+                        : selectedTool.category === "video"
+                        ? "video/*"
+                        : "audio/*"
+                    }
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                  </>
 
                   {selectedTool.category !== "video" && (
                     <button

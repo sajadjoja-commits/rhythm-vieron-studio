@@ -8,7 +8,7 @@ import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { toast } from "sonner";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
-import { LOCAL_FILTER_PROMO_IMAGE } from "@/lib/localDemoArt";
+import { LOCAL_FILTER_PROMO_IMAGE, localDemoScene, type DemoSceneVariant } from "@/lib/localDemoArt";
 
 interface Props { open: boolean; onClose: () => void; currentTime: number; }
 
@@ -77,23 +77,22 @@ const FilterPromoPreview = memo(({
   }, [useUnifiedImage, promoImg]);
 
   return (
-    <div className="absolute inset-0 overflow-hidden bg-slate-950">
+    <div className="absolute inset-0 overflow-hidden bg-slate-950" style={{ contain: "paint" }}>
       {/* Main Promotional Image with Live CSS Filter Applied */}
       <img
         src={imgSrc}
         alt=""
-        loading="lazy"
+        loading="eager"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => {
           if (imgSrc !== FALLBACK_PROMO_SCENE_SVG) {
             setImgSrc(FALLBACK_PROMO_SCENE_SVG);
           }
         }}
-        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-108"
+        className="w-full h-full object-cover"
         style={{
           filter: cssFilter,
-          transform: "translate3d(0,0,0)",
-          willChange: "filter, transform",
         }}
       />
 
@@ -109,21 +108,15 @@ const FilterPromoPreview = memo(({
 
       {/* Subtle Before/After Split Corner Indicator (Top-Left Diagonal Original Reference) */}
       <div
-        className="absolute top-0 left-0 w-7 h-7 overflow-hidden pointer-events-none opacity-85 border-b border-r border-white/30 rounded-br-lg shadow-sm"
+        className="absolute top-0 left-0 w-7 h-7 overflow-hidden pointer-events-none opacity-85 border-b border-r border-white/30 rounded-br-lg shadow-sm bg-cover bg-center"
         title="Original vs Filter"
-      >
-        <img
-          src={imgSrc}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover scale-150"
-        />
-      </div>
+        style={{ backgroundImage: `url("${imgSrc}")`, backgroundSize: "150%" }}
+        aria-hidden="true"
+      />
 
       {/* Subtle Color Grading Accent Glow at bottom */}
       <div
-        className="absolute inset-x-0 bottom-0 h-10 pointer-events-none opacity-35"
+        className="absolute inset-x-0 bottom-0 h-8 pointer-events-none opacity-30"
         style={{
           background: `linear-gradient(to top, ${accentColor}, transparent)`,
         }}
@@ -447,7 +440,23 @@ const FILTER_LIB: {
   }
 ];
 
-const FilterPanel = ({ open, onClose, currentTime }: Props) => {
+// Every preset gets its own locally generated promotional scene (no network, no CDN).
+// Seeds and scene variants are deterministic so cards stay visually distinct per filter
+// and the unified-photo toggle actually switches between two different references.
+const FILTER_PROMO_CITY = /neon|cyber|matrix|noir|invert|vapor|duotone|sunset|miami|cool|sepia-blue|blur|hue/;
+const FILTER_PROMO_NATURE = /emerald|forest|fuji|golden|warm|vintage|sepia|fade|polaroid|emerald|bleach/;
+function pickPromoVariant(type: string): DemoSceneVariant {
+  if (FILTER_PROMO_CITY.test(type)) return "city";
+  if (FILTER_PROMO_NATURE.test(type)) return "nature";
+  return "portrait";
+}
+FILTER_LIB.forEach((f) => {
+  if (!f.characterImg) {
+    f.characterImg = localDemoScene(`filter-${f.type}`, pickPromoVariant(f.type));
+  }
+});
+
+const FilterPanelBase = ({ open, onClose, currentTime }: Props) => {
   const en = getLang() === "en";
   const { addFilter, filters = [], setFilters, updateFilter, removeFilter, totalDuration } = useMedia();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -587,13 +596,17 @@ const FilterPanel = ({ open, onClose, currentTime }: Props) => {
           return (
             <button 
               key={f.type} 
+              type="button"
               onClick={() => addNewFilter(f.type)}
-              className={`group relative aspect-[4/4.4] flex flex-col justify-end items-stretch rounded-2xl overflow-hidden border-2 transition-all duration-300 active:scale-95 hover:scale-[1.02] shadow-sm ${
+              className={`group relative aspect-[4/4.4] flex flex-col justify-end items-stretch rounded-2xl overflow-hidden border-2 transition-[border-color,box-shadow] duration-200 active:scale-95 shadow-sm ${
                 isActive 
                    ? "border-primary glow-primary-sm ring-2 ring-primary/25" 
                    : "border-border/50 hover:border-primary/50 bg-card"
               }`}
-              style={isActive ? { borderColor: f.color, boxShadow: `0 0 14px ${f.color}45` } : undefined}
+              style={{
+                ...(isActive ? { borderColor: f.color, boxShadow: `0 0 14px ${f.color}45` } : undefined),
+                contain: "layout paint",
+              }}
             >
               {/* Promotional Image Preview with Live CSS Filter Applied */}
               <FilterPromoPreview
@@ -610,7 +623,7 @@ const FilterPanel = ({ open, onClose, currentTime }: Props) => {
               {/* Modernized Filter LUT Ring Icon at top-right */}
               {!isActive ? (
                 <div
-                  className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/65 backdrop-blur-md border border-white/20 flex items-center justify-center shadow-md transition-transform group-hover:scale-110"
+                  className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 border border-white/20 flex items-center justify-center shadow-md"
                   style={{ boxShadow: `0 0 8px ${f.color}55` }}
                 >
                   <span
@@ -631,7 +644,7 @@ const FilterPanel = ({ open, onClose, currentTime }: Props) => {
               {/* Premium Tag Corner Badge */}
               {badge && (
                 <span
-                  className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[7px] font-extrabold uppercase text-white tracking-wider backdrop-blur-md border border-white/15 shadow-sm"
+                  className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[7px] font-extrabold uppercase text-white tracking-wider border border-white/15 shadow-sm"
                   style={{ backgroundColor: `${f.color}cc` }}
                 >
                   {badge}
@@ -639,7 +652,7 @@ const FilterPanel = ({ open, onClose, currentTime }: Props) => {
               )}
 
               {/* Bottom Title & Color Grade Accent Bar */}
-              <div className="relative px-2 py-1.5 bg-black/80 backdrop-blur-md border-t border-white/10 flex items-center justify-center gap-1.5">
+              <div className="relative px-2 py-1.5 bg-black/85 border-t border-white/10 flex items-center justify-center gap-1.5">
                 <span
                   className="w-1.5 h-1.5 rounded-full shrink-0 shadow-xs"
                   style={{ backgroundColor: f.color }}
@@ -1161,4 +1174,14 @@ const FilterPanel = ({ open, onClose, currentTime }: Props) => {
   );
 };
 
+// Playback ticks update currentTime ~60fps; quantise so the heavy panel only
+// re-renders four times a second while its active-filter highlights stay fresh.
+const FilterPanel = memo(
+  FilterPanelBase,
+  (prev, next) =>
+    prev.open === next.open &&
+    prev.onClose === next.onClose &&
+    Math.floor(prev.currentTime * 4) === Math.floor(next.currentTime * 4)
+);
+FilterPanel.displayName = "FilterPanel";
 export default FilterPanel;
