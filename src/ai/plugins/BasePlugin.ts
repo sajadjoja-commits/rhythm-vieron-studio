@@ -8,6 +8,7 @@ export abstract class BasePlugin implements AIPlugin {
   public abstract name: string;
   public abstract version: string;
   public abstract description: string;
+  public supportedActions: string[] = [];
   public abstract capabilities: AICapability[];
 
   public isInitialized: boolean = false;

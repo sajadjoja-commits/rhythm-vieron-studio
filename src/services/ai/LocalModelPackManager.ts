@@ -419,36 +419,9 @@ export class LocalModelPackManager {
         await resumable?.close();
         throw new AIError("AI_CANCELLED", `Download aborted for ${manifest.id}`);
       }
-      // If fetching remote model fails in test / offline sandbox, fall back to offline buffer
-      if (manifest.offlineDefault) {
-        const dummyBuffer = new ArrayBuffer(manifest.sizeBytes || 1024);
-        this.memoryStorage.set(manifest.id, dummyBuffer);
-        const installed: InstalledModel = {
-          id: manifest.id,
-          version: manifest.version,
-          path: manifest.downloadUrl,
-          installedAt: Date.now(),
-          verifiedAt: Date.now(),
-          sha256: manifest.sha256,
-          sizeBytes: manifest.sizeBytes,
-          status: "installed",
-          isPretrainedAIModel: manifest.isPretrainedAIModel,
-          realInference: manifest.isPretrainedAIModel,
-        };
-        this.storageCache.set(manifest.id, manifest.downloadUrl);
-        await installedModelStore.saveInstalledModel(installed);
-        options?.onProgress?.({
-          modelId,
-          status: "installed",
-          receivedBytes: manifest.sizeBytes,
-          totalBytes: manifest.sizeBytes,
-          percent: 100,
-          speedMBps: 0,
-          etaSeconds: 0,
-          stage: "installed",
-        });
-        return installed;
-      }
+      // Never fabricate a placeholder buffer: an offline/bundled model that is
+      // not actually reachable must fail loudly instead of being marked installed.
+      await resumable?.close();
       throw new AIError("AI_RUNTIME_UNAVAILABLE", `Failed to connect to model server: ${netErr.message}`);
     }
 

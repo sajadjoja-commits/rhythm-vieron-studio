@@ -29,7 +29,9 @@ import {
   Volume2,
   VolumeX,
   Brush,
-  Trash2
+  Trash2,
+  Palette,
+  ShieldCheck
 } from "lucide-react";
 import { toast } from "sonner";
 import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
@@ -50,7 +52,6 @@ import { BackgroundRemovalResult } from "@/components/imageAi/BackgroundRemovalR
 import { VideoJobManager, VideoJobRecord } from "@/ai/video";
 import { VideoAIPreviewPlayer } from "@/components/video/VideoAIPreviewPlayer";
 import { LocalAILabModal } from "@/components/ai/LocalAILabModal";
-import { imageUpscalerService } from "@/services/ai/ImageUpscalerService";
 
 export interface AIToolConfig {
   id: string;
@@ -67,6 +68,8 @@ export interface AIToolConfig {
   bg: string;
   executionModeLabel: "Local" | "Hybrid" | "Cloud";
   accept: "image" | "video" | "audio";
+  /** Fixed plugin payload/options for this tool (e.g. autoColor, denoiseIntensity). */
+  payload?: Record<string, any>;
   /** Optional, truthful capability limit shown instead of invented benchmarks. */
   noteAr?: string;
   noteEn?: string;
@@ -128,6 +131,60 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     executionModeLabel: "Local",
     accept: "image",
   },
+  {
+    id: "img-face-enhance",
+    category: "image",
+    pluginId: "plugin-image-enhancement",
+    actionName: "face-enhance",
+    taskType: "enhance-media",
+    nameAr: "تحسين تفاصيل الوجه",
+    nameEn: "Portrait & Face Detail",
+    descAr: "كشف الوجه ثم توضيح الحواف وتنقية البشرة — بدون ترميم توليدي أو اختلاق تفاصيل",
+    descEn: "Face detection, then edge clarity and skin cleanup — no generative restoration",
+    noteAr: "كشف وجه + تحسين تقليدي",
+    noteEn: "Face detection + classical enhancement",
+    icon: Brush,
+    color: "#f59e0b",
+    bg: "rgba(245, 158, 11, 0.12)",
+    executionModeLabel: "Local",
+    accept: "image",
+  },
+  {
+    id: "img-denoise",
+    category: "image",
+    pluginId: "plugin-image-enhancement",
+    actionName: "denoise",
+    taskType: "noise-reduction",
+    nameAr: "تنقية تشويش الصور",
+    nameEn: "Image Denoise",
+    descAr: "إزالة التحبب والضوضاء الرقمية مع الحفاظ على الحواف — بدون تغيير التباين أو زيادة الحدة",
+    descEn: "Removes digital grain while preserving edges — no contrast or sharpening changes",
+    noteAr: "تنقية ثنائية الجوانب",
+    noteEn: "Bilateral denoise",
+    icon: ShieldCheck,
+    color: "#0ea5e9",
+    bg: "rgba(14, 165, 233, 0.12)",
+    executionModeLabel: "Local",
+    accept: "image",
+  },
+  {
+    id: "img-composite-enhance",
+    category: "image",
+    pluginId: "plugin-image-enhancement",
+    actionName: "composite-enhance",
+    taskType: "enhance-media",
+    nameAr: "السلسلة الشاملة لتحسين الصورة",
+    nameEn: "Composite Image Enhance",
+    descAr: "تنقية + كشف وجه وتحسين تفاصيله + تباين ديناميكي ووضوح دفعة واحدة",
+    descEn: "Denoise + face-aware detail + dynamic contrast in one pipeline",
+    noteAr: "معالجة محلية متعددة الخطوات",
+    noteEn: "Multi-step local pipeline",
+    icon: Sliders,
+    color: "#8b5cf6",
+    bg: "rgba(139, 92, 246, 0.12)",
+    executionModeLabel: "Local",
+    accept: "image",
+  },
 
   // --- AI VIDEO TOOLS ---
   {
@@ -163,6 +220,44 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     icon: Wand2,
     color: "#ec4899",
     bg: "rgba(236, 72, 153, 0.12)",
+    executionModeLabel: "Local",
+    accept: "video",
+  },
+  {
+    id: "vid-denoise",
+    category: "video",
+    pluginId: "plugin-video-enhancement",
+    actionName: "video-denoise",
+    taskType: "noise-reduction",
+    nameAr: "تنقية تشويش الفيديو زمنياً",
+    nameEn: "Temporal Video Denoise",
+    descAr: "دمج الإطارات زمنياً حسب الحركة مع تنقية ثنائية الجوانب — بدون تغيير الألوان أو زيادة الحدة",
+    descEn: "Motion-adaptive temporal frame blending + edge-preserving bilateral denoise — no color or sharpening changes",
+    noteAr: "تنقية زمنية محلية",
+    noteEn: "Local temporal denoise",
+    payload: { denoiseIntensity: 0.7 },
+    icon: ShieldCheck,
+    color: "#0891b2",
+    bg: "rgba(8, 145, 178, 0.12)",
+    executionModeLabel: "Local",
+    accept: "video",
+  },
+  {
+    id: "vid-autocolor",
+    category: "video",
+    pluginId: "plugin-video-enhancement",
+    actionName: "composite-video-enhance",
+    taskType: "enhance-media",
+    nameAr: "موازنة ألوان الفيديو تلقائياً",
+    nameEn: "Auto Video Color & Levels",
+    descAr: "مستويات ألوان تلقائية لكل قناة مع موازنة بياض رمادية وتحسين التشبع — بدون تنقية أو زيادة حدة",
+    descEn: "Per-channel percentile auto levels, gray-world white balance & vibrance — no spatial blur or sharpening",
+    noteAr: "معالجة ألوان ومستويات",
+    noteEn: "Color and levels processing",
+    payload: { autoColor: true },
+    icon: Palette,
+    color: "#eab308",
+    bg: "rgba(234, 179, 8, 0.12)",
     executionModeLabel: "Local",
     accept: "video",
   },
@@ -510,7 +605,8 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           inputMediaUrl: inputMedia.url,
           inputMediaName: inputMedia.name,
           options: {
-            denoiseIntensity,
+            ...(selectedTool.payload || {}),
+            denoiseIntensity: selectedTool.payload?.denoiseIntensity ?? denoiseIntensity,
             sharpnessIntensity: detailSharpen,
             claheClipLimit: contrastBoost * 2.5,
             colorVibrance: 0.3,
@@ -551,36 +647,6 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           throw new Error("No output generated");
         }
       } else {
-        if (selectedTool.actionName === "upscale") {
-          const upResult = await imageUpscalerService.upscaleImage(inputMedia.url, {
-            scale: (upscaleFactor as any) || 2,
-            denoiseStrength: detailSharpen,
-            sharpenStrength: detailSharpen,
-            onProgress: (p) => {
-              setCurrentProgress({
-                jobId: "upscale",
-                percentage: p.percent,
-                currentStage: p.message,
-                status: "processing",
-              });
-            },
-          });
-
-          setResultData({
-            outputImageBase64OrUrl: upResult.outputDataUrl,
-            width: upResult.width,
-            height: upResult.height,
-            scale: upResult.scale,
-            appliedEngine: upResult.engine,
-            executionTimeMs: upResult.timings.totalMs,
-            success: true,
-          });
-
-          playSfx("success");
-          toast.success(en ? "Super-resolution upscaled successfully!" : "تمت مضاعفة الدقة بنجاح!");
-          return;
-        }
-
         const plugin = aiPlugins.getPlugin(selectedTool.pluginId);
         if (!plugin) {
           throw new Error(`Plugin ${selectedTool.pluginId} not registered in AI Runtime`);
@@ -596,22 +662,24 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         if (selectedTool.category === "image") {
           rawPayload = {
             ...rawPayload,
+            ...(selectedTool.payload || {}),
             imageBase64OrUrl: inputMedia.url,
             action: selectedTool.actionName,
-            upscaleFactor,
-            denoiseIntensity,
-            contrastBoost,
-            detailSharpen,
-            enhanceFace: enableFaceRestore,
+            upscaleFactor: selectedTool.payload?.upscaleFactor ?? upscaleFactor,
+            denoiseIntensity: selectedTool.payload?.denoiseIntensity ?? denoiseIntensity,
+            contrastBoost: selectedTool.payload?.contrastBoost ?? contrastBoost,
+            detailSharpen: selectedTool.payload?.detailSharpen ?? detailSharpen,
+            enhanceFace: selectedTool.payload?.enhanceFace ?? enableFaceRestore,
           };
         } else if (selectedTool.category === "audio") {
           rawPayload = {
             ...rawPayload,
+            ...(selectedTool.payload || {}),
             audioBase64OrUrl: inputMedia.url,
             action: selectedTool.actionName,
-            denoise: audioDenoise,
-            denoiseIntensity,
-            separationMode: audioSeparationMode,
+            denoise: selectedTool.payload?.denoise ?? audioDenoise,
+            denoiseIntensity: selectedTool.payload?.denoiseIntensity ?? denoiseIntensity,
+            separationMode: selectedTool.payload?.separationMode ?? audioSeparationMode,
           };
         }
 

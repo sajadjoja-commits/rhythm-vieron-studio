@@ -116,12 +116,28 @@ export class AudioSourceResolver {
     }
 
     // 2. Check for Embedded Audio inside selected or active Video Clip
-    const targetClip = selectedClipId
+    let targetClip: Clip | undefined = selectedClipId
       ? clips.find((c) => c.id === selectedClipId)
-      : clips.find((c) => {
-          // Check if clip is active at currentTime
-          return true; // will inspect below
-        }) || clips[0];
+      : undefined;
+
+    if (!targetClip && clips.length > 0) {
+      // Pick the clip under the playhead; if the playhead is past the end,
+      // fall back to the last clip, otherwise to the first clip.
+      let timelineStart = 0;
+      let totalDuration = 0;
+      for (const clip of clips) {
+        const clipLen = clipTimelineLen(clip);
+        if (currentTime >= timelineStart && currentTime < timelineStart + clipLen) {
+          targetClip = clip;
+          break;
+        }
+        timelineStart += clipLen;
+        totalDuration += clipLen;
+      }
+      if (!targetClip) {
+        targetClip = currentTime >= totalDuration ? clips[clips.length - 1] : clips[0];
+      }
+    }
 
     if (targetClip) {
       const mediaItem = media.find((m) => m.id === targetClip.mediaId);

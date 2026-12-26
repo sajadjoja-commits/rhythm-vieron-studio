@@ -890,6 +890,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         bgRadius: t.bgRadius,
         bgPadding: t.bgPadding,
         badgeIcon: t.badgeIcon,
+        badgePosition: (t as any).badgePosition,
         presetCategory: t.category,
       };
       setCaptions((prev) => [...prev, cap].sort((a, b) => a.start - b.start));
@@ -912,6 +913,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
           bgPadding: t.bgPadding,
           letterSpacing: t.letterSpacing,
           badgeIcon: t.badgeIcon,
+          badgePosition: (t as any).badgePosition,
         }))
       );
       playSfx("click");
@@ -956,6 +958,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         textTransform: tpl.typography.textTransform,
         animation: (tpl.entrance?.animation || "fade") as any,
         badgeIcon: tpl.badgeIcon,
+        badgePosition: tpl.badgePosition,
         wordAnimation: tpl.wordAnimation ? { ...tpl.wordAnimation } : undefined,
         characterAnimation: tpl.characterAnimation ? { ...tpl.characterAnimation } : undefined,
       } as CaptionStyle));
@@ -2147,6 +2150,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
                     lineHeight: captionStyle.lineHeight,
                     textTransform: captionStyle.textTransform,
                     badgeIcon: captionStyle.badgeIcon,
+                    badgePosition: captionStyle.badgePosition,
                     yPercent: captionStyle.position === "top" ? 8 : captionStyle.position === "center" ? 50 : 88,
                     xPercent: 50,
                   }))

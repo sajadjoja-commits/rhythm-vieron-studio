@@ -1111,9 +1111,11 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       badgeGlyph: string;
       badgeColor: string;
       rtl: boolean;
-      maxLineWidth: number;
-      badgeGlyphW: number;
-      badgeGap: number;
+      badgeMode: "side" | "top";
+      badgeCenterX: number;
+      badgeTopY: number;
+      badgeRowH: number;
+      textCenterShift: number;
     }
     const captionLayoutCache = new Map<string, CachedCaptionLayout>();
 
@@ -1850,6 +1852,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const lineHeightRatio = activeCap.lineHeight ?? captionStyle.lineHeight ?? 1.3;
         const textTransform = activeCap.textTransform ?? captionStyle.textTransform ?? "none";
         const badgeIcon = activeCap.badgeIcon ?? captionStyle.badgeIcon;
+        const badgePosition = activeCap.badgePosition ?? captionStyle.badgePosition;
         const wordAnimation = activeCap.wordAnimation ?? captionStyle.wordAnimation;
         const characterAnimation = activeCap.characterAnimation ?? captionStyle.characterAnimation;
         const animation = activeCap.animation ?? captionStyle.animation;
@@ -1887,6 +1890,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           lineHeightRatio,
           textTransform,
           badgeIcon,
+          badgePosition,
+          rtl: isRtl,
           exportWidth,
           exportHeight,
           scaleFactor,
@@ -1975,9 +1980,25 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             ctx.restore();
           }
           const badgeBlockW = badgeGlyph ? badgeGlyphW + badgeGap : 0;
-          const rectW = Math.max(16, maxLineWidth + badgeBlockW + paddingX * 2);
-          const rectH = Math.max(16, textLines.length * lineHeightPx + paddingY * 2);
+          const badgeMode: "side" | "top" = badgePosition === "top" ? "top" : "side";
+          const badgeSide: "left" | "right" =
+            badgePosition === "left" ? "left" : badgePosition === "right" ? "right" : isRtl ? "right" : "left";
+          const badgeLineH = badgeGlyph ? fontSize * 0.9 * 1.15 : 0;
+          const badgeTopGap = badgeGlyph ? 4 * scaleFactor : 0;
+          const badgeRowH = badgeMode === "top" ? badgeLineH + badgeTopGap : 0;
+          const horizontalBadgeW = badgeMode === "top" ? 0 : badgeBlockW;
+          const rectW = Math.max(16, maxLineWidth + horizontalBadgeW + paddingX * 2);
+          const rectH = Math.max(16, textLines.length * lineHeightPx + badgeRowH + paddingY * 2);
           const radiusVal = bgRadius * scaleFactor;
+          const badgeCenterX =
+            badgeMode === "top"
+              ? 0
+              : badgeSide === "left"
+              ? -maxLineWidth / 2 - badgeGap - badgeGlyphW / 2
+              : maxLineWidth / 2 + badgeGap + badgeGlyphW / 2;
+          const textCenterShift =
+            badgeMode === "top" ? 0 : badgeSide === "left" ? badgeBlockW / 2 : -badgeBlockW / 2;
+          const badgeTopY = badgeMode === "top" ? -rectH / 2 + paddingY + badgeLineH / 2 : 0;
 
           layout = {
             font,
@@ -1991,9 +2012,11 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             badgeGlyph,
             badgeColor,
             rtl: isRtl,
-            maxLineWidth,
-            badgeGlyphW,
-            badgeGap,
+            badgeMode,
+            badgeCenterX,
+            badgeTopY,
+            badgeRowH,
+            textCenterShift,
           };
           captionLayoutCache.set(layoutKey, layout);
         }
@@ -2007,15 +2030,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           radiusVal,
           badgeGlyph,
           badgeColor,
-          badgeGlyphW,
-          badgeGap,
+          badgeMode,
+          badgeCenterX,
+          badgeTopY,
+          badgeRowH,
+          textCenterShift,
         } = layout;
-        const maxLineWidth = layout.maxLineWidth;
-        const badgeBlockW = badgeGlyph ? badgeGlyphW + badgeGap : 0;
-        const textCenterShift = isRtl ? -badgeBlockW / 2 : badgeBlockW / 2;
-        const badgeCenterX = isRtl
-          ? maxLineWidth / 2 + badgeGap + badgeGlyphW / 2
-          : -maxLineWidth / 2 - badgeGap - badgeGlyphW / 2;
 
         const drawCaptionContent = (targetCtx: CanvasRenderingContext2D, offsetX: number, offsetY: number) => {
           targetCtx.font = `bold ${fontSize}px ${font}, sans-serif`;
@@ -2052,14 +2072,19 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             targetCtx.lineWidth = strokeWidth * scaleFactor;
           }
 
-          const startY = offsetY - ((textLines.length - 1) * lineHeightPx) / 2;
+          const startY =
+            offsetY + badgeRowH / 2 - ((textLines.length - 1) * lineHeightPx) / 2;
           const textOffsetX = offsetX + textCenterShift;
 
           if (badgeGlyph) {
             targetCtx.save();
             targetCtx.font = `bold ${fontSize * 0.9}px ${font}, sans-serif`;
             targetCtx.fillStyle = badgeColor;
-            targetCtx.fillText(badgeGlyph, offsetX + badgeCenterX, startY);
+            if (badgeMode === "top") {
+              targetCtx.fillText(badgeGlyph, offsetX, offsetY + badgeTopY);
+            } else {
+              targetCtx.fillText(badgeGlyph, offsetX + badgeCenterX, startY);
+            }
             targetCtx.restore();
           }
 

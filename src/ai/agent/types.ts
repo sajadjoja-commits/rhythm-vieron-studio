@@ -9,7 +9,6 @@ export type AgentIntentType =
   | "short-video-enhancer"
   | "bg-remove-upscale"
   | "bg-remove-enhance"
-  | "auto-captioning"
   | "custom-workflow"
   | "unknown";
 

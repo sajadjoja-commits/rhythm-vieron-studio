@@ -21,6 +21,14 @@ export class AudioEnhancementPlugin extends BasePlugin {
   public name = "Adaptive Spectral & Harmonic Audio Processing Plugin";
   public version = "1.0.0";
   public description = "Local Audio Denoising (Adaptive Spectral Subtraction) & Stem Separation (Center-Channel & Formant DSP)";
+  public supportedActions = [
+    "denoise",
+    "spectral-denoise",
+    "separate",
+    "spectral-stem-separation",
+    "audio-enhance-composite",
+    "enhance-media",
+  ];
 
   public capabilities: AICapability[] = [
     {
@@ -110,10 +118,21 @@ export class AudioEnhancementPlugin extends BasePlugin {
         videoBase64OrUrl: undefined,
       };
 
+      const effectiveAction = actionName || "audio-enhance-composite";
+      if (!this.supportedActions.includes(effectiveAction)) {
+        return {
+          success: false,
+          error: this.createError(
+            "UNSUPPORTED_ACTION",
+            `AudioEnhancementPlugin does not implement action "${effectiveAction}"`
+          ),
+        };
+      }
+
       const historyTaskType: AITaskType =
-        actionName === "denoise" || actionName === "spectral-denoise"
+        effectiveAction === "denoise" || effectiveAction === "spectral-denoise"
           ? "noise-reduction"
-          : actionName === "separate" || actionName === "spectral-stem-separation"
+          : effectiveAction === "separate" || effectiveAction === "spectral-stem-separation"
           ? "vocal-isolation"
           : "enhance-media";
 

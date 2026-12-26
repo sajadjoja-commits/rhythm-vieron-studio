@@ -261,12 +261,17 @@ export class AIAgent {
       }
     }
 
-    // 2. Execute via Plugin or AIRuntime Job Queue
+    // 2. Execute via Plugin (only when the plugin really implements this action) or AIRuntime Job Queue
     try {
       const plugin = this.pluginRegistry.getPlugin(step.pluginId);
+      const pluginSupportsAction =
+        !!plugin &&
+        (!plugin.supportedActions ||
+          plugin.supportedActions.length === 0 ||
+          plugin.supportedActions.includes(step.actionName));
       let stepResponse: AIResponse;
 
-      if (plugin) {
+      if (plugin && pluginSupportsAction) {
         // Execute through registered AIPlugin
         stepResponse = await plugin.execute(step.actionName, payload, {
           executionMode: step.executionMode || options?.executionMode,

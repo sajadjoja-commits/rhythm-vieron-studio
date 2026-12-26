@@ -67,7 +67,7 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     icon: Sparkles,
     badge: "جاهز",
     badgeType: "ready-dsp",
-    payload: { isVideo: true },
+    payload: { isVideo: true, denoiseIntensity: 0.6, sharpnessIntensity: 0.5, claheClipLimit: 2.0, colorVibrance: 0.35 },
   },
   {
     id: "video-bg-removal",
@@ -145,17 +145,32 @@ const AI_TOOLS_CATALOG: AIToolConfig[] = [
     badgeType: "ready-ml",
   },
   {
+    id: "image-upscale",
+    mediaType: "image",
+    taskType: "enhance-media",
+    pluginId: "plugin-image-enhancement",
+    actionName: "upscale",
+    titleAr: "مضاعفة دقة الصورة (2×/4×)",
+    titleEn: "Image Upscale (2×/4×)",
+    descAr: "تكبير حقيقي بتحسين الحواف — تحسين تقليدي وليس توليدياً",
+    descEn: "Genuine high-quality upscaling with edge enhancement — classical, not generative",
+    icon: ImageIcon,
+    badge: "جاهز",
+    badgeType: "ready-dsp",
+    payload: { upscaleFactor: 2 },
+  },
+  {
     id: "object-remove",
     mediaType: "image",
     taskType: "background-removal",
     pluginId: "plugin-image-enhancement",
     actionName: "object-remove",
-    titleAr: "حذف العناصر غير المرغوبة",
-    titleEn: "Object & Watermark Inpaint",
-    descAr: "إزالة الشوائب والعناصر غير المرغوبة من الخلفية بذكاء",
-    descEn: "Intelligent inpainting object & watermark removal",
+    titleAr: "حذف العناصر غير المرغوبة (يتطلب قناع)",
+    titleEn: "Object & Watermark Inpaint (Mask Required)",
+    descAr: "إزالة العناصر المحددة بقناع رسم يدوي — يحتاج قناعاً ولا يعمل تلقائياً بدون تحديد المنطقة",
+    descEn: "Removes regions highlighted by a user-drawn mask — requires a mask, never auto-guesses the object",
     icon: Trash2,
-    badge: "جاهز",
+    badge: "يتطلب قناع",
     badgeType: "ready-dsp",
   },
   {
@@ -544,29 +559,40 @@ export const AIToolsPanel = ({
     if (isAudioTool && cachedData && cachedInputStr && cachedOutputStr && cachedInputStr === cachedOutputStr) {
       (aiManager.cache as any).delete?.(cacheKey);
     } else if (cachedData) {
-      aiRuntime.historyManager.recordJob(
-        toolConfig.taskType,
-        "AICache",
-        0,
-        cacheKey,
-        true,
-        toolConfig.titleAr,
-        "Success (Cached)",
-        cachedData
-      );
-
-      setIsExecuting(false);
-      setActiveToolId(null);
-      activeAbortRef.current = null;
-      if (onApplyResult) {
-        await onApplyResult(cachedData);
-      } else {
-        playSfx("success");
-        toast.success(
-          en
-            ? "Result fetched instantly from AICache ⚡"
-            : "تم استرجاع النتيجة فوراً من التخزين المؤقت (AICache) ⚡"
+      try {
+        aiRuntime.historyManager.recordJob(
+          toolConfig.taskType,
+          "AICache",
+          0,
+          cacheKey,
+          true,
+          toolConfig.titleAr,
+          "Success (Cached)",
+          cachedData
         );
+
+        if (onApplyResult) {
+          await onApplyResult({
+            ...cachedData,
+            resolvedAudioSource: resolvedAudioInfo,
+          });
+        } else {
+          playSfx("success");
+          toast.success(
+            en
+              ? "Result fetched instantly from AICache ⚡"
+              : "تم استرجاع النتيجة فوراً من التخزين المؤقت (AICache) ⚡"
+          );
+        }
+      } catch (err: any) {
+        const errorMsg = err?.message || "Error applying cached result";
+        setLastError(errorMsg);
+        toast.error(errorMsg);
+      } finally {
+        audioCleanupFn?.();
+        activeAbortRef.current = null;
+        setIsExecuting(false);
+        setActiveToolId(null);
       }
       return;
     }

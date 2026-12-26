@@ -139,6 +139,43 @@ describe("AudioSourceResolver clip offsets and native handles", () => {
     expect(resolved!.nativeUri).toBe("/data/clip2.mp4");
     expect(resolved!.url).toBe("blob:audio2");
   });
+
+  it("selects the clip under the playhead, falling back to last past the end and first before the start", () => {
+    const resolver = AudioSourceResolver.getInstance();
+    const clips: any[] = [
+      { id: "c1", mediaId: "m1", in: 0, out: 4, speed: 1 },
+      { id: "c2", mediaId: "m2", in: 0, out: 6, speed: 2 },
+      { id: "c3", mediaId: "m3", in: 0, out: 2, speed: 1 },
+    ];
+    const media: any[] = [
+      { id: "m1", type: "video", url: "blob:v1" },
+      { id: "m2", type: "video", url: "blob:v2" },
+      { id: "m3", type: "video", url: "blob:v3" },
+    ];
+    const base = { clips, media, audioTracks: [], overlays: [] } as any;
+
+    const atStart = resolver.resolve({ ...base, currentTime: 1 });
+    expect(atStart?.associatedClipId).toBe("c1");
+    expect(atStart?.start).toBeCloseTo(0, 3);
+
+    const atSecond = resolver.resolve({ ...base, currentTime: 5 });
+    expect(atSecond?.associatedClipId).toBe("c2");
+    expect(atSecond?.start).toBeCloseTo(4, 3);
+    expect(atSecond?.duration).toBeCloseTo(3, 3);
+
+    const atThird = resolver.resolve({ ...base, currentTime: 7.5 });
+    expect(atThird?.associatedClipId).toBe("c3");
+    expect(atThird?.start).toBeCloseTo(7, 3);
+
+    const pastEnd = resolver.resolve({ ...base, currentTime: 500 });
+    expect(pastEnd?.associatedClipId).toBe("c3");
+
+    const beforeStart = resolver.resolve({ ...base, currentTime: -1 });
+    expect(beforeStart?.associatedClipId).toBe("c1");
+
+    const explicit = resolver.resolve({ ...base, currentTime: 1, selectedClipId: "c2" });
+    expect(explicit?.associatedClipId).toBe("c2");
+  });
 });
 
 describe("Local caption transcription error reporting", () => {

@@ -325,4 +325,21 @@ describe("VideoEnhancementPlugin action routing", () => {
     expect(spies.enhance).toHaveBeenCalledTimes(1);
     void progress;
   });
+
+  it("preserves original dimensions/fps in plugin quality metrics", async () => {
+    const engine = VideoProcessingEngine.getInstance();
+    vi.spyOn(engine, "enhanceVideo").mockResolvedValue(
+      mockEngineResult("enhance-video")
+    );
+    const plugin = new VideoEnhancementPlugin();
+    const input = "data:video/mp4;base64,AAAA";
+    const res = await plugin.execute("enhance-video", { videoBase64OrUrl: input } as any, {
+      enableCache: false,
+    });
+    expect(res.success).toBe(true);
+    const data: any = res.data;
+    expect(data.qualityMetrics.originalWidth).toBe(320);
+    expect(data.qualityMetrics.originalHeight).toBe(240);
+    expect(data.qualityMetrics.originalFps).toBe(30);
+  });
 });

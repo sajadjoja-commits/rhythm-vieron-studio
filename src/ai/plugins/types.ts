@@ -6,6 +6,8 @@ export interface AIPlugin {
   name: string;
   version: string;
   description: string;
+  /** Actions this plugin actually implements; unsupported calls must be rejected, never guessed. */
+  supportedActions?: string[];
   capabilities: AICapability[];
 
   initialize(): Promise<void>;

@@ -449,7 +449,21 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
         const letterSpacing = active.letterSpacing ?? captionStyle.letterSpacing;
         const lineHeight = active.lineHeight ?? captionStyle.lineHeight ?? 1.3;
         const textTransform = active.textTransform ?? captionStyle.textTransform ?? "none";
-        const badgeIcon = (active as any).badgeIcon ?? (captionStyle as any).badgeIcon;
+        const badgeIcon = active.badgeIcon ?? captionStyle.badgeIcon;
+        const badgePosition = active.badgePosition ?? captionStyle.badgePosition;
+        const isRtl = isRtlCaptionLanguage(captionStyle.language);
+        const badgeFlexDirection =
+          badgePosition === "top"
+            ? "column"
+            : badgePosition === "left"
+            ? isRtl
+              ? "row-reverse"
+              : "row"
+            : badgePosition === "right"
+            ? isRtl
+              ? "row"
+              : "row-reverse"
+            : "row";
         
         // Keyframe calculations
         const localTime = currentTime - active.start;
@@ -473,8 +487,6 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
           active.words && active.words.length === wordTokens.length
             ? active.words.map((w) => ({ start: w.start - active.start, end: w.end - active.start }))
             : undefined;
-        const isRtl = isRtlCaptionLanguage(captionStyle.language);
-
         const masked = hasMask(active);
         const effMask = getEffectiveMask(active);
         const hasMaskAnim = Boolean(
@@ -587,6 +599,7 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                         ? `${active.shadowOffsetX || 0}px ${active.shadowOffsetY || 2}px ${shadowBlur}px ${shadowColor}`
                         : "0 2px 4px rgba(0,0,0,0.8)",
                       WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${strokeColor}` : undefined,
+                      flexDirection: badgeFlexDirection as React.CSSProperties["flexDirection"],
                       ...capMaskStyle,
                     }}
                     className={`ring-0 transition-shadow flex items-center justify-center gap-1.5 active:cursor-grabbing ${isSelected ? "ring-2 ring-primary" : "group-hover:ring-2 group-hover:ring-primary/60"}`}

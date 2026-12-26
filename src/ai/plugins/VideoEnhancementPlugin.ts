@@ -13,11 +13,32 @@ import { PayloadValidator } from "../utils/PayloadValidator";
 import { AIDebugLogger } from "../utils/AIDebugLogger";
 import { VideoProcessingEngine } from "../video/VideoProcessingEngine";
 
+async function isBlobUrlAlive(url: string | undefined): Promise<boolean> {
+  if (!url) return false;
+  if (!url.startsWith("blob:")) return true;
+  try {
+    const controller = new AbortController();
+    const res = await fetch(url, { signal: controller.signal });
+    controller.abort();
+    return res.ok || res.status === 200;
+  } catch {
+    return false;
+  }
+}
+
 export class VideoEnhancementPlugin extends BasePlugin {
   public id = "plugin-video-enhancement";
   public name = "Professional AI Video Processing Plugin (Neural Segmentation, Multi-scale CLAHE, Bilateral Denoising)";
   public version = "2.0.0";
   public description = "Hardware-Accelerated AI Video Enhancement and Neural Video Background Removal";
+  public supportedActions = [
+    "video-bg-removal",
+    "video-denoise",
+    "fastdvdnet-video-denoise",
+    "auto-color-enhance",
+    "composite-video-enhance",
+    "enhance-video",
+  ];
 
   private engine = VideoProcessingEngine.getInstance();
 
@@ -108,6 +129,15 @@ export class VideoEnhancementPlugin extends BasePlugin {
       };
 
       const action: VideoActionType = (actionName as VideoActionType) || vidPayload.action || "composite-video-enhance";
+      if (!this.supportedActions.includes(action)) {
+        return {
+          success: false,
+          error: this.createError(
+            "UNSUPPORTED_ACTION",
+            `VideoEnhancementPlugin does not implement action "${action}"`
+          ),
+        };
+      }
       const payloadAutoColor = Boolean((vidPayload as any)?.autoColor);
       const historyTaskType =
         action === "video-bg-removal"
@@ -117,19 +147,6 @@ export class VideoEnhancementPlugin extends BasePlugin {
           : action === "auto-color-enhance" || (action === "composite-video-enhance" && payloadAutoColor)
           ? "enhance-media"
           : "enhance-media";
-
-async function isBlobUrlAlive(url: string | undefined): Promise<boolean> {
-  if (!url) return false;
-  if (!url.startsWith("blob:")) return true;
-  try {
-    const controller = new AbortController();
-    const res = await fetch(url, { signal: controller.signal });
-    controller.abort();
-    return res.ok || res.status === 200;
-  } catch {
-    return false;
-  }
-}
 
       // 1. Check Cache
       const inputHash = AIManager.getInstance().cache.generateHash(`plugin_video_${action}`, vidPayload);
@@ -278,9 +295,9 @@ async function isBlobUrlAlive(url: string | undefined): Promise<boolean> {
         appliedEngine: res.appliedEngine,
         executionTimeMs,
         qualityMetrics: {
-          originalWidth: res.width,
-          originalHeight: res.height,
-          originalFps: res.fps,
+          originalWidth: res.originalWidth ?? res.width,
+          originalHeight: res.originalHeight ?? res.height,
+          originalFps: res.originalFps ?? res.fps,
           totalFramesProcessed: res.frameCount,
           isLocalExecution: true,
         },
@@ -299,6 +316,7 @@ async function isBlobUrlAlive(url: string | undefined): Promise<boolean> {
             processingType: result.processingType,
             appliedEngine: result.appliedEngine,
             executionTimeMs: result.executionTimeMs,
+            qualityMetrics: result.qualityMetrics,
             resultOmitted: true,
           };
           AIHistoryManager.getInstance().recordJob(

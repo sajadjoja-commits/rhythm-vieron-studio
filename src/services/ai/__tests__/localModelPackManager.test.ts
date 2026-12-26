@@ -112,6 +112,23 @@ describe("Phase 10: Local AI Model Pack System & Real Model Runtime", () => {
     expect(mlkitAdapter?.getCapabilities().supportedInputTypes).toBeDefined();
   });
 
+  it("fails loudly instead of fabricating an install when a model download cannot connect", async () => {
+    const { installedModelStore } = await import("../manifest/InstalledModelStore");
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    try {
+      await expect(modelManager.installModel("whisper-tiny")).rejects.toMatchObject({
+        code: "AI_RUNTIME_UNAVAILABLE",
+      });
+      expect(fetchSpy).toHaveBeenCalled();
+      const installed = await installedModelStore.getInstalledModel("whisper-tiny");
+      expect(installed).toBeFalsy();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("prevents deletion of bundled native and algorithmic models, and allows remote pack deletion", async () => {
     // whisper.cpp GGML is no longer advertised as a bundled offline default: the
     // app ships a quantized ONNX Whisper inside the APK instead, so the remote

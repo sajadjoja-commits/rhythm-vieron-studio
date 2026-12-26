@@ -16,14 +16,23 @@ import { imageAIEngine } from "../image/ImageAIEngine";
 
 export class ImageEnhancementPlugin extends BasePlugin {
   public id = "plugin-image-enhancement";
-  public name = "Unified Local Image AI Engine (MediaPipe, Real-ESRGAN, Inpainting, Denoise)";
+  public name = "Unified Local Image AI Engine (MediaPipe Segmentation, Classical Upscale, Face-Aware Enhance & Inpainting)";
   public version = "2.0.0";
-  public description = "Production-Grade Local Neural Image AI Engine: Background Removal, Super Resolution Upscaling, Face Enhancement, Inpainting, and Denoise";
+  public description = "Local image processing: MediaPipe background removal, classical sub-pixel upscaling, face-aware clarity, masked inpainting and bilateral denoise";
+  public supportedActions = [
+    "remove-background",
+    "face-enhance",
+    "object-remove",
+    "enhance",
+    "upscale",
+    "denoise",
+    "composite-enhance",
+  ];
 
   public capabilities: AICapability[] = [
     {
       id: "ai-bg-removal",
-      name: "Neural Background Removal (MediaPipe & RMBG)",
+      name: "Neural Background Removal (MediaPipe Segmentation)",
       taskType: "background-removal",
       domain: "image",
       executionMode: "auto",
@@ -34,11 +43,11 @@ export class ImageEnhancementPlugin extends BasePlugin {
       estimatedRAMMB: 60,
       webSupported: true,
       androidSupported: true,
-      description: "High-accuracy neural foreground extraction & alpha matting with hair/edge refinement",
+      description: "Neural foreground extraction with alpha matting and edge refinement",
     },
     {
       id: "ai-face-restore",
-      name: "Facial Landmark Restoration & Enhancement",
+      name: "Face Detection & Portrait Detail Enhancement",
       taskType: "enhance-media",
       domain: "image",
       executionMode: "auto",
@@ -49,11 +58,11 @@ export class ImageEnhancementPlugin extends BasePlugin {
       estimatedRAMMB: 75,
       webSupported: true,
       androidSupported: true,
-      description: "Detects facial bounding boxes and restores degraded facial details and skin tone",
+      description: "Detects faces and applies edge-preserving clarity and skin cleanup — not generative face restoration",
     },
     {
       id: "ai-object-removal",
-      name: "Fast Fourier Texture Inpainting & Object Removal",
+      name: "Masked Object Removal & Texture Inpainting",
       taskType: "background-removal",
       domain: "image",
       executionMode: "auto",
@@ -64,11 +73,26 @@ export class ImageEnhancementPlugin extends BasePlugin {
       estimatedRAMMB: 70,
       webSupported: true,
       androidSupported: true,
-      description: "Harmonic diffusion and texture inpainting on user-masked object regions",
+      description: "Harmonic diffusion inpainting on user-masked object regions",
+    },
+    {
+      id: "ai-image-upscale",
+      name: "Classical Sub-Pixel Image Upscaling (2×/4×)",
+      taskType: "enhance-media",
+      domain: "image",
+      executionMode: "auto",
+      providerId: "plugin-image-enhancement",
+      supportedInputFormats: ["png", "jpg", "jpeg", "webp"],
+      supportedOutputFormats: ["png"],
+      requiresWASM: false,
+      estimatedRAMMB: 80,
+      webSupported: true,
+      androidSupported: true,
+      description: "Edge-directed 2×/4× upscaling with real pixel interpolation — classical, not generative",
     },
     {
       id: "ai-image-denoise",
-      name: "Neural Bilateral Image Denoising & Tone Enhancement",
+      name: "Bilateral Image Denoising",
       taskType: "noise-reduction",
       domain: "image",
       executionMode: "auto",
@@ -79,7 +103,7 @@ export class ImageEnhancementPlugin extends BasePlugin {
       estimatedRAMMB: 50,
       webSupported: true,
       androidSupported: true,
-      description: "Removes digital noise and compression artifacts while optimizing dynamic range",
+      description: "Removes digital noise and compression artifacts with edge-preserving bilateral filtering",
     },
   ];
 
@@ -125,6 +149,15 @@ export class ImageEnhancementPlugin extends BasePlugin {
       };
 
       const action: ImageActionType = (actionName as ImageActionType) || imgPayload.action || "composite-enhance";
+      if (!this.supportedActions.includes(action)) {
+        return {
+          success: false,
+          error: this.createError(
+            "UNSUPPORTED_ACTION",
+            `ImageEnhancementPlugin does not implement action "${action}"`
+          ),
+        };
+      }
       const historyTaskType =
         action === "remove-background" || action === "object-remove"
           ? "background-removal"
@@ -164,8 +197,11 @@ export class ImageEnhancementPlugin extends BasePlugin {
           break;
 
         case "enhance":
-        case "upscale":
           result = await this.runEnhance(imgPayload, options);
+          break;
+
+        case "upscale":
+          result = await this.runUpscale(imgPayload, options);
           break;
 
         case "denoise":
@@ -268,7 +304,12 @@ export class ImageEnhancementPlugin extends BasePlugin {
     options?: AIJobOptions
   ): Promise<AIImageResult> {
     const src = payload.imageBase64OrUrl;
-    const mask = payload.maskBase64OrUrl || "";
+    const mask = String(payload.maskBase64OrUrl || (payload as any).mask || "").trim();
+    if (!mask) {
+      throw new Error(
+        "OBJECT_REMOVE_MASK_REQUIRED: A brush mask highlighting the object to remove is required for inpainting."
+      );
+    }
 
     const aiRes = await imageAIEngine.removeObject(src, mask, {
       signal: options?.signal,
@@ -333,6 +374,50 @@ export class ImageEnhancementPlugin extends BasePlugin {
     };
   }
 
+  private async runUpscale(
+    payload: AIImagePayload,
+    options?: AIJobOptions
+  ): Promise<AIImageResult> {
+    const src = payload.imageBase64OrUrl;
+    const rawScale = Number((payload as any).upscaleFactor ?? (payload as any).scale ?? 2);
+    const scale: 2 | 4 = rawScale === 4 ? 4 : 2;
+    const aiRes = await imageAIEngine.upscaleImage(src, scale, {
+      denoiseIntensity: payload.denoiseIntensity,
+      detailSharpen: (payload as any).detailSharpen,
+      signal: options?.signal,
+      onProgress: (p) => {
+        options?.onProgress?.({
+          jobId: options?.jobId || "img_upscale",
+          percentage: Math.round((p.progress ?? 0) * 100),
+          currentStage: p.stage,
+          status: "processing",
+          taskId: options?.jobId || "img_upscale",
+          taskType: "enhance-media",
+          stage: p.stage as any,
+          progress: p.progress ?? 0,
+          message: p.message,
+        });
+      },
+    });
+
+    return {
+      outputImageBase64OrUrl: aiRes.outputDataUrl,
+      mimeType: aiRes.mimeType || "image/png",
+      width: aiRes.width,
+      height: aiRes.height,
+      processingType: "upscale",
+      appliedEngine: aiRes.engineName,
+      executionTimeMs: aiRes.executionTimeMs,
+      qualityMetrics: {
+        scaleFactor: aiRes.width / Math.max(1, aiRes.originalWidth || aiRes.width),
+        originalWidth: aiRes.originalWidth,
+        originalHeight: aiRes.originalHeight,
+        isLocalExecution: true,
+        executionProvider: aiRes.executionProvider,
+      },
+    };
+  }
+
   private async runDenoise(
     payload: AIImagePayload,
     options?: AIJobOptions
@@ -340,8 +425,9 @@ export class ImageEnhancementPlugin extends BasePlugin {
     const src = payload.imageBase64OrUrl;
     const aiRes = await imageAIEngine.enhanceImage(src, {
       denoiseIntensity: payload.denoiseIntensity ?? 0.7,
-      contrastBoost: 0.5,
-      detailSharpen: 0.6,
+      // Pure denoise: do not shift contrast or sharpening on this action.
+      contrastBoost: 0,
+      detailSharpen: 0,
       signal: options?.signal,
     });
 
@@ -366,6 +452,7 @@ export class ImageEnhancementPlugin extends BasePlugin {
     payload: AIImagePayload,
     options?: AIJobOptions
   ): Promise<AIImageResult> {
+    const startTime = Date.now();
     let currentImg = payload.imageBase64OrUrl;
 
     // Step 1: Denoise & enhance dynamic range
@@ -389,10 +476,13 @@ export class ImageEnhancementPlugin extends BasePlugin {
       width: enhanceRes.width,
       height: enhanceRes.height,
       processingType: "composite-enhance",
-      appliedEngine: "Unified Pipeline (Denoise -> Face Restore -> Adaptive HDR Detail Sharpen)",
-      executionTimeMs: 0,
+      appliedEngine: "Unified Pipeline (Denoise -> Face-Aware Detail -> Adaptive HDR Contrast)",
+      executionTimeMs: Date.now() - startTime,
       qualityMetrics: {
+        originalWidth: denoiseRes.qualityMetrics?.originalWidth ?? denoiseRes.width,
+        originalHeight: denoiseRes.qualityMetrics?.originalHeight ?? denoiseRes.height,
         isLocalExecution: true,
+        executionProvider: enhanceRes.qualityMetrics?.executionProvider,
       },
     };
   }

@@ -67,6 +67,7 @@ import {
 import { extractAndSaveVideoAudio } from "@/lib/extractAudioLibrary";
 import { loadSavedMusicTracks, removeSavedMusicTrack } from "@/lib/builtinMusic";
 import AIStudioScreen, { AI_STUDIO_TOOLS } from "@/components/AIStudioScreen";
+import { aiPlugins } from "@/ai/plugins";
 import { TEXT_TEMPLATES, applyTemplateToCaption } from "@/lib/textTemplatesLibrary";
 
 function makeAudioBuffer(length: number, sampleRate = 48000, channels = 1) {
@@ -277,6 +278,30 @@ describe("modern caption templates and AI Studio tool", () => {
     expect(tool?.executionModeLabel).toBe("Local");
     const ids = AI_STUDIO_TOOLS.map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("registers the honest image/video tool catalog with real plugin actions and payloads", () => {
+    const byId = new Map(AI_STUDIO_TOOLS.map((t) => [t.id, t]));
+    expect(byId.get("img-super-res")?.actionName).toBe("upscale");
+    expect(byId.get("img-face-enhance")?.actionName).toBe("face-enhance");
+    expect(byId.get("img-denoise")?.actionName).toBe("denoise");
+    expect(byId.get("img-denoise")?.taskType).toBe("noise-reduction");
+    expect(byId.get("img-composite-enhance")?.actionName).toBe("composite-enhance");
+    expect(byId.get("vid-denoise")?.actionName).toBe("video-denoise");
+    expect(byId.get("vid-denoise")?.payload).toEqual({ denoiseIntensity: 0.7 });
+    expect(byId.get("vid-autocolor")?.actionName).toBe("composite-video-enhance");
+    expect(byId.get("vid-autocolor")?.payload).toEqual({ autoColor: true });
+
+    for (const tool of AI_STUDIO_TOOLS) {
+      // extract-audio is handled by the dedicated extraction path, not a plugin action.
+      if (tool.id === "aud-extract-video") continue;
+      const plugin = aiPlugins.getPlugin(tool.pluginId);
+      expect(plugin, `plugin for ${tool.id}`).toBeTruthy();
+      const supported = (plugin as any).supportedActions as string[] | undefined;
+      if (supported) {
+        expect(supported, `${tool.id} -> ${tool.actionName}`).toContain(tool.actionName);
+      }
+    }
   });
 });
 

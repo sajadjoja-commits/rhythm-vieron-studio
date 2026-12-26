@@ -177,6 +177,7 @@ class VireonBridge(
             return assetBase + path.replace("content:/", "/_capacitor_content_")
         }
         val file = if (path.startsWith("file://")) File(Uri.parse(path).path ?: return "") else File(path)
+        if (!isWithinAppStorage(file)) return ""
         val canonical = try {
             file.canonicalFile
         } catch (_: Exception) {
@@ -728,7 +729,7 @@ class VireonBridge(
         val raw = args.optString("path")
         if (raw.isEmpty()) return JSONObject().put("success", false)
         return try {
-            val file = File(raw.removePrefix("file://"))
+            val file = File(normalizeBridgePath(raw))
             val base = context.cacheDir.canonicalPath + File.separator
             if (file.canonicalPath.startsWith(base)) {
                 file.delete()
@@ -1007,14 +1008,89 @@ class VireonBridge(
         else -> File(context.filesDir, "documents").apply { mkdirs() }
     }
 
+    private fun appStorageRoots(): List<File> = listOfNotNull(
+        context.filesDir,
+        context.cacheDir,
+        context.noBackupFilesDir,
+        context.externalCacheDir,
+        context.getExternalFilesDir(null)
+    )
+
+    private fun isWithinAppStorage(file: File): Boolean {
+        val target = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            return false
+        }
+        return appStorageRoots().any { root ->
+            val base = try {
+                root.canonicalPath
+            } catch (_: Exception) {
+                return@any false
+            }
+            target == base || target.startsWith(base + File.separator)
+        }
+    }
+
+    private fun resolveReadableFile(raw: String): File {
+        val path = if (raw.startsWith("file://")) {
+            Uri.parse(raw).path ?: raw.removePrefix("file://")
+        } else {
+            raw
+        }
+        val file = File(path)
+        if (!isWithinAppStorage(file)) {
+            throw BridgeException("PATH_TRAVERSAL", "Path escapes app storage")
+        }
+        return file
+    }
+
+    private fun sandboxRoots(): List<File> = listOf(
+        directoryRoot("DOCUMENTS"),
+        directoryRoot("DATA"),
+        directoryRoot("CACHE"),
+        directoryRoot("EXTERNAL"),
+        projectsDir
+    )
+
+    private fun isWithinSandbox(file: File): Boolean {
+        val target = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            return false
+        }
+        return sandboxRoots().any { root ->
+            val base = try {
+                root.canonicalPath
+            } catch (_: Exception) {
+                return@any false
+            }
+            target == base || target.startsWith(base + File.separator)
+        }
+    }
+
+    private fun normalizeBridgePath(raw: String): String {
+        if (!raw.startsWith("file://")) return raw
+        return try {
+            Uri.parse(raw).path ?: raw.removePrefix("file://")
+        } catch (_: Exception) {
+            raw.removePrefix("file://")
+        }
+    }
+
     private fun resolveFile(args: JSONObject): File {
         val raw = args.optString("path")
         if (raw.isBlank()) throw BridgeException("BAD_ARGS", "Missing path")
-        if (raw.startsWith("/") || raw.startsWith("file://")) {
-            return File(raw.removePrefix("file://"))
+        val cleaned = normalizeBridgePath(raw)
+        if (cleaned.startsWith("/")) {
+            val file = File(cleaned)
+            if (!isWithinSandbox(file)) {
+                throw BridgeException("PATH_TRAVERSAL", "Path escapes the app sandbox")
+            }
+            return file
         }
         val root = directoryRoot(args.optString("directory", "DOCUMENTS"))
-        val file = File(root, raw)
+        val file = File(root, cleaned)
         val base = root.canonicalPath + File.separator
         if (!file.canonicalPath.startsWith(base)) {
             throw BridgeException("PATH_TRAVERSAL", "Path escapes the app sandbox")
@@ -1025,10 +1101,18 @@ class VireonBridge(
     private fun resolveDirectory(args: JSONObject): File {
         val raw = args.optString("path", "")
         val root = directoryRoot(args.optString("directory", "DOCUMENTS"))
-        if (raw.isBlank() || raw == "." || raw == "/") return root
-        val dir = File(root, raw)
+        val cleaned = normalizeBridgePath(raw)
+        if (cleaned.isBlank() || cleaned == "." || cleaned == "/") return root
+        if (cleaned.startsWith("/")) {
+            val dir = File(cleaned)
+            if (!isWithinSandbox(dir)) {
+                throw BridgeException("PATH_TRAVERSAL", "Path escapes the app sandbox")
+            }
+            return dir
+        }
+        val dir = File(root, cleaned)
         val base = root.canonicalPath + File.separator
-        if (!dir.canonicalPath.startsWith(base)) {
+        if (dir.canonicalPath != root.canonicalPath && !dir.canonicalPath.startsWith(base)) {
             throw BridgeException("PATH_TRAVERSAL", "Path escapes the app sandbox")
         }
         return dir
@@ -1085,8 +1169,20 @@ class VireonBridge(
     private fun toShareableUri(raw: String): Uri {
         return when {
             raw.startsWith("content://") -> Uri.parse(raw)
-            raw.startsWith("file://") -> providerUri(File(Uri.parse(raw).path ?: raw))
-            raw.startsWith("/") -> providerUri(File(raw))
+            raw.startsWith("file://") -> {
+                val file = File(Uri.parse(raw).path ?: raw.removePrefix("file://"))
+                if (!isWithinSandbox(file)) {
+                    throw BridgeException("PATH_TRAVERSAL", "File is outside the app sandbox")
+                }
+                providerUri(file)
+            }
+            raw.startsWith("/") -> {
+                val file = File(raw)
+                if (!isWithinSandbox(file)) {
+                    throw BridgeException("PATH_TRAVERSAL", "File is outside the app sandbox")
+                }
+                providerUri(file)
+            }
             else -> Uri.parse(raw)
         }
     }
@@ -1096,11 +1192,16 @@ class VireonBridge(
 
     private fun handleBrowser(method: String, args: JSONObject): JSONObject {
         if (method != "open") throw BridgeException("METHOD_NOT_FOUND", "VireonBrowser.$method is not implemented")
-        val url = args.optString("url")
+        val url = args.optString("url").trim()
         if (url.isBlank()) throw BridgeException("BAD_ARGS", "Missing url")
+        val uri = Uri.parse(url)
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https" && scheme != "mailto" && scheme != "tel") {
+            throw BridgeException("BAD_ARGS", "Unsupported URL scheme")
+        }
         mainHandler.post {
             try {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
             } catch (_: Exception) {
             }
         }
@@ -1325,8 +1426,7 @@ class VireonBridge(
         return when {
             raw.startsWith("content://") -> context.contentResolver.openInputStream(Uri.parse(raw))
                 ?: throw BridgeException("OPEN_FAILED", "Could not open $raw")
-            raw.startsWith("file://") -> FileInputStream(File(Uri.parse(raw).path ?: raw))
-            else -> FileInputStream(File(raw))
+            else -> FileInputStream(resolveReadableFile(raw))
         }
     }
 
@@ -1349,8 +1449,7 @@ class VireonBridge(
     private fun sizeOf(raw: String): Long {        return try {
             when {
                 raw.startsWith("content://") -> contentUriSize(Uri.parse(raw))
-                raw.startsWith("file://") -> File(Uri.parse(raw).path ?: raw).length()
-                else -> File(raw).length()
+                else -> resolveReadableFile(raw).length()
             }
         } catch (_: Exception) {
             0L
@@ -1380,16 +1479,14 @@ class VireonBridge(
     private fun setDataSource(retriever: MediaMetadataRetriever, raw: String) {
         when {
             raw.startsWith("content://") -> retriever.setDataSource(context, Uri.parse(raw))
-            raw.startsWith("file://") -> retriever.setDataSource(context, Uri.parse(raw))
-            else -> retriever.setDataSource(raw)
+            else -> retriever.setDataSource(resolveReadableFile(raw).absolutePath)
         }
     }
 
     private fun setExtractorDataSource(extractor: MediaExtractor, raw: String) {
         when {
             raw.startsWith("content://") -> extractor.setDataSource(context, Uri.parse(raw), null)
-            raw.startsWith("file://") -> extractor.setDataSource(File(Uri.parse(raw).path ?: raw).absolutePath)
-            else -> extractor.setDataSource(raw)
+            else -> extractor.setDataSource(resolveReadableFile(raw).absolutePath)
         }
     }
 

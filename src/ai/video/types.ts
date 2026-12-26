@@ -99,6 +99,9 @@ export interface VideoAIResult {
   hasAlpha?: boolean;
   outputWidth?: number;
   outputHeight?: number;
+  originalWidth?: number;
+  originalHeight?: number;
+  originalFps?: number;
   downscaled?: boolean;
   unchanged?: boolean;
 }
