@@ -5,4 +5,5 @@ VIERON 1.1.15
 - AI Studio: new "Extract Audio from Video" tool that automatically saves the extracted audio to your Music library, with playback, save-to-gallery and remove-from-library actions.
 - Music library: new "From video" filter and badge for extracted tracks, with permanent removal support.
 - Performance: faster Music, Templates and Projects screens via lazy image loading, memoized rows and throttled progress updates.
+- Security and stability: hardened local file path access, fixed AI tools and honest failure messages, and improved download/export reliability.
 - No cloud storage changes: all editing and files stay local on your device.

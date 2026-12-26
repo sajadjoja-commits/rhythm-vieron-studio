@@ -13,16 +13,24 @@ the same key, and stores tie your listing to this certificate.
 | Algorithm | RSA 4096 |
 | Validity | 10,000 days (until 2054-05-08) |
 | Credentials | `android/keystore.properties` (gitignored) and `D:\VIERON-KEYSTORE\keystore.properties` |
-| Owner | `CN=VIERON, OU=Mobile, O=VIERON, L=Baghdad, ST=Baghdad, C=IQ` |
+| Owner | `CN=VIERON, OU=Mobile, O=VIERON, L=Riyadh, C=SA` |
 
 > Back up `D:\VIERON-KEYSTORE` (keystore + properties) to at least two safe
 > places (encrypted drive, password manager attachment). Losing it means you can
 > no longer update the app under the same signature.
 
+> **Key replacement note (2026-12-26):** The original release keystore
+> (`SHA-256 42:F5:F9:...:5C:06`) was lost from disk. The 1.1.15 rebuild was
+> signed with a newly generated RSA 4096 key stored in the same path. Its
+> certificate is shown below. Because the signing identity changed, APKs built
+> from this point cannot install over builds signed with the old key; those
+> users must uninstall once and reinstall. Keep this keystore backed up.
+
 ## Certificate fingerprints
 
-- **SHA-256:** `42:F5:F9:2E:42:F0:66:E4:EA:9B:DB:67:78:92:F0:C6:61:37:0E:03:76:9F:1B:C6:5D:36:5B:D7:7C:80:5C:06`
-- **SHA-1:** `95:D4:C6:8E:26:EF:47:39:38:9B:B1:5A:28:F8:B6:8B:30:CD:81:F7`
+- **SHA-256:** `42:1A:2D:1E:98:73:46:39:D4:A3:B1:5C:50:FA:63:1B:9A:47:77:DC:00:99:81:8F:5D:63:70:9D:C9:FF:5B:E3`
+- **SHA-1:** `04:4F:35:DD:8A:2A:D7:67:30:E6:47:A2:99:79:61:AE:76:BE:DB:0F`
+- **Valid until:** 2054-05-13
 
 ## Build command
 
@@ -49,3 +57,8 @@ signed with a different key over them, so users of those builds must uninstall
 the old app once and install 1.1.13. From 1.1.12 onward, release-signed updates
 install in place. Store uploads can enable Play App Signing / store re-signing
 separately; the upload key above stays the same.
+
+Because the 2026-12-26 1.1.15 rebuild uses a new certificate, installs of
+earlier signed builds (including the previous 1.1.15 upload) must also be
+uninstalled once before installing this build. All future updates signed with
+the new key install in place over this build.
