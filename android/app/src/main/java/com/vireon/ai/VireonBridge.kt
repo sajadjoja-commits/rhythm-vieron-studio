@@ -38,6 +38,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
+private const val UPDATE_NOTIFICATIONS_REQUEST_CODE = 4107
+
 /**
  * VireonBridge
  * ============
@@ -323,6 +325,27 @@ class VireonBridge(
                 mainHandler.post { SystemBarController.apply(activity, args) }
                 JSONObject().put("success", true)
             }
+            "requestNotificationPermission" -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    JSONObject().put("requested", false).put("granted", true)
+                } else {
+                    val granted = context.checkSelfPermission(
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!granted) {
+                        mainHandler.post {
+                            try {
+                                activity.requestPermissions(
+                                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                                    UPDATE_NOTIFICATIONS_REQUEST_CODE
+                                )
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    JSONObject().put("requested", !granted).put("granted", granted)
+                }
+            }
             else -> throw BridgeException("METHOD_NOT_FOUND", "VireonSystem.$method is not implemented")
         }
     }
@@ -408,6 +431,7 @@ class VireonBridge(
             }
             "install" -> updates.install(args.optString("path"))
             "openInstallSettings" -> updates.openInstallSettings()
+            "notify" -> updates.notify(args)
             "clear" -> updates.clear()
             else -> throw BridgeException("METHOD_NOT_FOUND", "VireonUpdate.$method is not implemented")
         }

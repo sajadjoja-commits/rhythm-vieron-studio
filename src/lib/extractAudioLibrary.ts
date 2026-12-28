@@ -15,6 +15,8 @@ export interface ExtractAndSaveVideoAudioOptions {
   en?: boolean;
   idPrefix?: string;
   color?: string;
+  /** Optional 0-100 encoding progress callback (chunked WAV conversion). */
+  onProgress?: (progress: number) => void;
 }
 
 export interface ExtractedVideoAudioResult {
@@ -29,12 +31,14 @@ export interface ExtractedVideoAudioResult {
 }
 
 /**
- * Decode a video's audio track and persist it as an "extracted" track in the
- * local music library. The caller can immediately add `playableUrl`/`file` to
- * the timeline, and the user can delete the saved track from the library later
- * (which also revokes its stored blob URL and IndexedDB bytes).
+ * Decode a video's audio track into a WAV file and a ready-to-use timeline track.
+ *
+ * This function never writes to the music library. The caller can add
+ * `playableUrl`/`file` to the timeline, and the user can explicitly save the
+ * result later through `saveExtractedAudioToLibrary` (which also revokes the
+ * temporary object URL if persistence changes it).
  */
-export async function extractAndSaveVideoAudio(
+export async function extractVideoAudio(
   options: ExtractAndSaveVideoAudioOptions
 ): Promise<ExtractedVideoAudioResult> {
   const {
@@ -46,7 +50,9 @@ export async function extractAndSaveVideoAudio(
   } = options;
 
   const baseName = (sourceVideoName || "video").replace(/\.[^/.]+$/, "") || "video";
-  const file = await extractVideoAudioFile(source, `${baseName}-audio.wav`);
+  const file = await extractVideoAudioFile(source, `${baseName}-audio.wav`, {
+    onProgress: options.onProgress,
+  });
 
   const blobUrl = URL.createObjectURL(file);
   let duration = 0;
@@ -74,24 +80,54 @@ export async function extractAndSaveVideoAudio(
     sourceVideoName,
   };
 
-  const { track: savedTrack, persisted } = await persistUploadedMusicTrack(track, file);
-  const playableUrl = savedTrack.url || blobUrl;
-  if (playableUrl !== blobUrl) {
+  return {
+    file,
+    track,
+    playableUrl: blobUrl,
+    persisted: false,
+    duration,
+    title,
+    titleEn,
+    coverUrl,
+  };
+}
+
+/**
+ * Explicitly persist a previously extracted video audio result to the local
+ * music library. Never auto-called by extraction UI.
+ */
+export async function saveExtractedAudioToLibrary(
+  result: ExtractedVideoAudioResult
+): Promise<ExtractedVideoAudioResult> {
+  if (result.persisted) return result;
+
+  const { track: savedTrack, persisted } = await persistUploadedMusicTrack(result.track, result.file);
+  const playableUrl = savedTrack.url || result.playableUrl;
+  if (playableUrl !== result.playableUrl && result.playableUrl.startsWith("blob:")) {
     try {
-      URL.revokeObjectURL(blobUrl);
+      URL.revokeObjectURL(result.playableUrl);
     } catch {
       // ignore
     }
   }
 
   return {
-    file,
+    ...result,
     track: savedTrack,
     playableUrl,
     persisted,
-    duration,
-    title,
-    titleEn,
-    coverUrl,
   };
+}
+
+/**
+ * Decode a video's audio track and explicitly save it as an "extracted" track
+ * in the local music library. Kept for flows that intentionally persist in one
+ * step; the editor extraction UI uses `extractVideoAudio` + an explicit user
+ * save action instead.
+ */
+export async function extractAndSaveVideoAudio(
+  options: ExtractAndSaveVideoAudioOptions
+): Promise<ExtractedVideoAudioResult> {
+  const extracted = await extractVideoAudio(options);
+  return saveExtractedAudioToLibrary(extracted);
 }

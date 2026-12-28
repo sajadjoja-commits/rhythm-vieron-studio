@@ -64,7 +64,7 @@ import {
   describeVideoAudioError,
   extractVideoAudioFile,
 } from "@/lib/extractVideoAudio";
-import { extractAndSaveVideoAudio } from "@/lib/extractAudioLibrary";
+import { extractAndSaveVideoAudio, extractVideoAudio, saveExtractedAudioToLibrary } from "@/lib/extractAudioLibrary";
 import { loadSavedMusicTracks, removeSavedMusicTrack } from "@/lib/builtinMusic";
 import AIStudioScreen, { AI_STUDIO_TOOLS } from "@/components/AIStudioScreen";
 import { aiPlugins } from "@/ai/plugins";
@@ -168,7 +168,7 @@ describe("video audio extraction", () => {
   });
 });
 
-describe("extracted audio auto-save and removal", () => {
+describe("extracted audio explicit save and removal", () => {
   const blobUrlMock = vi.fn(() => `blob:extracted-test-${Math.random().toString(36).slice(2)}`);
 
   beforeEach(() => {
@@ -196,22 +196,29 @@ describe("extracted audio auto-save and removal", () => {
     vi.restoreAllMocks();
   });
 
-  it("persists extracted audio to the library and lets the user delete it", async () => {
+  it("extracts without touching the library, then persists only on explicit save and lets the user delete it", async () => {
     const video = new File([new Uint8Array([1, 2, 3, 4])], "holiday.mp4", { type: "video/mp4" });
 
-    const result = await extractAndSaveVideoAudio({
+    const extracted = await extractVideoAudio({
       source: video,
       sourceVideoName: "holiday.mp4",
       en: false,
     });
 
+    expect(extracted.persisted).toBe(false);
+    expect(extracted.track.source).toBe("extracted");
+    expect(extracted.track.sourceVideoName).toBe("holiday.mp4");
+    expect(extracted.track.artist).toBe("مستخرج من فيديو");
+    expect(extracted.title).toBe("صوت holiday");
+    expect(extracted.duration).toBe(12.5);
+    expect(extracted.playableUrl.startsWith("blob:")).toBe(true);
+    expect(idbMock.idbPut).not.toHaveBeenCalled();
+    expect(localStorage.getItem("vireon_custom_music_library") || "[]").toBe("[]");
+
+    const result = await saveExtractedAudioToLibrary(extracted);
+
     expect(result.persisted).toBe(true);
     expect(result.track.source).toBe("extracted");
-    expect(result.track.sourceVideoName).toBe("holiday.mp4");
-    expect(result.track.artist).toBe("مستخرج من فيديو");
-    expect(result.title).toBe("صوت holiday");
-    expect(result.duration).toBe(12.5);
-    expect(result.playableUrl.startsWith("blob:")).toBe(true);
     expect(idbMock.idbPut).toHaveBeenCalledWith("files", `music:${result.track.id}`, result.file);
 
     const restored = await loadSavedMusicTracks();
@@ -225,11 +232,19 @@ describe("extracted audio auto-save and removal", () => {
     expect(idbMock.idbDel).toHaveBeenCalledWith("files", `music:${result.track.id}`);
   });
 
+  it("extractAndSaveVideoAudio remains an explicit one-step extract + persist helper", async () => {
+    const video = new File([new Uint8Array([1, 2, 3, 4])], "holiday.mp4", { type: "video/mp4" });
+    const result = await extractAndSaveVideoAudio({ source: video, sourceVideoName: "holiday.mp4", en: true });
+    expect(result.persisted).toBe(true);
+    expect(result.title).toBe("Audio from holiday");
+  });
+
   it("reports a failed save without losing the extracted audio result", async () => {
     idbMock.idbPut.mockRejectedValueOnce(new Error("quota"));
     const video = new File([new Uint8Array([1, 2, 3])], "clip.mp4", { type: "video/mp4" });
 
-    const result = await extractAndSaveVideoAudio({ source: video, sourceVideoName: "clip.mp4", en: true });
+    const extracted = await extractVideoAudio({ source: video, sourceVideoName: "clip.mp4", en: true });
+    const result = await saveExtractedAudioToLibrary(extracted);
 
     expect(result.persisted).toBe(false);
     expect(result.playableUrl.startsWith("blob:")).toBe(true);
@@ -337,7 +352,7 @@ describe("AI Studio extract-audio UI flow", () => {
     vi.restoreAllMocks();
   });
 
-  it("extracts audio from a picked video, auto-saves it and lets the user remove it", async () => {
+  it("extracts audio from a picked video without auto-saving, then saves only when the user confirms", async () => {
     render(<AIStudioScreen />);
 
     fireEvent.click(screen.getByText("Extract Audio from Video"));
@@ -354,8 +369,17 @@ describe("AI Studio extract-audio UI flow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Run AI Tool/i }));
 
     await waitFor(() => expect(screen.getByText("Audio Extracted!")).toBeInTheDocument());
-    expect(screen.getByText("Saved automatically to your Music library")).toBeInTheDocument();
-    expect(toastMock.success).toHaveBeenCalledWith("Audio extracted and saved automatically to your library");
+    expect(screen.getByText("Ready for this session — not saved to library")).toBeInTheDocument();
+    expect(toastMock.success).toHaveBeenCalledWith(
+      "Audio extracted — ready to use (not saved to your library yet)"
+    );
+    expect(JSON.parse(localStorage.getItem("vireon_custom_music_library") || "[]")).toHaveLength(0);
+    expect(idbMock.idbPut).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save to library" }));
+
+    await waitFor(() => expect(screen.getByText("Saved to your Music library")).toBeInTheDocument());
+    expect(toastMock.success).toHaveBeenCalledWith("Extracted audio saved to your library");
 
     const stored = JSON.parse(localStorage.getItem("vireon_custom_music_library") || "[]");
     expect(stored).toHaveLength(1);

@@ -17,12 +17,27 @@ import {
   Sliders,
   Check,
   Layers,
-  FileCheck
+  FileCheck,
+  Eye,
+  Lock
 } from "lucide-react";
 import { toast } from "sonner";
 import { localModelPackManager } from "@/services/ai/LocalModelPackManager";
 import { ModelManifest, InstalledModel, ModelDownloadProgress, ModelVerificationResult } from "@/services/ai/manifest/types";
 import { installedModelStore } from "@/services/ai/manifest/InstalledModelStore";
+import {
+  LOCAL_VISION_MODEL,
+  assessLocalVisionDevice,
+  getLocalVisionModelStatus,
+  grantLocalVisionConsent,
+  hasLocalVisionConsent,
+  installLocalVisionModel,
+  removeLocalVisionModel,
+  revokeLocalVisionConsent,
+  type LocalVisionDeviceAssessment,
+  type LocalVisionProgress,
+  type LocalVisionStatus,
+} from "@/services/ai/localVisionModel";
 import { imageUpscalerService, UpscaleResult } from "@/services/ai/ImageUpscalerService";
 import { getLang, isRTL } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
@@ -59,6 +74,14 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
   const [upscalePercent, setUpscalePercent] = useState<number>(0);
   const [upscaleResult, setUpscaleResult] = useState<UpscaleResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Optional on-device local vision model (Stage 3): explicit consent + device checks.
+  const [visionStatus, setVisionStatus] = useState<LocalVisionStatus | null>(null);
+  const [visionDevice, setVisionDevice] = useState<LocalVisionDeviceAssessment | null>(null);
+  const [visionConsent, setVisionConsent] = useState<boolean>(() => hasLocalVisionConsent());
+  const [visionProgress, setVisionProgress] = useState<LocalVisionProgress | null>(null);
+  const [visionBusy, setVisionBusy] = useState(false);
+  const [visionError, setVisionError] = useState<string | null>(null);
 
   const modelCopy = (manifest: ModelManifest) => {
     if (manifest.id.startsWith("whisper-tiny")) {
@@ -122,6 +145,79 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
       installedMap.set(m.id, m);
     }
     setInstalledModels(installedMap);
+    await loadVisionModelData();
+  };
+
+  const loadVisionModelData = async () => {
+    try {
+      const [status, device] = await Promise.all([
+        getLocalVisionModelStatus(),
+        assessLocalVisionDevice(),
+      ]);
+      setVisionStatus(status);
+      setVisionDevice(device);
+      setVisionConsent(hasLocalVisionConsent());
+    } catch (err: any) {
+      setVisionError(err?.message || null);
+    }
+  };
+
+  const handleVisionConsentChange = (checked: boolean) => {
+    setVisionConsent(checked);
+    setVisionError(null);
+    if (checked) grantLocalVisionConsent();
+    else revokeLocalVisionConsent();
+    void loadVisionModelData();
+  };
+
+  const handleVisionDownload = async () => {
+    if (!hasLocalVisionConsent()) {
+      setVisionError(en ? "Explicit consent is required first." : "الموافقة الصريحة مطلوبة أولاً.");
+      return;
+    }
+    setVisionBusy(true);
+    setVisionError(null);
+    setVisionProgress({
+      stage: "downloading",
+      receivedBytes: 0,
+      totalBytes: LOCAL_VISION_MODEL.sizeBytes,
+      percent: 0,
+    });
+    try {
+      playSfx("tap");
+      await installLocalVisionModel({
+        onProgress: (progress) => setVisionProgress(progress),
+      });
+      playSfx("success");
+      toast.success(
+        en
+          ? "Local vision model downloaded and verified on this device."
+          : "تم تنزيل نموذج الرؤية المحلي والتحقق منه على هذا الجهاز."
+      );
+      await loadVisionModelData();
+    } catch (err: any) {
+      playSfx("error");
+      setVisionError(err?.message || (en ? "Vision model download failed" : "فشل تنزيل نموذج الرؤية"));
+      toast.error(err?.message || (en ? "Vision model download failed" : "فشل تنزيل نموذج الرؤية"));
+    } finally {
+      setVisionBusy(false);
+      setVisionProgress(null);
+    }
+  };
+
+  const handleVisionRemove = async () => {
+    setVisionBusy(true);
+    setVisionError(null);
+    try {
+      await removeLocalVisionModel();
+      playSfx("tap");
+      toast.info(en ? "Local vision model removed from this device." : "تم حذف نموذج الرؤية المحلي من هذا الجهاز.");
+      await loadVisionModelData();
+    } catch (err: any) {
+      setVisionError(err?.message || null);
+    } finally {
+      setVisionBusy(false);
+    }
   };
 
   const handleDownload = async (manifest: ModelManifest) => {
@@ -378,6 +474,241 @@ export const LocalAILabModal: React.FC<LocalAILabModalProps> = ({
                 </div>
                 <div className="text-slate-400">
                   {en ? `${manifests.length} Packs` : `${manifests.length} حزم`}
+                </div>
+              </div>
+
+              {/* Stage 3: optional on-device local vision model (explicit consent, device checks, no cloud fallback) */}
+              <div
+                data-testid="optional-vision-model-card"
+                className="bg-slate-800/60 border border-indigo-500/30 rounded-xl p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0">
+                      <Eye className="w-4.5 h-4.5 text-indigo-300" />
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-white text-sm flex flex-wrap items-center gap-2">
+                        {en ? "Optional Local Vision Model (MobileNet V2)" : "نموذج الرؤية المحلي الاختياري (MobileNet V2)"}
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                          {en ? "Optional · Stage 3" : "اختياري · المرحلة 3"}
+                        </span>
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-1">
+                        {en
+                          ? "Adds on-device image labels to footage analysis. Runs fully offline in a worker with the bundled WASM runtime — no cloud, no API keys, no fallback. Without consent or with a missing model, analysis reports it as unavailable and invents nothing."
+                          : "يضيف تسميات بصرية على الجهاز إلى تحليل اللقطات. يعمل أوفلاين بالكامل داخل عامل (Worker) مع محرك WASM المضمّن — بدون سحابة أو مفاتيح API أو بديل خارجي. بدون موافقة أو عند غياب النموذج يُبلّغ التحليل أنه غير متاح ولا يختلق شيئاً."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {visionStatus?.installed && visionStatus?.verified ? (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                        <Check className="w-2.5 h-2.5" />
+                        {en ? "Installed & verified" : "مثبّت ومُتحقق منه"}
+                      </span>
+                    ) : visionStatus?.installed ? (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        {en ? "Needs verification" : "يحتاج تحققاً"}
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-700/70 text-slate-300 border border-slate-600/60">
+                        {en ? "Not installed" : "غير مثبّت"}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                  <span className="bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
+                    {Math.round((LOCAL_VISION_MODEL.sizeBytes / (1024 * 1024)) * 10) / 10} MB
+                  </span>
+                  <span className="bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
+                    {en ? "Min RAM" : "أقل ذاكرة"}: {LOCAL_VISION_MODEL.minRamMB} MB
+                  </span>
+                  <span className="bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
+                    {en ? "Min free storage" : "أقل مساحة حرة"}: {LOCAL_VISION_MODEL.minFreeStorageMB} MB
+                  </span>
+                  <span className="bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
+                    {LOCAL_VISION_MODEL.license} · SHA-256
+                  </span>
+                </div>
+
+                <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="vision-consent-checkbox"
+                    checked={visionConsent}
+                    onChange={(e) => handleVisionConsentChange(e.target.checked)}
+                    className="mt-0.5 accent-indigo-500"
+                  />
+                  <span>
+                    {en
+                      ? "I explicitly consent to downloading this optional model (about 13.6 MB) from its official source to this device and running it locally. Nothing is uploaded."
+                      : "أوافق صراحةً على تنزيل هذا النموذج الاختياري (حوالي 13.6 MB) من مصدره الرسمي إلى هذا الجهاز وتشغيله محلياً. لا يتم رفع أي شيء."}
+                  </span>
+                </label>
+
+                {visionDevice && (
+                  <div
+                    data-testid="vision-device-status"
+                    className={`text-[11px] rounded-lg px-3 py-2 border flex flex-wrap items-center gap-x-2 gap-y-1 ${
+                      visionDevice.eligible
+                        ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
+                        : "bg-rose-500/10 text-rose-300 border-rose-500/30"
+                    }`}
+                  >
+                    <span className="font-semibold">
+                      {visionDevice.eligible
+                        ? en
+                          ? "Device check passed"
+                          : "فحص الجهاز ناجح"
+                        : en
+                          ? "Device check blocked the download"
+                          : "فحص الجهاز منع التنزيل"}
+                    </span>
+                    <span>
+                      {en ? "RAM" : "الذاكرة"}:{" "}
+                      {visionDevice.memoryKnown && visionDevice.memoryMB !== null
+                        ? `${visionDevice.memoryMB} MB`
+                        : en
+                          ? "unknown"
+                          : "غير معروفة"}
+                    </span>
+                    <span>
+                      {en ? "Free storage" : "المساحة الحرة"}:{" "}
+                      {visionDevice.storageKnown && visionDevice.freeStorageMB !== null
+                        ? `${visionDevice.freeStorageMB} MB`
+                        : en
+                          ? "unknown"
+                          : "غير معروفة"}
+                    </span>
+                    {visionDevice.reasons.includes("low_memory") && (
+                      <span className="font-semibold">
+                        {en
+                          ? `Insufficient memory (needs ${visionDevice.requiredMemoryMB} MB)`
+                          : `الذاكرة غير كافية (المطلوب ${visionDevice.requiredMemoryMB} MB)`}
+                      </span>
+                    )}
+                    {visionDevice.reasons.includes("low_storage") && (
+                      <span className="font-semibold">
+                        {en
+                          ? `Insufficient free storage (needs ${visionDevice.requiredStorageMB} MB)`
+                          : `المساحة الحرة غير كافية (المطلوب ${visionDevice.requiredStorageMB} MB)`}
+                      </span>
+                    )}
+                    {visionDevice.reasons.includes("no_wasm") && (
+                      <span className="font-semibold">
+                        {en ? "WebAssembly is not available on this device" : "WebAssembly غير متاح على هذا الجهاز"}
+                      </span>
+                    )}
+                    {(visionDevice.reasons.includes("unknown_memory") ||
+                      visionDevice.reasons.includes("unknown_storage")) &&
+                      visionDevice.eligible && (
+                        <span className="text-amber-300">
+                          {en
+                            ? "Memory or storage could not be measured; the download will still verify size and checksum."
+                            : "تعذّر قياس الذاكرة أو المساحة؛ سيتم رغم ذلك التحقق من الحجم والبصمة."}
+                        </span>
+                      )}
+                  </div>
+                )}
+
+                {visionProgress && (
+                  <div className="space-y-1.5 bg-slate-900/80 p-2.5 rounded-lg border border-slate-700">
+                    <div className="flex justify-between text-xs text-slate-300">
+                      <span className="capitalize">
+                        {visionProgress.stage === "downloading"
+                          ? en
+                            ? "Downloading"
+                            : "جاري التنزيل"
+                          : visionProgress.stage === "verifying"
+                            ? en
+                              ? "Verifying SHA-256"
+                              : "التحقق من البصمة"
+                            : visionProgress.stage === "installing"
+                              ? en
+                                ? "Installing locally"
+                                : "التثبيت محلياً"
+                              : en
+                                ? "Installed"
+                                : "تم التثبيت"}
+                      </span>
+                      <span className="font-semibold">{visionProgress.percent}%</span>
+                    </div>
+                    <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                      <div
+                        className="bg-indigo-500 h-full transition-all duration-200"
+                        style={{ width: `${visionProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {visionError && (
+                  <div
+                    data-testid="vision-error"
+                    className="p-2 rounded text-xs bg-rose-500/10 text-rose-300 border border-rose-500/30 flex items-center gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{visionError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-700/50">
+                  {visionStatus?.installed ? (
+                    <>
+                      <button
+                        data-testid="vision-remove-button"
+                        onClick={() => void handleVisionRemove()}
+                        disabled={visionBusy}
+                        className="py-1.5 px-3 bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {en ? "Remove from device" : "حذف من الجهاز"}
+                      </button>
+                      {!visionStatus.verified && (
+                        <span className="text-[11px] text-amber-300">
+                          {en
+                            ? "Stored file failed verification and will not be used. Remove and re-download it."
+                            : "الملف المخزّن لم يجتز التحقق ولن يُستخدم. احذفه وأعد تنزيله."}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      data-testid="vision-download-button"
+                      onClick={() => void handleVisionDownload()}
+                      disabled={visionBusy || !visionConsent || !(visionDevice?.eligible ?? false)}
+                      className="py-1.5 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {visionConsent && (visionDevice?.eligible ?? false) ? (
+                        <Download className="w-3.5 h-3.5" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5" />
+                      )}
+                      {visionBusy
+                        ? en
+                          ? "Working..."
+                          : "جاري العمل..."
+                        : !visionConsent
+                          ? en
+                            ? "Consent required"
+                            : "الموافقة مطلوبة"
+                          : !(visionDevice?.eligible ?? false)
+                            ? en
+                              ? "Device check required"
+                              : "فحص الجهاز مطلوب"
+                            : en
+                              ? "Download & verify locally"
+                              : "تنزيل والتحقق محلياً"}
+                    </button>
+                  )}
+                  <span className="text-[11px] text-slate-400">
+                    {en
+                      ? "Stored only on this device. Delete it anytime."
+                      : "يُخزّن على هذا الجهاز فقط. يمكنك حذفه في أي وقت."}
+                  </span>
                 </div>
               </div>
 

@@ -120,6 +120,10 @@ export class AudioWorkerManager {
       this.worker.terminate();
       this.worker = null;
     }
+    const err = new DOMException("Audio worker terminated", "AbortError");
+    for (const pending of this.pendingRequests.values()) {
+      pending.reject(err);
+    }
     this.pendingRequests.clear();
   }
 }

@@ -317,11 +317,27 @@ export class AudioSourceResolver {
 
   /**
    * Prepares a ready-to-process audio payload from a ResolvedAudioSource.
-   * If the source is a video file, it extracts the internal audio track into a pristine WAV blob.
+   * Full tracks, videos and untrimmed clips are passed through directly: the
+   * local DSP engines decode them with AudioContext, so re-encoding the whole
+   * source to WAV here would only cause a redundant decode/encode/decode
+   * round-trip. Only a trimmed clip-video range is extracted into WAV.
    */
   public async prepareAudioForProcessing(
     source: ResolvedAudioSource
-  ): Promise<{ audioBlob: Blob; audioUrl: string; duration: number; cleanup: () => void }> {
+  ): Promise<{ audioBlob: Blob | null; audioUrl: string; duration: number; cleanup: () => void }> {
+    const needsTrim =
+      source.type === "clip-video-audio" &&
+      source.clipIn !== undefined &&
+      source.clipOut !== undefined;
+    if (!needsTrim) {
+      return {
+        audioBlob: null,
+        audioUrl: source.url,
+        duration: source.duration || 0,
+        cleanup: () => {},
+      };
+    }
+
     let audioBuffer: AudioBuffer;
     try {
       audioBuffer = await this.extractAudioBuffer(source.url);
@@ -333,9 +349,9 @@ export class AudioSourceResolver {
       throw new Error("الملف المحدد لا يحتوي على أي بيانات صوتية صالحة للمعالجة.");
     }
 
-    // If it's a clip with in/out range, extract only that portion
+    // Extract only the clip's in/out range
     let finalBuffer = audioBuffer;
-    if (source.type === "clip-video-audio" && source.clipIn !== undefined && source.clipOut !== undefined) {
+    {
       const sampleRate = audioBuffer.sampleRate;
       const startSample = Math.max(0, Math.floor(source.clipIn * sampleRate));
       const endSample = Math.min(audioBuffer.length, Math.floor(source.clipOut * sampleRate));

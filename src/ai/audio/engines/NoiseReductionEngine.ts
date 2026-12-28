@@ -60,6 +60,18 @@ export function calculateNoiseFloorReductionDb(
   sampleRate: number
 ): number {
   const beforeQuietDb = calculateQuietestWindowsRmsDb(originalCh0, sampleRate, 50, 0.1);
+  return calculateNoiseFloorReductionFromBeforeDb(beforeQuietDb, processedCh0, sampleRate);
+}
+
+/**
+ * Same reduction measurement when the original channel's quiet-floor dB was
+ * measured earlier (before its buffer was transferred to the worker).
+ */
+export function calculateNoiseFloorReductionFromBeforeDb(
+  beforeQuietDb: number,
+  processedCh0: Float32Array,
+  sampleRate: number
+): number {
   const afterQuietDb = calculateQuietestWindowsRmsDb(processedCh0, sampleRate, 50, 0.1);
   const noiseFloorReductionDb = beforeQuietDb - afterQuietDb;
   if (!Number.isFinite(noiseFloorReductionDb) || noiseFloorReductionDb < 0.5) {
@@ -124,6 +136,12 @@ export class NoiseReductionEngine {
       }
 
       const statsBefore = calculateAudioStats(audioBuffer.getChannelData(0));
+      const beforeQuietDb = calculateQuietestWindowsRmsDb(
+        audioBuffer.getChannelData(0),
+        sampleRate,
+        50,
+        0.1
+      );
 
       this.jobManager.updateProgress(
         job.id,
@@ -132,13 +150,15 @@ export class NoiseReductionEngine {
         `تحليل الطيف الصوتي وبناء بصمة الضوضاء (RMS: ${statsBefore.rmsDbfs.toFixed(1)} dBFS)...`
       );
 
+      // Transfer decoded channel buffers directly (zero-copy). The original
+      // floor metric was captured above because these buffers detach on transfer.
       const rawChannels: Float32Array[] = [];
       const transferableBuffers: ArrayBuffer[] = [];
 
       for (let ch = 0; ch < numChannels; ch++) {
-        const channelClone = new Float32Array(audioBuffer.getChannelData(ch));
-        rawChannels.push(channelClone);
-        transferableBuffers.push(channelClone.buffer);
+        const channelData = audioBuffer.getChannelData(ch);
+        rawChannels.push(channelData);
+        transferableBuffers.push(channelData.buffer as ArrayBuffer);
       }
 
       this.jobManager.updateProgress(
@@ -181,13 +201,12 @@ export class NoiseReductionEngine {
         throw new Error("Noise reduction worker returned empty audio channels");
       }
 
-      const originalCh0 = audioBuffer.getChannelData(0);
       const processedCh0 = workerResult.channels[0];
 
       this.jobManager.updateProgress(job.id, 85, "ENCODE", "ترميز المقطع الصوتي المنقى بصيغة WAV بدون فقدان...");
 
-      const noiseFloorReductionDb = calculateNoiseFloorReductionDb(
-        originalCh0,
+      const noiseFloorReductionDb = calculateNoiseFloorReductionFromBeforeDb(
+        beforeQuietDb,
         processedCh0,
         sampleRate
       );

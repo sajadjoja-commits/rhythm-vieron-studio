@@ -27,6 +27,13 @@ export class VideoAudioExtractError extends Error {
   }
 }
 
+export interface ExtractVideoAudioOptions {
+  /** Optional encoding progress callback (0-100). */
+  onProgress?: (progress: number) => void;
+  /** Samples processed per main-thread chunk while encoding the WAV. */
+  chunkSize?: number;
+}
+
 /**
  * Decode the audio track from any supported video source and return a mono
  * 16-bit WAV File. Throws a VideoAudioExtractError with an honest reason when
@@ -34,7 +41,8 @@ export class VideoAudioExtractError extends Error {
  */
 export async function extractVideoAudioFile(
   videoSource: MediaInput,
-  name = "video-audio.wav"
+  name = "video-audio.wav",
+  options: ExtractVideoAudioOptions = {}
 ): Promise<File> {
   let arrayBuffer: ArrayBuffer;
   try {
@@ -94,22 +102,14 @@ export async function extractVideoAudioFile(
     throw new VideoAudioExtractError("no_audio", "This video has no audio track.");
   }
 
-  const blob = audioBufferToWavBlob(buffer);
+  const blob = await audioBufferToWavBlobAsync(buffer, options.onProgress, options.chunkSize);
   if (blob.size <= 44) {
     throw new VideoAudioExtractError("no_audio", "This video has no audio track.");
   }
   return new File([blob], name, { type: "audio/wav" });
 }
 
-/** Convert an AudioBuffer to a mono 16-bit PCM WAV Blob using typed arrays. */
-export function audioBufferToWavBlob(buf: AudioBuffer): Blob {
-  const sr = buf.sampleRate;
-  const len = buf.length;
-  const numCh = Math.max(1, buf.numberOfChannels);
-  const bytesPerSample = 2;
-  const dataSize = len * bytesPerSample;
-  const ab = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(ab);
+function writeMono16WavHeader(view: DataView, sampleRate: number, dataSize: number): void {
   const writeStr = (off: number, s: string) => {
     for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
   };
@@ -120,12 +120,23 @@ export function audioBufferToWavBlob(buf: AudioBuffer): Blob {
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, 1, true);
-  view.setUint32(24, sr, true);
-  view.setUint32(28, sr * bytesPerSample, true);
-  view.setUint16(32, bytesPerSample, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   writeStr(36, "data");
   view.setUint32(40, dataSize, true);
+}
+
+/** Convert an AudioBuffer to a mono 16-bit PCM WAV Blob using typed arrays. */
+export function audioBufferToWavBlob(buf: AudioBuffer): Blob {
+  const sr = buf.sampleRate;
+  const len = buf.length;
+  const numCh = Math.max(1, buf.numberOfChannels);
+  const dataSize = len * 2;
+  const ab = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(ab);
+  writeMono16WavHeader(view, sr, dataSize);
 
   const pcm = new Int16Array(ab, 44, len);
   if (numCh === 1) {
@@ -146,6 +157,59 @@ export function audioBufferToWavBlob(buf: AudioBuffer): Blob {
       pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
   }
+
+  return new Blob([ab], { type: "audio/wav" });
+}
+
+/**
+ * Chunked, yielding variant of `audioBufferToWavBlob`. The PCM conversion is
+ * identical, but it yields to the event loop between chunks so long videos
+ * (minutes of 48 kHz audio) do not freeze the UI while encoding.
+ */
+export async function audioBufferToWavBlobAsync(
+  buf: AudioBuffer,
+  onProgress?: (progress: number) => void,
+  chunkSize: number = 131072
+): Promise<Blob> {
+  const sr = buf.sampleRate;
+  const len = buf.length;
+  const numCh = Math.max(1, buf.numberOfChannels);
+  const dataSize = len * 2;
+  const ab = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(ab);
+  writeMono16WavHeader(view, sr, dataSize);
+
+  const pcm = new Int16Array(ab, 44, len);
+  const step = Math.max(1024, Math.floor(chunkSize));
+  const data = buf.getChannelData(0);
+  const otherChannels: Float32Array[] = [];
+  for (let c = 1; c < numCh; c++) otherChannels.push(buf.getChannelData(c));
+
+  let start = 0;
+  while (start < len) {
+    const end = Math.min(len, start + step);
+    if (numCh === 1) {
+      for (let i = start; i < end; i++) {
+        const s = data[i] < -1 ? -1 : data[i] > 1 ? 1 : data[i];
+        pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+    } else {
+      const inv = 1 / numCh;
+      for (let i = start; i < end; i++) {
+        let sum = data[i];
+        for (let c = 0; c < otherChannels.length; c++) sum += otherChannels[c][i];
+        let s = sum * inv;
+        s = s < -1 ? -1 : s > 1 ? 1 : s;
+        pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+    }
+    start = end;
+    onProgress?.(len > 0 ? Math.round((start / len) * 100) : 100);
+    if (start < len) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  onProgress?.(100);
 
   return new Blob([ab], { type: "audio/wav" });
 }

@@ -271,8 +271,16 @@ export class AudioEnhancementPlugin extends BasePlugin {
 
     const stems: AudioStems = {};
 
+    const stemsCount = (payload as any).stemsCount === 4 ? 4 : 2;
+
     if (isLocal) {
-      const outputAudio = await this.applyLocalStemSeparationDSP(payload.audioBase64OrUrl, mode, stems, options);
+      const outputAudio = await this.applyLocalStemSeparationDSP(
+        payload.audioBase64OrUrl,
+        mode,
+        stems,
+        options,
+        stemsCount
+      );
       return {
         enhancedAudioUrlOrBase64: outputAudio,
         processedAudioUrlOrBase64: outputAudio,
@@ -406,17 +414,34 @@ export class AudioEnhancementPlugin extends BasePlugin {
     audioBase64OrUrl: string,
     mode: string,
     outStems: AudioStems,
-    options?: AIJobOptions
+    options?: AIJobOptions,
+    stemsCount: 2 | 4 = 2
   ): Promise<string> {
     const blob = await resolveAudioSourceToBlob(audioBase64OrUrl);
 
-    const sepResult = await audioAIEngine.isolateVocals(blob, options as unknown as AudioAIJobOptions);
+    const sepResult = await audioAIEngine.isolateVocals(blob, {
+      ...(options as unknown as AudioAIJobOptions),
+      stemsCount,
+    });
 
     const vocalsDataUrl = await blobToDataUrl(sepResult.vocals.blob);
     const instDataUrl = await blobToDataUrl(sepResult.instrumental.blob);
 
     outStems.vocals = vocalsDataUrl;
     outStems.instrumental = instDataUrl;
+
+    // 4-stem mode: expose the approximate additional stems for preview/apply.
+    if (stemsCount === 4 && sepResult.additionalStems) {
+      if (sepResult.additionalStems.drums?.blob) {
+        outStems.drums = await blobToDataUrl(sepResult.additionalStems.drums.blob);
+      }
+      if (sepResult.additionalStems.bass?.blob) {
+        outStems.bass = await blobToDataUrl(sepResult.additionalStems.bass.blob);
+      }
+      if (sepResult.additionalStems.other?.blob) {
+        outStems.other = await blobToDataUrl(sepResult.additionalStems.other.blob);
+      }
+    }
 
     const normalizedMode = mode.toLowerCase();
     if (

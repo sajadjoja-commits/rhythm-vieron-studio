@@ -128,6 +128,7 @@ object CapabilityReporter {
             // Signed APK update through the system installer. This is not a
             // silent web-bundle swap: the user still confirms the install.
             .put("apkUpdater", PLUGINS.contains("VireonUpdate"))
+            .put("notifications", true)
             .put("bundleOta", false)
 
         return JSONObject()

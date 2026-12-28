@@ -31,6 +31,7 @@ describe("Self-hosted APK updater", () => {
   it("declares the install permission and a FileProvider that can hand out the APK", () => {
     const manifest = read("android/app/src/main/AndroidManifest.xml");
     expect(manifest).toContain("android.permission.REQUEST_INSTALL_PACKAGES");
+    expect(manifest).toContain("android.permission.POST_NOTIFICATIONS");
     expect(manifest).toContain("androidx.core.content.FileProvider");
     expect(manifest).toContain("${applicationId}.fileprovider");
     expect(read("android/app/src/main/res/xml/file_paths.xml")).toContain("cache-path");
@@ -46,12 +47,48 @@ describe("Self-hosted APK updater", () => {
     expect(manager).toContain("FileProvider.getUriForFile");
   });
 
-  it("routes VireonUpdate through the shared bridge", () => {
+  it("posts local update notifications through a dedicated Android channel", () => {
+    const manager = read("android/app/src/main/java/com/vireon/ai/ApkUpdateManager.kt");
+    expect(manager).toContain("NotificationChannel(");
+    expect(manager).toContain("vireon_updates");
+    expect(manager).toContain("POST_NOTIFICATIONS");
+    expect(manager).toContain("fun notify(args: JSONObject)");
+    expect(manager).toContain("manager.notify(tag,");
+    expect(manager).toContain('put("shown", true)');
+    expect(manager).toContain('put("shown", false).put("needsPermission", true)');
+  });
+
+  it("routes VireonUpdate and notification permission through the shared bridge", () => {
     const bridge = read("android/app/src/main/java/com/vireon/ai/VireonBridge.kt");
     expect(bridge).toContain('"VireonUpdate" -> handleUpdate(method, args, operationId)');
     expect(bridge).toContain("updates.download(args, operationId)");
+    expect(bridge).toContain('"notify" -> updates.notify(args)');
+    expect(bridge).toContain('"requestNotificationPermission" ->');
+    expect(bridge).toContain("POST_NOTIFICATIONS");
     const caps = read("android/app/src/main/java/com/vireon/ai/BridgeProtocol.kt");
     expect(caps).toContain('"VireonUpdate"');
     expect(caps).toContain('.put("apkUpdater"');
+    expect(caps).toContain('.put("notifications"');
+  });
+
+  it("publishes signed main/tag builds as releases with the APK and manifest", () => {
+    const workflow = read(".github/workflows/build-apk.yml");
+    expect(workflow).toContain("contents: write");
+    expect(workflow).toContain("VIERON_KEYSTORE_BASE64");
+    expect(workflow).toContain("node scripts/build-mobile.cjs --release");
+    expect(workflow).toContain("node scripts/publish-update.cjs");
+    expect(workflow).toContain('--out artifacts/vieron-update.json');
+    expect(workflow).toContain('ASSET="VIERON-$VERSION.apk"');
+    expect(workflow).toContain("gh release create \"$TAG\" \"$ASSET\" artifacts/vieron-update.json");
+    expect(workflow).toContain("gh release upload \"$TAG\" \"$ASSET\" artifacts/vieron-update.json --clobber");
+    expect(workflow).toContain("steps.signing.outputs.signed == 'true'");
+    expect(workflow).toContain("--latest");
+  });
+
+  it("writes the manifest to a cross-platform path shared with the release workflow", () => {
+    const script = read("scripts/publish-update.cjs");
+    expect(script).toContain('arg("out", "artifacts/vieron-update.json")');
+    expect(script).not.toContain("D:\\VIERON-APK");
+    expect(script).toContain("path.resolve(mirrorPath) !== path.resolve(outPath)");
   });
 });

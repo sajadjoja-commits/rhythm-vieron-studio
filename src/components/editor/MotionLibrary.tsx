@@ -7,7 +7,11 @@ import { useMedia } from "@/context/MediaContext";
 import { getLang } from "@/lib/i18n";
 import { MOTION_PRESETS, type MotionCategory } from "@/lib/motionGraphics";
 import { READY_MOTION_ASSETS, type ReadyMotionCategory } from "@/lib/motionAssets";
-import { analyzeTimelineEnergy, directMotion, type DirectorStyle } from "@/lib/motionDirector";
+import { directMotion, type DirectorStyle } from "@/lib/motionDirector";
+import { analyzeDirectorVideo } from "@/services/agent/videoUnderstanding";
+import { parseMotionPresetHints, parseMotionStyleHint } from "@/services/agent/brief";
+import { normalizeArabic } from "@/services/agent/text";
+import type { DirectorUnderstanding } from "@/services/agent/types";
 import MotionGraphicCanvas from "./MotionGraphicCanvas";
 import { toast } from "sonner";
 
@@ -29,19 +33,67 @@ export default function MotionLibrary({ currentTime, selectedId, onSelect }: { c
   const generate = async () => {
     if (!script.trim() || !totalDuration || !clips.length || abortRef.current) return;
     const controller = new AbortController();
-    abortRef.current = controller; setProgress(0);
+    abortRef.current = controller;
+    setProgress(0);
     try {
-      const timeline = clips.map(c => {
-        const m = media.find(item => item.id === c.mediaId);
-        if (!m) throw new Error("Missing source");
-        return { url: c.useProcessed !== false ? c.processedUrl || m.processedUrl || m.url : c.originalUrl || m.originalUrl || m.url, type: m.type, in: c.in, out: c.out, speed: c.speed };
-      });
-      const energy = await analyzeTimelineEnergy(timeline, controller.signal, p => setProgress(Math.round(p * 90)));
+      const normalizedScript = normalizeArabic(script);
+      const styleHint = parseMotionStyleHint(normalizedScript);
+      const presetHints = parseMotionPresetHints(normalizedScript);
+      const resolvedStyle: DirectorStyle = style !== "auto" ? style : styleHint;
+      const referencedVideo = clips.some(
+        (c) => media.find((item) => item.id === c.mediaId)?.type === "video"
+      );
+      let understanding: DirectorUnderstanding;
+      try {
+        understanding = await analyzeDirectorVideo(media, clips, controller.signal, (p) =>
+          setProgress(Math.round(Math.min(1, Math.max(0, p)) * 90))
+        );
+      } catch (error) {
+        if ((error as Error)?.name === "AbortError" || controller.signal.aborted) return;
+        understanding = {
+          analyzed: false,
+          sampleCount: 0,
+          sourceCount: 0,
+          energyPoints: [],
+          reason: "failed",
+        };
+      }
       if (controller.signal.aborted) return;
-      const items = directMotion({ script, duration: totalDuration, energy, style, idPrefix: `director-${Date.now()}` });
+      const analyzed = Boolean(understanding.analyzed);
+      if (!analyzed && referencedVideo && understanding.reason !== "no_video") {
+        toast.error(
+          en
+            ? "Footage analysis failed; your layers were kept. You can add motion manually."
+            : "تعذر تحليل الفيديو؛ طبقاتك بقيت محفوظة وتكدر تضيف الحركات يدوياً."
+        );
+        return;
+      }
+      const energy = analyzed ? understanding.energyPoints.map((p) => ({ ...p })) : [];
+      const items = directMotion({
+        script,
+        duration: totalDuration,
+        energy,
+        style: resolvedStyle,
+        faces: analyzed ? understanding.faces : undefined,
+        presetHints,
+        hookTime: analyzed ? understanding.hookTime : undefined,
+        idPrefix: `director-${Date.now()}`,
+      });
       setOverlays(prev => [...prev.filter(o => !o.id.startsWith("director-")), ...items]);
       if (items[0]) onSelect(items[0].id);
-      toast.success(en ? `Created ${items.length} motion layers` : `تم إنشاء ${items.length} طبقة موشن`);
+      if (analyzed) {
+        toast.success(
+          en
+            ? `Analysed ${understanding.sampleCount} frames and created ${items.length} motion layers`
+            : `حلّلت ${understanding.sampleCount} إطارًا وأنشأت ${items.length} طبقة موشن`
+        );
+      } else {
+        toast.message(
+          en
+            ? `Created ${items.length} motion layers from your text only — no video frames were analysed.`
+            : `أنشأت ${items.length} طبقة موشن من النص فقط — لم تُحلَّل إطارات فيديو.`
+        );
+      }
     } catch (error) {
       if (!controller.signal.aborted) toast.error(en ? "Video analysis failed. No layers were replaced; you can add effects manually." : "تعذر تحليل الفيديو؛ طبقاتك بقيت محفوظة وتكدر تضيف الحركات يدوياً.");
     } finally { abortRef.current = null; setProgress(null); }

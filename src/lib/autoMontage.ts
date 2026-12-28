@@ -82,6 +82,16 @@ export interface Segment {
   colorfulness: number;
   containsTransition: boolean;
   overallQuality: number;
+  /** Strongest measured scene-cut score in the segment (0..1), when analysed. */
+  sceneCutScore?: number;
+  /** Average measured camera-shake score in the segment (0..1), when analysed. */
+  shakeScore?: number;
+  /** Share of measured near-duplicate frames in the segment (0..1), when analysed. */
+  frozenRatio?: number;
+  /** Share of measured black frames in the segment (0..1), when analysed. */
+  blackRatio?: number;
+  /** Share of measured over-exposed frames in the segment (0..1), when analysed. */
+  overexposedRatio?: number;
 }
 
 // Bounded LRU Cache for analyzed segments and lightweight interest scan curves to prevent Android memory growth & re-analysis
@@ -609,6 +619,15 @@ async function analyzeVideoAdvanced(
                 colorfulness: wr.colorfulness,
                 containsTransition: wr.containsTransition,
                 overallQuality: combinedQuality,
+                // Stage-1 measurements stay optional and only carried when the
+                // worker actually returned finite numbers.
+                ...(Number.isFinite(wr.sceneCutScore) ? { sceneCutScore: wr.sceneCutScore } : {}),
+                ...(Number.isFinite(wr.shakeScore) ? { shakeScore: wr.shakeScore } : {}),
+                ...(Number.isFinite(wr.frozenRatio) ? { frozenRatio: wr.frozenRatio } : {}),
+                ...(Number.isFinite(wr.blackRatio) ? { blackRatio: wr.blackRatio } : {}),
+                ...(Number.isFinite(wr.overexposedRatio)
+                  ? { overexposedRatio: wr.overexposedRatio }
+                  : {}),
               };
             });
 
@@ -1063,6 +1082,28 @@ export function computeSegmentScore(
     : 1.0;
   const fallbackPen = seg.fallback ? 0.15 : 1.0;
 
+  // Stage-1 measured quality penalties. When a field is absent or not finite
+  // every factor is exactly 1.0, preserving the historical score formula for
+  // fixtures that only carry the legacy fields.
+  const finite01 = (value: number | undefined): number | undefined =>
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.min(1, Math.max(0, value))
+      : undefined;
+  const frozen = finite01(seg.frozenRatio);
+  const black = finite01(seg.blackRatio);
+  const overexposed = finite01(seg.overexposedRatio);
+  const shake = finite01(seg.shakeScore);
+  const sceneCut = finite01(seg.sceneCutScore);
+  const frozenPen = frozen !== undefined ? 1 - 0.55 * frozen : 1.0;
+  const blackPen = black !== undefined ? 1 - 0.85 * black : 1.0;
+  const overexposedPen =
+    overexposed !== undefined ? 1 - 0.45 * overexposed : 1.0;
+  const shakePen = shake !== undefined ? 1 - 0.35 * shake : 1.0;
+  const cutBonus =
+    sceneCut !== undefined && sceneCut >= 0.42 ? 1 + 0.08 * sceneCut : 1.0;
+  const measuredQualityPen =
+    frozenPen * blackPen * overexposedPen * shakePen * cutBonus;
+
   let defaultBaseScore = 0;
   if (hasFaces) {
     // Rebalanced with audioEnergy at 0.10 (sum = 0.31 + 0.22 + 0.16 + 0.11 + 0.10 + 0.05 + 0.05 = 1.00)
@@ -1109,7 +1150,7 @@ export function computeSegmentScore(
     baseScore = 0.5 * defaultBaseScore + 0.5 * weightedPart;
   }
 
-  return baseScore * blurPen * expoQual * transitionPen * fallbackPen;
+  return baseScore * blurPen * expoQual * transitionPen * fallbackPen * measuredQualityPen;
 }
 
 /**

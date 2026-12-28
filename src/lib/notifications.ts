@@ -65,7 +65,20 @@ export function addDynamicNotification(notification: AppNotification) {
     const raw = localStorage.getItem(DYNAMIC_KEY);
     const dynamic = raw ? (JSON.parse(raw) as AppNotification[]) : [];
     const filteredDynamic = dynamic.filter((n) => n.id !== notification.id);
-    localStorage.setItem(DYNAMIC_KEY, JSON.stringify([notification, ...filteredDynamic]));
+    localStorage.setItem(DYNAMIC_KEY, JSON.stringify([notification, ...filteredDynamic].slice(0, 40)));
+    window.dispatchEvent(new Event("vireon_notifications_updated"));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function removeDynamicNotification(id: string) {
+  try {
+    const raw = localStorage.getItem(DYNAMIC_KEY);
+    const dynamic = raw ? (JSON.parse(raw) as AppNotification[]) : [];
+    const next = dynamic.filter((n) => n.id !== id);
+    if (next.length === dynamic.length) return;
+    localStorage.setItem(DYNAMIC_KEY, JSON.stringify(next));
     window.dispatchEvent(new Event("vireon_notifications_updated"));
   } catch {
     /* ignore */

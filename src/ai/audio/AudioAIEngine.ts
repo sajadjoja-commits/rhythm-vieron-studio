@@ -46,7 +46,7 @@ export class AudioAIEngine {
   ): Promise<StemSeparationResult> {
     return this.stemSeparator.separateStems(source, {
       ...options,
-      stemsCount: 2,
+      stemsCount: options?.stemsCount === 4 ? 4 : 2,
     });
   }
 

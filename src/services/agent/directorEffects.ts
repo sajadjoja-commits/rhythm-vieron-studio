@@ -13,6 +13,14 @@ import type { Clip, FilterItem, Keyframe, OverlayItem } from "@/context/MediaCon
 import { clipTimelineLen } from "@/core/media/timeline";
 import { getMotionPreset } from "@/lib/motionGraphics";
 import { directMotion, type DirectorStyle, type EnergyPoint } from "@/lib/motionDirector";
+import {
+  facesNearTime,
+  isUsableFootageMoment,
+  pickFaceSafePosition,
+  scoreFootageMoment,
+  SHAPE_OVERLAY_BOX,
+  TEXT_OVERLAY_BOX,
+} from "@/lib/motionPlacement";
 import type { AgentStyle, AgentZoomDirection, DirectorUnderstanding } from "./types";
 
 export interface DirectorPalette {
@@ -77,7 +85,11 @@ export function selectShapePresetPool(wantShapes: boolean, wantLines: boolean): 
   return pool.filter((id) => Boolean(getMotionPreset(id)));
 }
 
-export function selectMotionPresetPool(style: AgentStyle, avgMotion?: number): string[] {
+export function selectMotionPresetPool(
+  style: AgentStyle,
+  avgMotion?: number,
+  presetHints?: readonly string[]
+): string[] {
   const energetic =
     style === "energetic" ||
     style === "gaming" ||
@@ -85,12 +97,15 @@ export function selectMotionPresetPool(style: AgentStyle, avgMotion?: number): s
     style === "product" ||
     (avgMotion !== undefined && avgMotion > 0.45);
   const calm = style === "cinematic" || style === "luxury" || style === "retro" || style === "podcast";
-  const pool = energetic
+  const base = energetic
     ? ["burst-lines", "tunnel-3d", "st-boom", "orbit-sphere", "spin-ring"]
     : calm
       ? ["orbit-sphere", "cube-3d", "pulse-circle", "spin-ring", "st-sparkle"]
       : ["pulse-circle", "cube-3d", "spin-ring", "orbit-sphere", "wave-dots"];
-  return pool.filter((id) => Boolean(getMotionPreset(id)));
+  // Explicit preset hints come first, but only if the shared canvas engine
+  // really defines them. Unknown ids are rejected rather than guessed.
+  const hinted = (presetHints ?? []).filter((id) => Boolean(getMotionPreset(id)));
+  return Array.from(new Set([...hinted, ...base])).filter((id) => Boolean(getMotionPreset(id)));
 }
 
 export function overlayCountForDuration(duration: number, max = 6, divisor = 6): number {
@@ -112,13 +127,96 @@ function findEnergyPeaks(understanding: DirectorUnderstanding | undefined): Arra
   return peaks.sort((a, b) => b.motion - a.motion);
 }
 
-/** Pick placement times from measured motion peaks, falling back to even slots. */
+function nearestUsablePoint<T extends { time: number }>(
+  points: T[],
+  time: number
+): T | undefined {
+  let best: T | undefined;
+  let bestDist = Infinity;
+  for (const p of points) {
+    const d = Math.abs(p.time - time);
+    if (d < bestDist) {
+      bestDist = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/**
+ * Pick placement times from measured scene cuts, hook moment and motion peaks,
+ * skipping measured black / frozen / overexposed / shaky moments. When no
+ * measurements are available it falls back to evenly spaced slots; when
+ * measurements exist but every measured moment is unusable it returns none
+ * instead of placing overlays on bad footage.
+ */
 export function pickOverlayTimes(
   duration: number,
   count: number,
   understanding?: DirectorUnderstanding
 ): number[] {
-  if (duration <= 0 || count <= 0) return [];
+  if (!Number.isFinite(duration) || duration <= 0 || count <= 0) return [];
+  const measured = understanding?.analyzed
+    ? (understanding.energyPoints ?? []).filter(
+        (p) => Number.isFinite(p.time) && p.time >= 0 && p.time <= duration
+      )
+    : [];
+  // Analysed footage with no usable measured samples must never fall back to
+  // blind evenly-spaced placement.
+  if (understanding?.analyzed && measured.length === 0) return [];
+  const minGap = Math.max(0.3, duration / (count * 3));
+
+  if (understanding?.analyzed && measured.length > 0) {
+    const usable = measured.filter((p) => isUsableFootageMoment(p));
+    if (usable.length === 0) return [];
+    const cutTimes = new Set<number>();
+    for (const c of understanding.sceneCutTimes ?? []) {
+      if (Number.isFinite(c) && c >= 0 && c <= duration) cutTimes.add(c);
+    }
+    const anchors: { time: number; score: number }[] = [];
+    const seen = new Set<number>();
+    const addAnchor = (time: number, motion: number, cut: boolean) => {
+      const key = Number(time.toFixed(3));
+      if (seen.has(key)) return;
+      seen.add(key);
+      const hook = typeof understanding.hookTime === "number" && Math.abs(time - understanding.hookTime) <= 0.25;
+      anchors.push({ time, score: (cut ? 0.35 : 0) + motion * 0.45 + (hook ? 0.25 : 0) });
+    };
+    // Explicit measured cut times / per-point cuts and the measured hook.
+    for (const p of usable) {
+      const cut = cutTimes.has(p.time) || (p.sceneCutScore ?? 0) >= 0.42;
+      addAnchor(p.time, p.motion, cut);
+    }
+    // Motion peaks among usable points.
+    for (let i = 1; i < usable.length - 1; i++) {
+      const p = usable[i];
+      if (p.motion >= usable[i - 1].motion && p.motion >= usable[i + 1].motion && p.motion > 0.2) {
+        addAnchor(p.time, p.motion, (p.sceneCutScore ?? 0) >= 0.42);
+      }
+    }
+    anchors.sort((a, b) => b.score - a.score || a.time - b.time);
+    const times: number[] = [];
+    for (const anchor of anchors) {
+      if (times.length >= count) break;
+      if (times.some((t) => Math.abs(t - anchor.time) < minGap * 0.5)) continue;
+      times.push(anchor.time);
+    }
+    // Fill remaining slots near usable measured samples, never on a known-bad one.
+    for (let i = 0; times.length < count && i < count * 4; i++) {
+      const slot = (duration * (i + 0.5)) / count;
+      if (times.some((t) => Math.abs(t - slot) < minGap * 0.6)) continue;
+      const near = nearestUsablePoint(usable, slot);
+      const candidate =
+        near && Math.abs(near.time - slot) <= Math.max(0.8, duration / (count * 2))
+          ? near.time
+          : undefined;
+      if (candidate === undefined) continue;
+      if (times.some((t) => Math.abs(t - candidate) < minGap * 0.5)) continue;
+      times.push(candidate);
+    }
+    return times.sort((a, b) => a - b).slice(0, count);
+  }
+
   const peaks = findEnergyPeaks(understanding)
     .filter((p) => p.time >= 0 && p.time <= duration)
     .slice(0, count)
@@ -126,7 +224,6 @@ export function pickOverlayTimes(
   const times = [...peaks].sort((a, b) => a - b);
   for (let i = 0; times.length < count && i < count * 3; i++) {
     const t = (duration * (i + 0.5)) / count;
-    const minGap = Math.max(0.25, duration / (count * 3));
     if (!times.some((x) => Math.abs(x - t) < minGap)) times.push(t);
   }
   return times.sort((a, b) => a - b).slice(0, count);
@@ -206,6 +303,11 @@ export function buildShapeOverlays(options: ShapeOverlayOptions): OverlayItem[] 
     const id = `${idPrefix}-shape-${i}`;
     const accent = i % 2 ? palette.secondary : palette.accent;
     const rotFrom = i % 2 ? 10 : -10;
+    const placement = pickFaceSafePosition(
+      { x: SHAPE_X[i % SHAPE_X.length], y: SHAPE_Y[i % SHAPE_Y.length] },
+      facesNearTime(understanding?.faces, start + len / 2, 0.9),
+      SHAPE_OVERLAY_BOX
+    );
     const overlay: OverlayItem = {
       id,
       url: "",
@@ -214,8 +316,8 @@ export function buildShapeOverlays(options: ShapeOverlayOptions): OverlayItem[] 
       motion: { preset: presetId, accent, color: "#ffffff" },
       start,
       end,
-      x: SHAPE_X[i % SHAPE_X.length],
-      y: SHAPE_Y[i % SHAPE_Y.length],
+      x: placement.x,
+      y: placement.y,
       scale: 0.88 + (i % 3) * 0.14,
       opacity: 1,
       rotation: 0,
@@ -239,27 +341,56 @@ export interface MotionOverlayOptions {
   understanding?: DirectorUnderstanding;
   palette: DirectorPalette;
   style: AgentStyle;
+  /** Explicit motion-graphic style requested in the prompt. */
+  styleHint?: "auto" | "energetic" | "cinematic" | "minimal";
+  /** Valid motion preset ids explicitly requested in the prompt. */
+  presetHints?: readonly string[];
   text?: string;
   withKeyframes?: boolean;
   idPrefix?: string;
 }
 
 export function buildMotionOverlays(options: MotionOverlayOptions): OverlayItem[] {
-  const { duration, understanding, palette, style, text, withKeyframes = false, idPrefix = "dir" } = options;
+  const {
+    duration,
+    understanding,
+    palette,
+    style,
+    styleHint,
+    presetHints,
+    text,
+    withKeyframes = false,
+    idPrefix = "dir",
+  } = options;
   if (!Number.isFinite(duration) || duration <= 0.2) return [];
+  const resolvedStyle: DirectorStyle =
+    styleHint && styleHint !== "auto" ? styleHint : directorMotionStyle(style);
   const trimmed = text?.trim();
   if (trimmed) {
-    const energy: EnergyPoint[] = (understanding?.energyPoints ?? []).map((p) => ({
-      time: p.time,
-      motion: p.motion,
-      brightness: p.brightness,
-    }));
+    const energy: EnergyPoint[] = understanding?.analyzed
+      ? (understanding.energyPoints ?? []).map((p) => ({
+          time: p.time,
+          motion: p.motion,
+          brightness: p.brightness,
+          ...(p.colorfulness !== undefined ? { colorfulness: p.colorfulness } : {}),
+          ...(p.sharpness !== undefined ? { sharpness: p.sharpness } : {}),
+          ...(p.faceScore !== undefined ? { faceScore: p.faceScore } : {}),
+          ...(p.sceneCutScore !== undefined ? { sceneCutScore: p.sceneCutScore } : {}),
+          ...(p.shakeScore !== undefined ? { shakeScore: p.shakeScore } : {}),
+          ...(p.frozen !== undefined ? { frozen: p.frozen } : {}),
+          ...(p.blackFrame !== undefined ? { blackFrame: p.blackFrame } : {}),
+          ...(p.overexposed !== undefined ? { overexposed: p.overexposed } : {}),
+        }))
+      : [];
     const layers = directMotion({
       script: trimmed,
       duration,
       energy,
       accent: palette.accent,
-      style: directorMotionStyle(style),
+      style: resolvedStyle,
+      faces: understanding?.faces,
+      presetHints: presetHints ? [...presetHints] : undefined,
+      hookTime: understanding?.hookTime,
       idPrefix: `${idPrefix}-motion`,
     });
     return layers.map((layer, index) => {
@@ -282,7 +413,7 @@ export function buildMotionOverlays(options: MotionOverlayOptions): OverlayItem[
     });
   }
 
-  const pool = selectMotionPresetPool(style, understanding?.avgMotion);
+  const pool = selectMotionPresetPool(style, understanding?.avgMotion, presetHints);
   if (pool.length === 0) return [];
   const count = overlayCountForDuration(duration, 5, 7);
   const times = pickOverlayTimes(duration, count, understanding);
@@ -297,6 +428,11 @@ export function buildMotionOverlays(options: MotionOverlayOptions): OverlayItem[
     if (end <= start) continue;
     const id = `${idPrefix}-mg-${i}`;
     const accent = i % 2 ? palette.secondary : palette.accent;
+    const placement = pickFaceSafePosition(
+      { x: SHAPE_X[(i + 2) % SHAPE_X.length], y: SHAPE_Y[(i + 1) % SHAPE_Y.length] },
+      facesNearTime(understanding?.faces, start + (end - start) / 2, 0.9),
+      SHAPE_OVERLAY_BOX
+    );
     const overlay: OverlayItem = {
       id,
       url: "",
@@ -305,8 +441,8 @@ export function buildMotionOverlays(options: MotionOverlayOptions): OverlayItem[
       motion: { preset: preset.id, accent },
       start,
       end,
-      x: SHAPE_X[(i + 2) % SHAPE_X.length],
-      y: SHAPE_Y[(i + 1) % SHAPE_Y.length],
+      x: placement.x,
+      y: placement.y,
       scale: 0.95 + (i % 2) * 0.15,
       opacity: 1,
       rotation: 0,

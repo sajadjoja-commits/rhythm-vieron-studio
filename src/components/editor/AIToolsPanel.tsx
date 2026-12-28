@@ -272,7 +272,7 @@ interface AIToolsPanelProps {
   currentMediaUrlOrBase64?: string;
   targetClipId?: string;
   targetMediaId?: string;
-  onApplyResult?: (resultData: any) => void | Promise<void | boolean>;
+  onApplyResult?: (resultData: any) => void | boolean | Promise<void | boolean>;
   embedded?: boolean;
 }
 
@@ -293,6 +293,8 @@ export const AIToolsPanel = ({
   const [showHistory, setShowHistory] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const [isolationMode, setIsolationMode] = useState<"extract-vocals" | "extract-music">("extract-vocals");
+  const [isolationStems, setIsolationStems] = useState<2 | 4>(2);
+  const [lastOutcome, setLastOutcome] = useState<{ tone: "success" | "info"; message: string } | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<"all" | "video" | "audio" | "image">(mediaType);
   const activeAbortRef = useRef<AbortController | null>(null);
 
@@ -380,6 +382,7 @@ export const AIToolsPanel = ({
     playSfx("click");
 
     setLastError(null);
+    setLastOutcome(null);
     setIsExecuting(true);
     setActiveToolId(toolConfig.id);
     setExecutingProgress(0);
@@ -446,11 +449,13 @@ export const AIToolsPanel = ({
     }
 
     const currentMode = toolConfig.id === "separate-vocals" ? isolationMode : toolConfig.payload?.mode || "extract-vocals";
+    const currentStemsCount = toolConfig.id === "separate-vocals" ? isolationStems : 2;
 
     const rawPayload: Record<string, any> = {
       ...(toolConfig.payload || {}),
       mode: currentMode,
       separationMode: currentMode,
+      stemsCount: currentStemsCount,
       action: toolConfig.actionName,
       inputMediaType: targetMediaType,
       mediaType: targetMediaType,
@@ -560,6 +565,7 @@ export const AIToolsPanel = ({
       (aiManager.cache as any).delete?.(cacheKey);
     } else if (cachedData) {
       try {
+        const cachedUnchanged = Boolean(cachedData?.unchanged);
         aiRuntime.historyManager.recordJob(
           toolConfig.taskType,
           "AICache",
@@ -567,14 +573,31 @@ export const AIToolsPanel = ({
           cacheKey,
           true,
           toolConfig.titleAr,
-          "Success (Cached)",
+          cachedUnchanged ? "Success (Cached, No changes)" : "Success (Cached)",
           cachedData
         );
 
-        if (onApplyResult) {
-          await onApplyResult({
+        if (cachedUnchanged) {
+          const msg =
+            cachedData?.message ||
+            (en
+              ? "No noise detected worth cleaning — original audio kept unchanged."
+              : "لم تُكتشف ضوضاء تستحق التنقية — بقي الصوت الأصلي دون تغيير.");
+          setLastOutcome({ tone: "info", message: msg });
+          toast.info(msg);
+        } else if (onApplyResult) {
+          const applied = await onApplyResult({
             ...cachedData,
             resolvedAudioSource: resolvedAudioInfo,
+          });
+          if (applied === false) {
+            throw new Error(en ? "Failed to stage the cached result" : "فشل تجهيز النتيجة المسترجعة");
+          }
+          setLastOutcome({
+            tone: "success",
+            message: en
+              ? `${toolConfig.titleEn}: result ready from cache — review it before applying.`
+              : `${toolConfig.titleAr}: النتيجة جاهزة من الذاكرة المؤقتة — راجعها قبل التطبيق.`,
           });
         } else {
           playSfx("success");
@@ -639,14 +662,20 @@ export const AIToolsPanel = ({
       const executionTimeMs = Date.now() - startTime;
 
       if (response.success && response.data) {
-        // Save result in AICache
-        aiManager.cache.set(
-          cacheKey,
-          toolConfig.taskType,
-          response.data,
-          24 * 3600 * 1000,
-          response.providerUsed
-        );
+        const resultData = response.data;
+        const unchanged = Boolean(resultData?.unchanged);
+
+        // Never cache a no-op result: if the user re-runs after fixing input
+        // or changing settings, it must execute again instead of replaying.
+        if (!unchanged) {
+          aiManager.cache.set(
+            cacheKey,
+            toolConfig.taskType,
+            resultData,
+            24 * 3600 * 1000,
+            response.providerUsed
+          );
+        }
 
         // Record history entry in AIHistoryManager
         aiRuntime.historyManager.recordJob(
@@ -656,8 +685,8 @@ export const AIToolsPanel = ({
           cacheKey,
           true,
           toolConfig.titleAr,
-          "Success",
-          response.data
+          unchanged ? "Success (No changes)" : "Success",
+          resultData
         );
 
         aiRuntime.progressManager.updateProgress(
@@ -667,13 +696,46 @@ export const AIToolsPanel = ({
           "completed"
         );
 
-        if (onApplyResult) {
-          await onApplyResult({
-            ...response.data,
+        if (unchanged) {
+          const msg =
+            resultData?.message ||
+            (en
+              ? "No noise detected worth cleaning — original audio kept unchanged."
+              : "لم تُكتشف ضوضاء تستحق التنقية — بقي الصوت الأصلي دون تغيير.");
+          setLastOutcome({ tone: "info", message: msg });
+          toast.info(msg);
+        } else if (onApplyResult) {
+          const applied = await onApplyResult({
+            ...resultData,
             resolvedAudioSource: resolvedAudioInfo,
           });
+          if (applied === false) {
+            throw new Error(en ? "Failed to apply the processed audio" : "فشل تطبيق الصوت المعالج");
+          }
+          const lossDb = Number(resultData?.metrics?.noiseReductionDb || 0);
+          const timeMs = Number(resultData?.metrics?.processingTimeMs || executionTimeMs);
+          const detailParts: string[] = [];
+          if (lossDb > 0.05) {
+            detailParts.push(
+              en ? `${lossDb.toFixed(1)} dB noise-floor drop` : `خفض أرضية الضوضاء ${lossDb.toFixed(1)} dB`
+            );
+          }
+          if (Number.isFinite(timeMs) && timeMs > 0) {
+            detailParts.push(en ? `${(timeMs / 1000).toFixed(1)}s local DSP` : `معالجة محلية ${(timeMs / 1000).toFixed(1)} ث`);
+          }
+          const summary = en
+            ? `${toolConfig.titleEn} finished${detailParts.length ? ` — ${detailParts.join(" · ")}` : ""}. Preview it before applying.`
+            : `${toolConfig.titleAr} اكتملت${detailParts.length ? ` — ${detailParts.join(" · ")}` : ""}. راجع النتيجة قبل التطبيق.`;
+          setLastOutcome({ tone: "success", message: summary });
+          toast.success(
+            en ? "Preview is ready — choose apply or add as a new track." : "المعاينة جاهزة — اختر التطبيق أو الإضافة كمسار جديد."
+          );
         } else {
           playSfx("success");
+          setLastOutcome({
+            tone: "success",
+            message: en ? `${toolConfig.titleEn} completed!` : `تم تنفيذ ${toolConfig.titleAr} بنجاح!`,
+          });
           toast.success(
             en ? `${toolConfig.titleEn} completed!` : `تم تنفيذ ${toolConfig.titleAr} بنجاح!`
           );
@@ -797,6 +859,27 @@ export const AIToolsPanel = ({
             <button
               onClick={() => setLastError(null)}
               className="p-1 hover:bg-destructive/20 rounded text-destructive/80 hover:text-destructive"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Last Local Result Summary */}
+        {lastOutcome && !isExecuting && (
+          <div
+            data-testid="ai-tool-outcome"
+            className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              lastOutcome.tone === "info"
+                ? "bg-sky-500/10 border-sky-500/25 text-sky-700 dark:text-sky-300"
+                : "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
+            }`}
+          >
+            <span className="min-w-0 leading-relaxed">{lastOutcome.message}</span>
+            <button
+              onClick={() => setLastOutcome(null)}
+              aria-label={en ? "Dismiss result summary" : "إغلاق ملخص النتيجة"}
+              className="p-1 hover:bg-black/10 rounded shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -929,6 +1012,40 @@ export const AIToolsPanel = ({
                           }`}
                         >
                           {en ? "Music Only" : "موسيقى فقط"}
+                        </button>
+                      </div>
+                    )}
+                    {tool.id === "separate-vocals" && (
+                      <div className="mb-3 p-1 rounded-xl bg-background/70 border border-border/50 flex items-center gap-1">
+                        <button
+                          type="button"
+                          data-testid="stems-count-2"
+                          onClick={() => {
+                            playSfx("click");
+                            setIsolationStems(2);
+                          }}
+                          className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all truncate text-center ${
+                            isolationStems === 2
+                              ? "bg-primary text-primary-foreground shadow-xs"
+                              : "hover:bg-secondary text-muted-foreground"
+                          }`}
+                        >
+                          {en ? "2 Stems (Vocals / Music)" : "مساران (غناء / موسيقى)"}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="stems-count-4"
+                          onClick={() => {
+                            playSfx("click");
+                            setIsolationStems(4);
+                          }}
+                          className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all truncate text-center ${
+                            isolationStems === 4
+                              ? "bg-primary text-primary-foreground shadow-xs"
+                              : "hover:bg-secondary text-muted-foreground"
+                          }`}
+                        >
+                          {en ? "4 Stems (approx.)" : "4 مسارات (تقريبي)"}
                         </button>
                       </div>
                     )}
@@ -1139,6 +1256,27 @@ export const AIToolsPanel = ({
         </div>
       )}
 
+      {/* Last Local Result Summary */}
+      {lastOutcome && !isExecuting && (
+        <div
+          data-testid="ai-tool-outcome"
+          className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+            lastOutcome.tone === "info"
+              ? "bg-sky-500/10 border-sky-500/25 text-sky-700 dark:text-sky-300"
+              : "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
+          }`}
+        >
+          <span className="min-w-0 leading-relaxed">{lastOutcome.message}</span>
+          <button
+            onClick={() => setLastOutcome(null)}
+            aria-label={en ? "Dismiss result summary" : "إغلاق ملخص النتيجة"}
+            className="p-1 hover:bg-black/10 rounded shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Main Content Area */}
       <div className="space-y-2.5">
         {showHistory ? (
@@ -1272,6 +1410,41 @@ export const AIToolsPanel = ({
                         }`}
                       >
                         {en ? "Music Only" : "موسيقى فقط"}
+                      </button>
+                    </div>
+                  )}
+
+                  {tool.id === "separate-vocals" && (
+                    <div className="mb-3 p-1 rounded-xl bg-background/70 border border-border/50 flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid="stems-count-2"
+                        onClick={() => {
+                          playSfx("click");
+                          setIsolationStems(2);
+                        }}
+                        className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all truncate text-center ${
+                          isolationStems === 2
+                            ? "bg-primary text-primary-foreground shadow-xs"
+                            : "hover:bg-secondary text-muted-foreground"
+                        }`}
+                      >
+                        {en ? "2 Stems (Vocals / Music)" : "مساران (غناء / موسيقى)"}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="stems-count-4"
+                        onClick={() => {
+                          playSfx("click");
+                          setIsolationStems(4);
+                        }}
+                        className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all truncate text-center ${
+                          isolationStems === 4
+                            ? "bg-primary text-primary-foreground shadow-xs"
+                            : "hover:bg-secondary text-muted-foreground"
+                        }`}
+                      >
+                        {en ? "4 Stems (approx.)" : "4 مسارات (تقريبي)"}
                       </button>
                     </div>
                   )}

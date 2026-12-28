@@ -1,5 +1,10 @@
 package com.vireon.ai
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -58,6 +63,7 @@ class ApkUpdateManager(
             .put("versionCode", BuildConfig.VERSION_CODE)
             .put("canInstallPackages", canInstallPackages())
             .put("needsInstallPermission", needsInstallPermission())
+            .put("notificationsAllowed", notificationsAllowed())
             .put("sdkInt", Build.VERSION.SDK_INT)
             .put("pending", pending)
     }
@@ -278,6 +284,71 @@ class ApkUpdateManager(
         }
     }
 
+    /**
+     * Posts a local system notification in the dedicated update channel.
+     *
+     * Used for "update available / ready to install / app updated" notices.
+     * Nothing is scheduled or pushed remotely. On Android 13+ the permission
+     * check happens before posting so we can honestly report it to the UI.
+     */
+    fun notify(args: JSONObject): JSONObject {
+        val title = args.optString("title").ifBlank { "VIERON" }
+        val body = args.optString("body")
+        val tag = args.optString("tag").ifBlank { "vireon-update" }
+        if (!notificationsAllowed()) {
+            return JSONObject().put("shown", false).put("needsPermission", true)
+        }
+        return try {
+            ensureNotificationChannel()
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pendingIntent = PendingIntent.getActivity(context, tag.hashCode(), intent, pendingFlags)
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, UPDATE_CHANNEL_ID)
+            } else {
+                Notification.Builder(context)
+            }
+            val icon = if (context.applicationInfo.icon != 0) {
+                context.applicationInfo.icon
+            } else {
+                android.R.drawable.ic_dialog_info
+            }
+            val notification = builder
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setSmallIcon(icon)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .build()
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(tag, UPDATE_NOTIFICATION_ID, notification)
+            JSONObject().put("shown", true).put("needsPermission", false)
+        } catch (_: Exception) {
+            JSONObject().put("shown", false).put("needsPermission", false)
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                UPDATE_CHANNEL_ID,
+                "VIERON updates",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Update availability and download status"
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
     /** Deletes staged downloads. Called after a successful install or by the user. */
     fun clear(): JSONObject {
         var removed = 0
@@ -357,6 +428,16 @@ class ApkUpdateManager(
 
     private fun needsInstallPermission(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()
+
+    private fun notificationsAllowed(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        private const val UPDATE_CHANNEL_ID = "vireon_updates"
+        private const val UPDATE_NOTIFICATION_ID = 4107
+    }
 
     private fun httpGet(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {

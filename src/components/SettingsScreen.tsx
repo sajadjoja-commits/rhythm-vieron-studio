@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { User, Globe, Moon, Sun, Monitor, Info, Bell, BellOff, HardDrive, Trash2, Shield, Smartphone, Download, RefreshCw, CheckCircle2 } from "lucide-react";
 import { VireonLogo } from "@/components/VireonLogo";
 import { t, setLang as applyLang } from "@/lib/i18n";
@@ -11,27 +11,39 @@ import { applyThemeToDOM } from "@/lib/theme";
 import { Capacitor } from "@/lib/native";
 import buildInfo from "@/build_info.json";
 import { isHostedWebBuild } from "@/lib/appLinks";
+import { AppUpdateService, formatBytes } from "@/services/ota/ApkUpdateService";
 import {
-  AppUpdateService,
-  describeUpdateError,
-  formatBytes,
-  type AppUpdateManifest,
-} from "@/services/ota/ApkUpdateService";
+  applyWebUpdate,
+  checkForAppUpdate,
+  describeUpdateStatus,
+  downloadAppUpdate,
+  getUpdateDeliveryState,
+  installDownloadedUpdate,
+  isAutoUpdateEnabled,
+  setAutoUpdateEnabled,
+  subscribeUpdateDelivery,
+} from "@/services/ota/updateDelivery";
+import { requestSystemNotificationPermission } from "@/lib/systemNotifications";
 
 const SettingsScreen = (_props: SettingsScreenProps) => {
   const { installed, install, isNative } = useInstallPrompt();
   const [theme, setTheme] = useState<"dark" | "light" | "auto">(() => (localStorage.getItem("vireon:theme") as any) || "dark");
   const [lang, setLangState] = useState<"ar" | "en">(() => (localStorage.getItem("vireon:lang") as any) || "ar");
   const [notifications, setNotifications] = useState(() => localStorage.getItem("vireon:notifications") !== "0");
+  const [autoUpdate, setAutoUpdateState] = useState(() => isAutoUpdateEnabled());
   const [storageUsed, setStorageUsed] = useState("...");
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
-  const [updatePhase, setUpdatePhase] = useState<"idle" | "checking" | "uptodate" | "available" | "downloading" | "ready" | "installing" | "error" | "web-ready">("idle");
-  const [updateManifest, setUpdateManifest] = useState<AppUpdateManifest | null>(null);
-  const [downloadRatio, setDownloadRatio] = useState(0);
-  const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
   const [showDebug, setShowDebug] = useState(false);
+  const updateState = useSyncExternalStore(
+    subscribeUpdateDelivery,
+    getUpdateDeliveryState,
+    getUpdateDeliveryState
+  );
+  const updatePhase = updateState.phase;
+  const updateManifest = updateState.manifest;
+  const downloadRatio = updateState.downloadRatio;
+  const checkingUpdate = updatePhase === "checking" || updatePhase === "downloading";
+  const updateStatus = describeUpdateStatus(updateState, lang);
+  const updateError = updatePhase === "error" ? updateStatus : null;
 
 
 
@@ -49,109 +61,22 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
   }, []);
 
   const handleCheckUpdate = async () => {
-    const ar = lang !== "en";
-    setUpdateError(null);
-    setUpdateStatus(null);
-    setUpdatePhase("checking");
-    setCheckingUpdate(true);
-    try {
-      if (AppUpdateService.isNative()) {
-        const manifest = await AppUpdateService.check();
-        if (!manifest.available) {
-          setUpdateManifest(null);
-          setUpdatePhase("uptodate");
-          setUpdateStatus(
-            manifest.supportedSdk
-              ? (ar ? `أنت على أحدث إصدار (${manifest.currentVersionName})` : `You are on the latest build (${manifest.currentVersionName})`)
-              : (ar ? "أحدث إصدار يتطلب نسخة أندرويد أحدث" : "The latest build needs a newer Android version")
-          );
-          return;
-        }
-        setUpdateManifest(manifest);
-        setUpdatePhase("available");
-        setUpdateStatus(
-          ar
-            ? `الإصدار ${manifest.versionName} متاح (${formatBytes(manifest.sizeBytes)})`
-            : `Version ${manifest.versionName} is available (${formatBytes(manifest.sizeBytes)})`
-        );
-        return;
-      }
-
-      // Web / PWA: report what the Service Worker actually knows.
-      if (!("serviceWorker" in navigator)) {
-        setUpdatePhase("uptodate");
-        setUpdateStatus(ar ? "لا يوجد تحديث ويب مفعّل في هذا المتصفح" : "No web update layer in this browser");
-        return;
-      }
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (!reg) {
-        setUpdatePhase("uptodate");
-        setUpdateStatus(ar ? "لا يوجد Service Worker مسجّل" : "No service worker registered");
-        return;
-      }
-      await reg.update();
-      if (reg.waiting || reg.installing) {
-        setUpdatePhase("web-ready");
-        setUpdateStatus(ar ? "نسخة جديدة جاهزة — أعد تحميل الصفحة لتطبيقها" : "A new build is ready — reload to apply it");
-      } else {
-        setUpdatePhase("uptodate");
-        setUpdateStatus(ar ? "أنت على أحدث نسخة ويب" : "You are on the latest web build");
-      }
-    } catch (err: any) {
-      setUpdatePhase("error");
-      const message = describeUpdateError(err?.code, lang);
-      setUpdateError(message);
-      setUpdateStatus(message);
-    } finally {
-      setCheckingUpdate(false);
-    }
+    await checkForAppUpdate({ auto: false });
   };
 
   const handleDownloadUpdate = async () => {
-    if (!updateManifest) return;
-    const ar = lang !== "en";
-    setUpdatePhase("downloading");
-    setDownloadRatio(0);
-    setUpdateError(null);
-    setUpdateStatus(ar ? "جاري تنزيل التحديث والتحقق من البصمة…" : "Downloading and verifying the update…");
     try {
-      const result = await AppUpdateService.download(updateManifest, (p) => {
-        if (typeof p.ratio === "number") setDownloadRatio(p.ratio);
-      });
-      setDownloadedPath(result.path);
-      setUpdatePhase("ready");
-      setUpdateStatus(ar ? "تم التنزيل والتحقق. اضغط تثبيت." : "Downloaded and verified. Tap install.");
-    } catch (err: any) {
-      setUpdatePhase("error");
-      const message = describeUpdateError(err?.code, lang);
-      setUpdateError(message);
-      setUpdateStatus(message);
+      await downloadAppUpdate();
+    } catch {
+      /* the controller records the error state and shows a readable message */
     }
   };
 
   const handleInstallUpdate = async () => {
-    if (!downloadedPath) return;
-    const ar = lang !== "en";
-    setUpdateError(null);
     try {
-      const result = await AppUpdateService.install(downloadedPath);
-      if (result.needsPermission) {
-        await AppUpdateService.openInstallSettings();
-        setUpdatePhase("ready");
-        setUpdateStatus(
-          ar
-            ? "اسمح بـ«تثبيت تطبيقات غير معروفة» لهذا التطبيق ثم اضغط تثبيت مرة أخرى"
-            : 'Allow "install unknown apps" for VIERON, then tap install again'
-        );
-        return;
-      }
-      setUpdatePhase("installing");
-      setUpdateStatus(ar ? "أكمل التثبيت من نافذة النظام" : "Finish the install in the system dialog");
-    } catch (err: any) {
-      setUpdatePhase("error");
-      const message = describeUpdateError(err?.code, lang);
-      setUpdateError(message);
-      setUpdateStatus(message);
+      await installDownloadedUpdate();
+    } catch {
+      /* the controller records the error state and shows a readable message */
     }
   };
 
@@ -162,9 +87,21 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
     return handleCheckUpdate();
   };
 
+  const handleToggleAutoUpdate = () => {
+    const next = !autoUpdate;
+    setAutoUpdateState(next);
+    setAutoUpdateEnabled(next);
+    if (next) void checkForAppUpdate({ auto: true });
+  };
+
   const handleTheme = (th: "dark" | "light" | "auto") => { setTheme(th); localStorage.setItem("vireon:theme", th); applyThemeToDOM(th); };
   const handleLang = (l: "ar" | "en") => { setLangState(l); applyLang(l); };
-  const handleNotifications = () => { const next = !notifications; setNotifications(next); localStorage.setItem("vireon:notifications", next ? "1" : "0"); if (next && "Notification" in window) Notification.requestPermission(); };
+  const handleNotifications = () => {
+    const next = !notifications;
+    setNotifications(next);
+    localStorage.setItem("vireon:notifications", next ? "1" : "0");
+    if (next) void requestSystemNotificationPermission();
+  };
   const handleClearCache = async () => { try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); localStorage.removeItem("vireon:projects"); localStorage.removeItem("vireon:trash"); setStorageUsed("0 MB"); } catch {} };
 
   const profile = getLocalProfile();
@@ -255,7 +192,7 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <RefreshCw className={`w-4 h-4 shrink-0 text-primary ${checkingUpdate || updatePhase === "downloading" ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-4 h-4 shrink-0 text-primary ${checkingUpdate ? "animate-spin" : ""}`} />
             <div className="text-start min-w-0">
               <p className="text-sm font-bold text-foreground">
                 {lang === "en" ? "App Update" : "تحديث التطبيق"}
@@ -273,11 +210,12 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
             </div>
           </div>
           <button
-            onClick={updatePhase === "web-ready" ? () => window.location.reload() : handleUpdateAction}
-            disabled={checkingUpdate || updatePhase === "downloading"}
+            data-testid="update-action-button"
+            onClick={updatePhase === "web-ready" ? applyWebUpdate : handleUpdateAction}
+            disabled={checkingUpdate}
             className="flex shrink-0 items-center gap-1 px-2.5 py-1.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-xs font-bold transition-all disabled:opacity-50"
           >
-            {checkingUpdate || updatePhase === "downloading" ? (
+            {checkingUpdate ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />
             ) : updatePhase === "uptodate" ? (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
@@ -314,6 +252,29 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
             {lang === "en" ? updateManifest.notesEn || updateManifest.notesAr : updateManifest.notesAr || updateManifest.notesEn}
           </p>
         )}
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-border pt-3">
+          <div className="min-w-0 text-start">
+            <p className="text-xs font-bold text-foreground">
+              {lang === "en" ? "Automatic updates" : "تحديث تلقائي"}
+            </p>
+            <p className="text-[10px] leading-relaxed text-muted-foreground">
+              {lang === "en"
+                ? "Checks on launch and in the background, downloads the verified build, and notifies you when it is ready to install."
+                : "يفحص عند التشغيل وبالخلفية، ينزّل النسخة ويتحقق منها، ويشعرك عند جاهزيتها للتثبيت."}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoUpdate}
+            aria-label={lang === "en" ? "Automatic updates" : "تحديث تلقائي"}
+            data-testid="auto-update-toggle"
+            onClick={handleToggleAutoUpdate}
+            className={`shrink-0 w-10 h-6 rounded-full transition-all flex items-center px-0.5 ${autoUpdate ? "bg-primary" : "bg-secondary"}`}
+          >
+            <div className={`w-5 h-5 rounded-full bg-card shadow transition-transform ${autoUpdate ? "translate-x-4" : "translate-x-0"}`} />
+          </button>
+        </div>
       </div>
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">
         <button

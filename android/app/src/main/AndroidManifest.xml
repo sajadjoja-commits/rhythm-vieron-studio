@@ -24,6 +24,10 @@
          system package installer. The signature check still happens on-device. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Local notifications for update availability / ready-to-install /
+         app-updated notices (Android 13+ runtime permission). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application

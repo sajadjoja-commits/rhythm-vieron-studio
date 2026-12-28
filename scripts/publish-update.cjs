@@ -9,13 +9,14 @@
  *
  * Usage:
  *   node scripts/publish-update.cjs [--apk <path>] [--url <apkUrl>]
- *                                   [--notes-ar "<text>"] [--notes-en "<text>"]
+ *                                   [--notes-ar "<text>"] [--notes-ar-file <path>]
+ *                                   [--notes-en "<text>"] [--notes-en-file <path>]
  *                                   [--out <manifest path>] [--critical]
  *
  * Defaults:
  *   --apk   android/app/build/outputs/apk/debug/app-debug.apk
  *   --url   https://github.com/sajadjoja-commits/rhythm-vieron-studio/releases/download/v<version>/VIERON-<version>.apk
- *   --out   D:\VIERON-APK\vieron-update.json
+ *   --out   artifacts/vieron-update.json (shared by the release workflow)
  */
 
 const fs = require("node:fs");
@@ -76,7 +77,7 @@ if (!fs.existsSync(apkPath)) {
 const apkUrl = String(
   arg("url", `https://github.com/${REPO}/releases/download/${tag}/VIERON-${versionName}.apk`)
 );
-const outPath = path.resolve(arg("out", "D:\\VIERON-APK\\vieron-update.json"));
+const outPath = path.resolve(ROOT, arg("out", "artifacts/vieron-update.json"));
 
 if (!apkUrl.startsWith("https://")) {
   console.error("[publish-update] Refusing a non-HTTPS apkUrl.");
@@ -102,9 +103,13 @@ const manifest = {
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
+// Always keep the repository mirror in sync, without rewriting the same file
+// twice when --out already points at artifacts/vieron-update.json.
 const mirrorPath = path.join(ROOT, "artifacts", "vieron-update.json");
-fs.mkdirSync(path.dirname(mirrorPath), { recursive: true });
-fs.writeFileSync(mirrorPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+if (path.resolve(mirrorPath) !== path.resolve(outPath)) {
+  fs.mkdirSync(path.dirname(mirrorPath), { recursive: true });
+  fs.writeFileSync(mirrorPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+}
 
 console.log("");
 console.log("  VIERON UPDATE MANIFEST");

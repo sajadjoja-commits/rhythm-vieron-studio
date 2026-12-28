@@ -30,16 +30,16 @@ import {
   VolumeX,
   Brush,
   Trash2,
-  Palette,
-  ShieldCheck
+  Palette
 } from "lucide-react";
 import { toast } from "sonner";
 import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
 import { matchesMediaKind, type MediaKind } from "@/lib/mediaValidation";
 import { describeVideoAudioError } from "@/lib/extractVideoAudio";
-import { extractAndSaveVideoAudio } from "@/lib/extractAudioLibrary";
+import { extractVideoAudio, saveExtractedAudioToLibrary, type ExtractedVideoAudioResult } from "@/lib/extractAudioLibrary";
 import { removeSavedMusicTrack } from "@/lib/builtinMusic";
 import { aiRuntime } from "@/ai/runtime/AIRuntime";
+import type { AITaskType } from "@/ai/types/ai";
 import { aiPlugins } from "@/ai/plugins";
 import { AIJobProgress, DeviceResourceProfile } from "@/ai/runtime/types";
 import { getLang, isRTL } from "@/lib/i18n";
@@ -58,7 +58,7 @@ export interface AIToolConfig {
   category: "image" | "video" | "audio";
   pluginId: string;
   actionName: string;
-  taskType: "background-removal" | "enhance-media" | "noise-reduction" | "vocal-isolation" | "extract-audio";
+  taskType: AITaskType | "extract-audio";
   nameAr: string;
   nameEn: string;
   descAr: string;
@@ -287,10 +287,10 @@ export const AI_STUDIO_TOOLS: AIToolConfig[] = [
     taskType: "extract-audio",
     nameAr: "استخراج الصوت من الفيديو",
     nameEn: "Extract Audio from Video",
-    descAr: "استخراج المسار الصوتي من الفيديو كملف WAV وحفظه تلقائياً في مكتبة الصوت",
-    descEn: "Extract the audio track from a video as WAV and auto-save it to your audio library",
-    noteAr: "يحفظ تلقائياً في مكتبتك",
-    noteEn: "Auto-saves to your library",
+    descAr: "استخراج المسار الصوتي من الفيديو كملف WAV — الحفظ في المكتبة اختياري",
+    descEn: "Extract the audio track from a video as WAV — saved to your library only when you choose",
+    noteAr: "حفظ اختياري في المكتبة",
+    noteEn: "Optional save to library",
     icon: Music,
     color: "#14b8a6",
     bg: "rgba(20, 184, 166, 0.12)",
@@ -406,6 +406,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
   const [processing, setProcessing] = useState(false);
   const [currentProgress, setCurrentProgress] = useState<AIJobProgress | null>(null);
   const [resultData, setResultData] = useState<any | null>(null);
+  const [pendingExtractedAudio, setPendingExtractedAudio] = useState<ExtractedVideoAudioResult | null>(null);
   const [upscaleFactor, setUpscaleFactor] = useState<number>(2);
   const [denoiseIntensity, setDenoiseIntensity] = useState<number>(0.75);
   const [contrastBoost, setContrastBoost] = useState<number>(0.6);
@@ -526,6 +527,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
     playSfx("pop");
     setProcessing(true);
     setResultData(null);
+    setPendingExtractedAudio(null);
     setCurrentProgress({
       jobId: "pending",
       percentage: 10,
@@ -544,7 +546,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         const startedAt = performance.now();
         const baseName = (inputMedia.name || "video").replace(/\.[^/.]+$/, "") || "video";
         const anyFile = inputMedia.file as any;
-        const extracted = await extractAndSaveVideoAudio({
+        const extracted = await extractVideoAudio({
           source: {
             file: inputMedia.file,
             url: inputMedia.url,
@@ -556,6 +558,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           idPrefix: "extract",
           color: "#14b8a6",
         });
+        setPendingExtractedAudio(extracted);
 
         setCurrentProgress({
           jobId: "extract-audio",
@@ -569,7 +572,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           extractedAudioTrackId: extracted.track.id,
           extractedAudioTitle: extracted.title,
           extractedAudioFileName: `${baseName}-audio.wav`,
-          extractedAudioSaved: extracted.persisted,
+          extractedAudioSaved: false,
           extractedAudioSourceVideo: inputMedia.name,
           durationSeconds: extracted.duration,
           executionTimeMs: Math.round(performance.now() - startedAt),
@@ -577,13 +580,9 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         });
         playSfx("success");
         toast.success(
-          extracted.persisted
-            ? en
-              ? "Audio extracted and saved automatically to your library"
-              : "تم استخراج الصوت وحفظه تلقائياً في مكتبتك"
-            : en
-            ? "Audio extracted (could not save to the library on this device)"
-            : "تم استخراج الصوت (تعذر حفظه في المكتبة على هذا الجهاز)"
+          en
+            ? "Audio extracted — ready to use (not saved to your library yet)"
+            : "تم استخراج الصوت — جاهز للاستخدام (لم يُحفظ في المكتبة بعد)"
         );
         return;
       }
@@ -693,7 +692,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
         let response;
         try {
           response = await aiRuntime.runTask(
-            selectedTool.taskType,
+            selectedTool.taskType as AITaskType,
             payload,
             {
               executionMode: selectedTool.executionModeLabel === "Local" ? "local" : "auto",
@@ -1586,20 +1585,67 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                           <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
                             {resultData.extractedAudioSaved
                               ? en
-                                ? "Saved automatically to your Music library"
-                                : "تم حفظه تلقائياً في مكتبة الموسيقى"
+                                ? "Saved to your Music library"
+                                : "تم حفظه في مكتبة الموسيقى"
                               : en
-                              ? "Ready for this session"
-                              : "جاهز للاستخدام في هذه الجلسة"}
+                              ? "Ready for this session — not saved to library"
+                              : "جاهز لهذه الجلسة — غير محفوظ في المكتبة"}
                           </p>
                         </div>
                       </div>
+                      {resultData.extractedAudioTrackId && !resultData.extractedAudioSaved && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!pendingExtractedAudio) {
+                              toast.error(en ? "Extracted audio is no longer available" : "الصوت المستخرج غير متاح الآن");
+                              return;
+                            }
+                            try {
+                              const saved = await saveExtractedAudioToLibrary(pendingExtractedAudio);
+                              if (saved.persisted) {
+                                setPendingExtractedAudio(saved);
+                                setResultData((prev: any) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extractedAudioUrl: saved.playableUrl,
+                                        extractedAudioTrackId: saved.track.id,
+                                        extractedAudioSaved: true,
+                                      }
+                                    : prev
+                                );
+                                toast.success(
+                                  en
+                                    ? "Extracted audio saved to your library"
+                                    : "تم حفظ الصوت المستخرج في مكتبتك"
+                                );
+                              } else {
+                                toast.error(
+                                  en
+                                    ? "Could not save the extracted audio on this device"
+                                    : "تعذر حفظ الصوت المستخرج على هذا الجهاز"
+                                );
+                              }
+                            } catch {
+                              toast.error(en ? "Could not save the extracted audio" : "تعذر حفظ الصوت المستخرج");
+                            }
+                          }}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold flex items-center gap-1"
+                          title={en ? "Save to library" : "حفظ في المكتبة"}
+                          aria-label={en ? "Save to library" : "حفظ في المكتبة"}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{en ? "Save to library" : "حفظ في المكتبة"}</span>
+                        </button>
+                      )}
                       {resultData.extractedAudioTrackId && resultData.extractedAudioSaved && (
                         <button
                           type="button"
                           onClick={async () => {
                             try {
                               await removeSavedMusicTrack(resultData.extractedAudioTrackId);
+                              setPendingExtractedAudio(null);
                               setResultData(null);
                               toast.success(
                                 en ? "Extracted audio removed from your library" : "تم مسح الصوت المستخرج من مكتبتك"

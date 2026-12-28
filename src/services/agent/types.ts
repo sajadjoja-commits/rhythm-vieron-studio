@@ -58,7 +58,44 @@ export interface AgentEnergyPoint {
   brightness: number;
   colorfulness?: number;
   sharpness?: number;
+  /** Neural face confidence from the local MediaPipe detector; never a skin-tone heuristic. */
   faceScore?: number;
+  /** Histogram-change score from the previous sampled frame (0..1). */
+  sceneCutScore?: number;
+  /** Estimated jitter between adjacent comparable frames (0..1). */
+  shakeScore?: number;
+  /** Near-duplicate of the previous comparable frame. */
+  frozen?: boolean;
+  blackFrame?: boolean;
+  overexposed?: boolean;
+}
+
+/** A measured face box from the on-device MediaPipe detector, normalised to 0..1. */
+export interface AgentFaceObservation {
+  time: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  confidence: number;
+}
+
+/** One contiguous measured scene (split at detected cuts). */
+export interface AgentSceneObservation {
+  start: number;
+  end: number;
+  sampleCount: number;
+  avgMotion: number;
+  avgBrightness: number;
+  avgSharpness: number;
+  avgColorfulness: number;
+  avgShakeScore: number;
+  frozenRatio: number;
+  blackRatio: number;
+  overexposedRatio: number;
+  faceFrameCount: number;
+  /** Measured composite used to compare scene quality (not a neural score). */
+  qualityScore: number;
 }
 
 /** What the director really learned from the footage before planning tools. */
@@ -72,8 +109,34 @@ export interface DirectorUnderstanding {
   avgSharpness?: number;
   avgFaceScore?: number;
   energyPoints: AgentEnergyPoint[];
+  /** Measured scene segmentation and quality summaries. */
+  scenes?: AgentSceneObservation[];
+  sceneCount?: number;
+  sceneCutTimes?: number[];
+  avgShakeScore?: number;
+  frozenRatio?: number;
+  blackRatio?: number;
+  overexposedRatio?: number;
+  /** Strongest measured moment to open with, when one stands out. */
+  hookTime?: number;
+  /** Neural faces measured on-device, with normalised boxes. */
+  faces?: AgentFaceObservation[];
+  /** Honest status of face detection: neural ran, or unavailable/fell back without invention. */
+  faceDetectionStatus?: "neural" | "unavailable" | "not_run";
+  /** Optional local vision model (Stage 3): labels from a consented, on-device model. */
+  visionLabels?: AgentVisionLabel[];
+  /** Honest status of the optional local vision model. */
+  visionModelStatus?: "neural" | "unavailable" | "not_run";
+  visionModelId?: string;
   /** Honest reason when analysis could not run; never a fabricated score. */
   reason?: "no_video" | "no_frames" | "worker_unavailable" | "cancelled" | "failed";
+}
+
+/** A semantic label measured by the optional local vision model. */
+export interface AgentVisionLabel {
+  label: string;
+  confidence: number;
+  time?: number;
 }
 
 /** What the user asked for, in structured form. Pure parser output. */
@@ -112,6 +175,12 @@ export interface AgentBrief {
   speedMode: AgentSpeedMode;
   /** True when an on-screen title / hook text was requested. */
   wantTitle: boolean;
+  /** Literal text intended for motion graphics (quoted or "نص الموشن:" / "motion text:"). */
+  motionText?: string;
+  /** Explicit motion-graphics style found in the request, if any. */
+  motionStyleHint?: "auto" | "energetic" | "cinematic" | "minimal";
+  /** Valid motion preset ids explicitly named in the request (e.g. heart, confetti, countdown). */
+  motionPresetHints?: string[];
   /** The literal text to show, when the user quoted it. */
   titleText?: string;
   musicMood: AgentMusicMood;
@@ -173,6 +242,40 @@ export interface AgentStep {
   detailEn: string;
 }
 
+/**
+ * User-editable plan adjustments made before execution (toggling a step off,
+ * or a conversational follow-up such as "make it 15s" / "without music").
+ * Applied after planning so a later instruction wins over an earlier one.
+ */
+export interface AgentPlanOverrides {
+  disabledStepIds?: AgentStepId[];
+  enabledStepIds?: AgentStepId[];
+  targetDuration?: number;
+  aspect?: AgentAspectChoice;
+  style?: AgentStyle;
+  musicMood?: AgentMusicMood;
+  montage?: boolean;
+  captions?: boolean;
+  music?: boolean;
+  broll?: boolean;
+  silence?: boolean;
+  speedMode?: AgentSpeedMode;
+  transition?: boolean;
+  transitionType?: AgentTransitionType;
+  motion?: boolean;
+  shapes?: boolean;
+  lines?: boolean;
+  zoom?: boolean;
+  zoomDirection?: AgentZoomDirection;
+  keyframes?: boolean;
+  filter?: boolean;
+  filterIntent?: AgentFilterIntent;
+  title?: boolean;
+  titleText?: string;
+  motionText?: string;
+  export?: boolean;
+}
+
 export interface AgentPlan {
   brief: AgentBrief;
   steps: AgentStep[];
@@ -194,6 +297,12 @@ export interface AgentPlan {
   language: AgentLanguage;
   /** Motion-graphic presets the director will draw, when requested. */
   motionPresetIds: string[];
+  /** Resolved motion-graphics style for the procedural/typography renderer. */
+  motionStyle?: "auto" | "energetic" | "cinematic" | "minimal";
+  /** Literal motion typography text resolved from the request, when any. */
+  motionText?: string;
+  /** Preset hints explicitly named in the request (validated preset ids). */
+  motionPresetHints?: string[];
   /** Geometric shape / line presets the director will draw. */
   shapePresetIds: string[];
   /** Resolved zoom direction after optionally reading the analysis. */

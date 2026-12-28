@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -10,8 +11,22 @@ import { AdGateProvider } from "./context/AdGateContext";
 import InstallPrompt from "./components/InstallPrompt";
 import NativeChrome from "./components/NativeChrome";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { initUpdateDelivery } from "@/services/ota/updateDelivery";
 
 const queryClient = new QueryClient();
+
+/**
+ * Starts the local update delivery loop once per app lifetime: version-change
+ * notification, automatic launch/foreground checks and service-worker update
+ * notices. Renders nothing.
+ */
+function UpdateDeliveryBridge() {
+  useEffect(() => {
+    const stop = initUpdateDelivery();
+    return stop;
+  }, []);
+  return null;
+}
 
 const App = () => (
   <ErrorBoundary>
@@ -20,6 +35,7 @@ const App = () => (
         <Toaster />
         <Sonner />
         <NativeChrome />
+        <UpdateDeliveryBridge />
         <MediaProvider>
           <AdGateProvider>
             <BrowserRouter>

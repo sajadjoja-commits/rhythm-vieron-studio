@@ -5,7 +5,7 @@ export interface AudioUrlCollectionInput {
   clips: Pick<Clip, "mediaId" | "processedAudioUrl" | "muteOriginalAudio" | "volume" | "keyframes" | "in" | "out">[];
   media: Pick<MediaItem, "id" | "url" | "type">[];
   audioTracks: Pick<AudioTrackItem, "url" | "muted" | "volume" | "duration">[];
-  overlays: Pick<OverlayItem, "url" | "type" | "muted" | "volume" | "start" | "end"> & { mediaId?: string }[];
+  overlays: (Pick<OverlayItem, "url" | "type" | "muted" | "volume" | "start" | "end"> & { mediaId?: string })[];
   videoMuted: boolean;
   videoVolume: number;
 }

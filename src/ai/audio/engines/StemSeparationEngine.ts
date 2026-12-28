@@ -80,15 +80,15 @@ export class StemSeparationEngine {
         `تم فك التشفير بنجاح (${duration.toFixed(1)} ثانية، ${sampleRate}Hz، ${numChannels > 1 ? "Stereo" : "Mono"})...`
       );
 
-      // Extract raw channels
+      // Transfer the decoded channel buffers directly to the worker (zero-copy).
+      // The AudioBuffer is not used again after this point.
       const rawChannels: Float32Array[] = [];
       const transferableBuffers: ArrayBuffer[] = [];
 
       for (let ch = 0; ch < numChannels; ch++) {
-        // Clone channel data so it can be transferred cleanly
-        const channelClone = new Float32Array(audioBuffer.getChannelData(ch));
-        rawChannels.push(channelClone);
-        transferableBuffers.push(channelClone.buffer);
+        const channelData = audioBuffer.getChannelData(ch);
+        rawChannels.push(channelData);
+        transferableBuffers.push(channelData.buffer as ArrayBuffer);
       }
 
       this.jobManager.updateProgress(

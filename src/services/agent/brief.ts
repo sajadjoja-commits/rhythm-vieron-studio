@@ -12,9 +12,11 @@ import type {
   AgentBrief,
   AgentLanguage,
   AgentMusicMood,
+  AgentPlanOverrides,
   AgentStyle,
 } from "./types";
 import { hasArabic, includesAny, normalizeArabic, tokenize } from "./text";
+import { getMotionPreset } from "../../lib/motionGraphics";
 
 const FULL_REQUEST_VERBS = [
   "مونتاج",
@@ -32,6 +34,19 @@ const FULL_REQUEST_VERBS = [
   "ابدع",
   "فيديو كامل",
   "فيديو كامله",
+  "سويلي",
+  "سويله",
+  "سويه",
+  "سو لي",
+  "سوي لي",
+  "دير",
+  "ديرلي",
+  "انطي",
+  "عطني",
+  "اعطني",
+  "خليني",
+  "ابي",
+  "اريد",
   "montage",
   "make",
   "create",
@@ -86,6 +101,7 @@ const MOTION_GRAPHICS_WORDS = [
   "motion graphics",
   "motion graphic",
   "motion-graphics",
+  "motion text",
   "animated text",
   "animated overlay",
   "kinetic typography",
@@ -208,7 +224,29 @@ const TITLE_WORDS = [
   "hook",
 ];
 
-const NEGATION_PREFIXES = ["بدون", "بلا", "من غير", "دون", "no", "without", "remove", "احذف", "شيل", "الغ"];
+const NEGATION_PREFIXES = [
+  "بدون",
+  "بلا",
+  "من غير",
+  "من دون",
+  "دون",
+  "no",
+  "without",
+  "remove",
+  "احذف",
+  "شيل",
+  "الغ",
+  "لا تريد",
+  "لا اريد",
+  "ما اريد",
+  "ما ابي",
+  "ما نبي",
+  "مو اريد",
+  "لا تضيف",
+  "لا تحط",
+  "لا تسوي",
+  "ما تسوي",
+];
 
 const STOPWORDS = new Set([
   "اريد", "ارغب", "ابغى", "ابغي", "ممكن", "لو", "سمحت", "من", "في", "على", "الي", "عن", "مع", "هذا", "هذه", "هذي",
@@ -256,8 +294,22 @@ function unitSeconds(unit: string): number | null {
 
 export function parseDurationSeconds(text: string): number | undefined {
   if (/(نص|نصف)\s+دقيقه/.test(text)) return 30;
+  if (/ربع\s+دقيقه/.test(text)) return 15;
   if (/دقيقتين|دقيقتان/.test(text)) return 120;
   if (/(دقيقه|دقيقة)\s+ونص/.test(text)) return 90;
+
+  // Iraqi/Gulf spoken numbers before a unit: "عشر ثواني", "خمس ثواني", "ثلاث دقايق".
+  const wordNumbers: Array<[RegExp, number]> = [
+    [/عشر\s+ثواني|عشر\s+ثانيه/, 10],
+    [/خمس\s+ثواني|خمس\s+ثانيه/, 5],
+    [/نص\s+ثانيه|نصف\s+ثانيه/, 0.5],
+    [/ثلاث\s+دقايق|ثلاث\s+دقائق|ثلاث\s+دقيقه/, 180],
+    [/اربع\s+دقايق|اربع\s+دقائق|اربع\s+دقيقه/, 240],
+    [/خمس\s+دقايق|خمس\s+دقائق|خمس\s+دقيقه/, 300],
+  ];
+  for (const [re, seconds] of wordNumbers) {
+    if (re.test(text) && seconds >= 3) return seconds;
+  }
 
   const match = text.match(
     /(\d+(?:[.,]\d+)?)\s*(دقيقتين|دقيقتان|دقيقه|دقايق|دقائق|ثانيه|ثواني|ثوان|ثاني|ث|minutes|minute|min|seconds|second|sec|s|m)(?!\p{L})/u
@@ -272,7 +324,7 @@ export function parseDurationSeconds(text: string): number | undefined {
 
   // "ريلز 30" — a bare seconds count only when the prompt is clearly a video
   // request, and never for a model number or a year.
-  if (/(فيديو|ريلز|شورت|مونتاج|reel|short|video|montage)/.test(text)) {
+  if (/(فيديو|فديو|ريلز|شورت|مونتاج|reel|short|video|montage)/.test(text)) {
     const bare = text.match(/(?:^|\s)(\d{1,3})(?:\s|$)/);
     if (bare) {
       const value = Number(bare[1]);
@@ -283,13 +335,13 @@ export function parseDurationSeconds(text: string): number | undefined {
 }
 
 export function parseAspect(text: string): AgentAspectChoice {
-  if (/(9\s*[:/]\s*16|9 16|ريلز|ريل|تيك توك|تكتوك|شورت|شورتس|ستوري|stories|story|vertical|عمودي|طولي)/.test(text)) {
+  if (/(9\s*[:/]\s*16|9 16|ريلز|ريل|تيك توك|تكتوك|شورت|شورتس|ستوري|سناب|stories|story|vertical|عمودي|طولي)/.test(text)) {
     return "9_16";
   }
   if (/(16\s*[:/]\s*9|16 9|يوتيوب|youtube|افقي|عريض|landscape|widescreen|تلفزيون|tv)/.test(text)) {
     return "16_9";
   }
-  if (/(4\s*[:/]\s*5|4 5|بورتريه|portrait|انستقرام|instagram)/.test(text)) {
+  if (/(4\s*[:/]\s*5|4 5|بورتريه|portrait|انستقرام|انستا|instagram)/.test(text)) {
     return "4_5";
   }
   if (/(1\s*[:/]\s*1|1 1|مربع|square)/.test(text)) {
@@ -308,8 +360,8 @@ const STYLE_RULES: { style: AgentStyle; words: string[] }[] = [
   { style: "tutorial", words: ["تعليمي", "شرح", "درس", "خطوات", "tutorial", "how to", "explainer", "guide"] },
   { style: "retro", words: ["ريترو", "قديم", "ثمانينات", "تسعينات", "vhs", "retro", "80s", "90s"] },
   { style: "luxury", words: ["فخم", "فخامه", "راقي", "برستيج", "luxury", "premium", "elegant"] },
-  { style: "cinematic", words: ["سينمائي", "درامي", "ملحمي", "فيلم", "cinematic", "dramatic", "epic", "movie", "film"] },
-  { style: "energetic", words: ["حماس", "طاقه", "اكشن", "متحرك", "سريع", "energetic", "action", "hype", "fast"] },
+  { style: "cinematic", words: ["سينمائي", "درامي", "ملحمي", "فيلم", "سينما", "cinematic", "dramatic", "epic", "movie", "film"] },
+  { style: "energetic", words: ["حماس", "طاقه", "اكشن", "متحرك", "سريع", "انرژي", "حماسي", "energetic", "action", "hype", "fast"] },
   { style: "vlog", words: ["فلوق", "يوميات", "فلوغ", "vlog", "daily", "routine"] },
 ];
 
@@ -407,6 +459,71 @@ export function parseZoomDirection(text: string): AgentBrief["zoomDirection"] {
   if (hasIn) return "in";
   if (/(both|كلاهما|الاتجاهين|ان و اوت|in and out)/.test(text)) return "both";
   return "auto";
+}
+
+/**
+ * Literal text meant for motion-graphic typography. Quoted text wins; then
+ * explicit labels like "نص الموشن: ..." / "motion text: ..." / "مكتوب عليه ...".
+ * Never invents copy: returns undefined when the user gave no literal text.
+ */
+export function parseMotionText(raw: string): string | undefined {
+  const quoted = raw.match(/[«"“'‘]([^»"”'’\n]{2,80})[»"”'’]/);
+  if (quoted) return quoted[1].trim();
+  const labelled = raw.match(
+    /(?:نص(?:\s+(?:الموشن|الجرافيك|المتحرك))?|النص|الكتابه|الكتابة|مكتوب\s+عليه|نصه|عنوان(?:\s+(?:ال)?فيديو)?|motion\s*text|on[- ]screen\s*text|text|saying)\s*[:：]\s*([^\n]{1,80})/iu
+  );
+  if (labelled) return labelled[1].trim();
+  const titled = raw.match(/(?:بعنوان|باسم|عنوانه|titled|called)\s+([^\n]{2,60})/iu);
+  if (titled) return titled[1].trim();
+  const written = raw.match(/(?:مكتوب\s+عليه|اكتب\s+عليه|write\s+on\s+it)\s+([^\n]{2,60})/iu);
+  if (written) return written[1].trim();
+  return undefined;
+}
+
+/** Explicit motion-graphics style requested in the prompt, if any. */
+export function parseMotionStyleHint(text: string): NonNullable<AgentBrief["motionStyleHint"]> {
+  if (/(بسيط|نظيف|هادي|هاديه|minimal|clean|subtle)/.test(text)) return "minimal";
+  if (/(سينمايي|سينما|درامي|ملحمي|cinematic|dramatic|epic)/.test(text)) return "cinematic";
+  if (/(حماسي|طاقه|انرجي|سريع|energetic|hype|fast)/.test(text)) return "energetic";
+  return "auto";
+}
+
+const MOTION_PRESET_HINT_RULES: { preset: string; words: readonly string[] }[] = [
+  { preset: "st-heart", words: ["قلب", "قلوب", "حب", "heart", "love"] },
+  { preset: "st-laugh", words: ["ضحك", "هههه", "مضحك", "laugh", "lol", "haha", "funny"] },
+  { preset: "st-money", words: ["فلوس", "مال", "ربح", "دولار", "money", "price", "cash"] },
+  { preset: "st-fire", words: ["نار", "لهب", "fire", "flame", "lit"] },
+  { preset: "st-rocket", words: ["صاروخ", "rocket", "launch"] },
+  { preset: "st-crown", words: ["تاج", "ملك", "crown", "king"] },
+  { preset: "subscribe", words: ["اشترك", "تابع", "لايك", "subscribe", "follow", "like"] },
+  { preset: "st-wow", words: ["مذهل", "واو", "wow", "amazing"] },
+  { preset: "st-star", words: ["نجمه", "نجوم", "star"] },
+  { preset: "st-sparkle", words: ["لمعان", "بريق", "sparkle", "shine"] },
+  { preset: "confetti", words: ["قصاصات", "كونفيتي", "احتفال", "confetti", "celebration"] },
+  { preset: "countdown", words: ["عد تنازلي", "عداد", "countdown"] },
+  { preset: "neon-glow", words: ["نيون", "متوهج", "neon", "glow"] },
+  { preset: "typewriter", words: ["اله كاتبه", "آلة كاتبة", "typewriter"] },
+  { preset: "lower-third", words: ["شريط تعريفي", "lower third", "lower-third"] },
+  { preset: "logo-reveal", words: ["شعار", "لوجو", "logo reveal", "logo"] },
+  { preset: "speech-bubble", words: ["فقاعه كلام", "فقاعة كلام", "speech bubble", "speech-bubble"] },
+  { preset: "cinematic-bars", words: ["افتتاحيه سينمائيه", "افتتاحية سينمائية", "cinematic bars", "cinematic-bars"] },
+];
+
+/**
+ * Real motion preset ids explicitly named in the request, e.g. "موشن جرافيك
+ * قلوب وكونفيتي". Filtered against the shared canvas engine so an unknown
+ * preset can never be planned; negated requests are excluded.
+ */
+export function parseMotionPresetHints(text: string): string[] {
+  const out: string[] = [];
+  for (const rule of MOTION_PRESET_HINT_RULES) {
+    if (!getMotionPreset(rule.preset)) continue;
+    const words = rule.words.map((word) => normalizeArabic(word));
+    if (!includesAny(text, words)) continue;
+    if (isNegated(text, words)) continue;
+    if (!out.includes(rule.preset)) out.push(rule.preset);
+  }
+  return out;
 }
 
 /**
@@ -515,6 +632,9 @@ export function parseBrief(rawInput: string): AgentBrief {
   const speedMode = explicitSpeed ? parseSpeedMode(text) : "none";
   const transitionType = parseTransitionType(text);
   const titleText = explicitTitle ? parseTitleText(raw) : undefined;
+  const motionText = explicitMotionGraphics ? parseMotionText(raw) : undefined;
+  const motionStyleHint = parseMotionStyleHint(text);
+  const motionPresetHints = explicitMotionGraphics ? parseMotionPresetHints(text) : [];
 
   return {
     raw,
@@ -543,9 +663,130 @@ export function parseBrief(rawInput: string): AgentBrief {
     speedMode,
     wantTitle: explicitTitle,
     ...(titleText ? { titleText } : {}),
+    ...(motionText ? { motionText } : {}),
+    motionStyleHint,
+    motionPresetHints,
     musicMood: parseMusicMood(text),
     captionStyleHint: parseCaptionHint(text),
     topicKeywords: extractTopicKeywords(text),
     negations,
   };
+}
+
+/**
+ * Interpret a conversational follow-up ("قصّره 15 ثانية", "بدون موسيقى",
+ * "خليه عمودي", "add captions", "make it shorter…") as explicit plan edits.
+ * Only fields the follow-up really mentions are returned, so earlier choices
+ * survive untouched. Used by the local chat to layer follow-ups over the base
+ * request without relying on field order in a long concatenated prompt.
+ */
+export function parseFollowUpEdits(rawInput: string): AgentPlanOverrides {
+  const raw = (rawInput || "").trim();
+  const text = normalizeArabic(raw);
+  const out: AgentPlanOverrides = {};
+  if (!text) return out;
+
+  const flag = (words: readonly string[]): boolean | undefined => {
+    if (!includesAny(text, words)) return undefined;
+    return !isNegated(text, words);
+  };
+
+  const duration = parseDurationSeconds(text);
+  if (duration !== undefined) out.targetDuration = duration;
+
+  const aspect = parseAspect(text);
+  if (aspect !== "keep") out.aspect = aspect;
+
+  const style = parseStyle(text);
+  if (style !== "auto") out.style = style;
+
+  const mood = parseMusicMood(text);
+  if (mood !== "auto") out.musicMood = mood;
+
+  const captions = flag(CAPTION_WORDS);
+  if (captions !== undefined) out.captions = captions;
+
+  const music = flag(MUSIC_WORDS);
+  if (music !== undefined) out.music = music;
+
+  const broll = flag(BROLL_WORDS);
+  if (broll !== undefined) out.broll = broll;
+
+  const silence = flag(SILENCE_WORDS);
+  if (silence !== undefined) out.silence = silence;
+
+  const speedWordsPresent = includesAny(text, SPEED_WORDS) || /(عادي|طبيعي|normal speed)/.test(text);
+  if (speedWordsPresent) {
+    if (isNegated(text, SPEED_WORDS) || /(عادي|طبيعي|normal speed)/.test(text)) {
+      out.speedMode = "none";
+    } else {
+      const mode = parseSpeedMode(text);
+      if (mode !== "none") out.speedMode = mode;
+    }
+  }
+
+  const transitionMention = includesAny(text, TRANSITION_WORDS) || /(بدون|شيل|احذف|remove|without)\s*(انتقال|انتقالات|transition)/.test(text);
+  if (transitionMention) {
+    const enabled = !isNegated(text, TRANSITION_WORDS) && !/(بدون|شيل|احذف|remove|without)\s*(انتقال|انتقالات|transition)/.test(text);
+    out.transition = enabled;
+    if (enabled) out.transitionType = parseTransitionType(text);
+  }
+
+  const colorMention =
+    includesAny(text, COLOR_WORDS) ||
+    includesAny(text, FILTER_WORDS) ||
+    /(بدون|شيل|احذف|remove|without)\s*(فلتر|فلاتر|filter|color|colour)/.test(text);
+  if (colorMention) {
+    const enabled = !isNegated(text, COLOR_WORDS) && !isNegated(text, FILTER_WORDS) && !/(بدون|شيل|احذف|remove|without)\s*(فلتر|فلاتر|filter|color|colour)/.test(text);
+    out.filter = enabled;
+    if (enabled) out.filterIntent = parseFilterIntent(text);
+  }
+
+  const title = flag(TITLE_WORDS);
+  if (title !== undefined) {
+    out.title = title;
+    if (title) {
+      const titleText = parseTitleText(raw);
+      if (titleText) out.titleText = titleText;
+    }
+  }
+
+  const explicitMotionWords = ["موشن جرافيك", "موشن كرافيك", "موشن جرافيكس", "موشن كرافيكس", "جرافيك", "انيميشن", "motion graphics", "motion graphic", "motion-graphics", "animated text", "kinetic typography"];
+  const motionMention =
+    includesAny(text, explicitMotionWords) ||
+    /(بدون|شيل|احذف|remove|without)\s*(موشن|جرافيك|motion)/.test(text);
+  if (motionMention) {
+    const enabled = !isNegated(text, MOTION_GRAPHICS_WORDS) && !/(بدون|شيل|احذف|remove|without)\s*(موشن|جرافيك|motion)/.test(text);
+    out.motion = enabled;
+    if (enabled) {
+      const motionText = parseMotionText(raw);
+      if (motionText) out.motionText = motionText;
+    }
+  }
+
+  const shapesMention =
+    includesAny(text, SHAPE_WORDS) ||
+    /(بدون|شيل|احذف|remove|without)\s*(اشكال|شكل|shape)/.test(text);
+  if (shapesMention) {
+    out.shapes = !isNegated(text, SHAPE_WORDS) && !/(بدون|شيل|احذف|remove|without)\s*(اشكال|شكل|shape)/.test(text);
+  }
+
+  const linesMention =
+    includesAny(text, LINE_WORDS) ||
+    /(بدون|شيل|احذف|remove|without)\s*(خطوط|خط|line)/.test(text);
+  if (linesMention) {
+    out.lines = !isNegated(text, LINE_WORDS) && !/(بدون|شيل|احذف|remove|without)\s*(خطوط|خط|line)/.test(text);
+  }
+
+  const zoomWordsPresent = includesAny(text, ZOOM_WORDS) || /(بدون|شيل|احذف|remove|without)\s*(زوم|zoom)/.test(text);
+  if (zoomWordsPresent) {
+    const enabled = !isNegated(text, ZOOM_WORDS) && !/(بدون|شيل|احذف|remove|without)\s*(زوم|zoom)/.test(text);
+    out.zoom = enabled;
+    if (enabled) out.zoomDirection = parseZoomDirection(text);
+  }
+
+  const keyframes = flag(KEYFRAME_WORDS);
+  if (keyframes !== undefined) out.keyframes = keyframes;
+
+  return out;
 }

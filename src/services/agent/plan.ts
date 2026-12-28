@@ -15,6 +15,7 @@ import type {
   AgentMediaSummary,
   AgentMusicMood,
   AgentPlan,
+  AgentPlanOverrides,
   AgentStep,
   AgentStepId,
   AgentStyle,
@@ -351,10 +352,11 @@ export function planAgent(
   const zoomEnabled = brief.wantZoom && visualCount > 0;
   const keyframesEnabled = brief.wantKeyframes && summary.mediaCount > 0;
   const motionPresetIds = brief.wantMotionGraphics
-    ? selectMotionPresetPool(brief.style, understanding?.avgMotion).slice(
-        0,
-        overlayCountForDuration(targetDuration, 5, 7)
-      )
+    ? selectMotionPresetPool(
+        brief.style,
+        understanding?.avgMotion,
+        brief.motionPresetHints
+      ).slice(0, overlayCountForDuration(targetDuration, 5, 7))
     : [];
   const shapePresetIds =
     brief.wantShapes || brief.wantLines
@@ -691,6 +693,11 @@ export function planAgent(
     targetDuration,
     language,
     motionPresetIds,
+    ...(brief.motionStyleHint && brief.motionStyleHint !== "auto"
+      ? { motionStyle: brief.motionStyleHint }
+      : {}),
+    ...(brief.motionText ? { motionText: brief.motionText } : {}),
+    ...(brief.motionPresetHints?.length ? { motionPresetHints: brief.motionPresetHints } : {}),
     shapePresetIds,
     zoomDirection,
     accentColor: palette.accent,
@@ -698,6 +705,263 @@ export function planAgent(
     ...(colorAdjustments ? { colorAdjustments } : {}),
     ...(understanding ? { understanding } : {}),
     warnings,
+  };
+}
+
+export interface ApplyPlanOverridesContext {
+  media?: MediaItem[];
+  understanding?: DirectorUnderstanding;
+}
+
+/**
+ * Apply user edits / conversational follow-up adjustments to an existing plan.
+ * Pure: the returned plan is a new object, and all derived fields (template,
+ * caption template, music id, filter, palette, presets, step flags) stay
+ * consistent with the final brief. Disabling a step also clears its brief flag
+ * so the executor never performs work the user unchecked.
+ */
+export function applyPlanOverrides(
+  plan: AgentPlan,
+  overrides?: AgentPlanOverrides | null,
+  context: ApplyPlanOverridesContext = {}
+): AgentPlan {
+  if (!overrides || Object.keys(overrides).length === 0) return plan;
+
+  const brief: AgentBrief = { ...plan.brief };
+  const understanding = context.understanding ?? plan.understanding;
+  const summary = context.media ? summarizeMedia(context.media) : undefined;
+
+  if (overrides.targetDuration !== undefined && Number.isFinite(overrides.targetDuration)) {
+    brief.targetDuration = Math.min(300, Math.max(3, Math.round(overrides.targetDuration)));
+  }
+  if (overrides.aspect !== undefined) brief.aspect = overrides.aspect;
+  if (overrides.style !== undefined) brief.style = overrides.style;
+  if (overrides.musicMood !== undefined) brief.musicMood = overrides.musicMood;
+
+  if (overrides.montage !== undefined) brief.wantMontage = overrides.montage;
+  if (overrides.captions !== undefined) brief.wantCaptions = overrides.captions;
+  if (overrides.music !== undefined) brief.wantMusic = overrides.music;
+  if (overrides.broll !== undefined) brief.wantBroll = overrides.broll;
+  if (overrides.silence !== undefined) brief.wantSilenceCut = overrides.silence;
+  if (overrides.speedMode !== undefined) {
+    brief.speedMode = overrides.speedMode;
+    brief.wantSpeedRamp = overrides.speedMode !== "none";
+  }
+  if (overrides.transition !== undefined) brief.wantTransition = overrides.transition;
+  if (overrides.transitionType !== undefined) brief.transitionType = overrides.transitionType;
+  if (overrides.motion !== undefined) brief.wantMotionGraphics = overrides.motion;
+  if (overrides.shapes !== undefined) brief.wantShapes = overrides.shapes;
+  if (overrides.lines !== undefined) brief.wantLines = overrides.lines;
+  if (overrides.zoom !== undefined) brief.wantZoom = overrides.zoom;
+  if (overrides.zoomDirection !== undefined) brief.zoomDirection = overrides.zoomDirection;
+  if (overrides.keyframes !== undefined) brief.wantKeyframes = overrides.keyframes;
+  if (overrides.filter !== undefined) brief.wantColorGrade = overrides.filter;
+  if (overrides.filterIntent !== undefined) brief.filterIntent = overrides.filterIntent;
+  if (overrides.title !== undefined) brief.wantTitle = overrides.title;
+  if (overrides.titleText !== undefined) brief.titleText = overrides.titleText;
+  if (overrides.motionText !== undefined) brief.motionText = overrides.motionText;
+  if (overrides.export !== undefined) brief.wantExport = overrides.export;
+
+  const targetDuration = Math.min(
+    300,
+    Math.max(
+      5,
+      brief.targetDuration ?? (overrides.style ? DEFAULT_DURATION[brief.style] : plan.targetDuration)
+    )
+  );
+  if (overrides.targetDuration !== undefined) brief.targetDuration = targetDuration;
+  brief.aspect = brief.aspect ?? plan.brief.aspect;
+
+  let templateId = overrides.style !== undefined ? chooseTemplateId(brief) : plan.templateId;
+  let musicTrackId = brief.wantMusic ? chooseMusicTrackId(brief) : undefined;
+  let brollIds = brief.wantBroll
+    ? plan.brollMediaIds.length > 0
+      ? [...plan.brollMediaIds]
+      : context.media
+        ? chooseBrollMedia(context.media, brief).map((m) => m.id)
+        : []
+    : [];
+  let filterType = brief.wantColorGrade ? chooseFilterType(brief) : undefined;
+  let captionTemplateId = chooseCaptionTemplateId(brief);
+  let speedMode = brief.speedMode;
+  let transitionType = brief.transitionType;
+  let zoomDirection = resolveZoomDirection(brief, understanding);
+  let palette = paletteForStyle(brief.style, understanding);
+  const visualCount = summary ? summary.videoCount + summary.imageCount : plan.steps.find((s) => s.id === "zoom")?.enabled ? 1 : 1;
+  const mediaCount = summary ? summary.mediaCount : plan.steps.find((s) => s.id === "montage")?.enabled || plan.steps.find((s) => s.id === "analyze")?.enabled ? 1 : 0;
+  const hasSpeakableSource = summary
+    ? summary.videoCount > 0 || summary.audioCount > 0
+    : plan.steps.find((s) => s.id === "captions")?.enabled ?? true;
+
+  const montageEnabled = brief.wantMontage && mediaCount > 0;
+  const captionsEnabled = brief.wantCaptions && hasSpeakableSource;
+  const speedEnabled = brief.speedMode !== "none" && (summary ? summary.videoCount > 0 : true);
+  const motionEnabled = brief.wantMotionGraphics && mediaCount > 0;
+  const shapesEnabled = (brief.wantShapes || brief.wantLines) && mediaCount > 0;
+  const zoomEnabled = brief.wantZoom && visualCount > 0;
+  const keyframesEnabled = brief.wantKeyframes && mediaCount > 0;
+
+  const motionPresetIds = brief.wantMotionGraphics
+    ? selectMotionPresetPool(brief.style, understanding?.avgMotion, brief.motionPresetHints).slice(
+        0,
+        overlayCountForDuration(targetDuration, 5, 7)
+      )
+    : [];
+  const shapePresetIds =
+    brief.wantShapes || brief.wantLines
+      ? selectShapePresetPool(brief.wantShapes, brief.wantLines).slice(
+          0,
+          overlayCountForDuration(targetDuration, 7, 6)
+        )
+      : [];
+  const colorAdjustments = filterType ? computeFilterAdjustments(understanding) : undefined;
+
+  const enabledById: Partial<Record<AgentStepId, boolean>> = {
+    montage: montageEnabled,
+    speed: speedEnabled,
+    transition: brief.wantTransition,
+    broll: montageEnabled && brollIds.length > 0,
+    silence: brief.wantSilenceCut && (summary ? summary.videoCount > 0 : true),
+    motion: motionEnabled,
+    shapes: shapesEnabled,
+    zoom: zoomEnabled,
+    keyframes: keyframesEnabled,
+    filter: Boolean(filterType),
+    title: brief.wantTitle,
+    music: Boolean(musicTrackId),
+    captions: captionsEnabled,
+    export: brief.wantExport,
+  };
+  let steps: AgentStep[] = plan.steps.map((s) => {
+    if (s.id === "broll" && overrides.broll === true && !montageEnabled) {
+      return { ...s, enabled: false };
+    }
+    const next = enabledById[s.id];
+    return next === undefined ? { ...s } : { ...s, enabled: next };
+  });
+
+  const disabled = new Set(overrides.disabledStepIds ?? []);
+  if (disabled.size > 0) {
+    for (const id of disabled) {
+      if (id === "analyze" || id === "finish") continue;
+      const index = steps.findIndex((s) => s.id === id);
+      if (index >= 0) steps[index] = { ...steps[index], enabled: false };
+      if (id === "montage") {
+        brief.wantMontage = false;
+        const bIndex = steps.findIndex((s) => s.id === "broll");
+        if (bIndex >= 0) steps[bIndex] = { ...steps[bIndex], enabled: false };
+      } else if (id === "broll") {
+        brief.wantBroll = false;
+        brollIds = [];
+      } else if (id === "silence") {
+        brief.wantSilenceCut = false;
+      } else if (id === "speed") {
+        brief.speedMode = "none";
+        brief.wantSpeedRamp = false;
+        speedMode = "none";
+      } else if (id === "transition") {
+        brief.wantTransition = false;
+      } else if (id === "motion") {
+        brief.wantMotionGraphics = false;
+      } else if (id === "shapes") {
+        brief.wantShapes = false;
+        brief.wantLines = false;
+      } else if (id === "zoom") {
+        brief.wantZoom = false;
+      } else if (id === "keyframes") {
+        brief.wantKeyframes = false;
+      } else if (id === "filter") {
+        brief.wantColorGrade = false;
+      } else if (id === "title") {
+        brief.wantTitle = false;
+      } else if (id === "music") {
+        brief.wantMusic = false;
+        musicTrackId = undefined;
+      } else if (id === "captions") {
+        brief.wantCaptions = false;
+      } else if (id === "export") {
+        brief.wantExport = false;
+      }
+    }
+    if (brief.wantMotionGraphics) {
+      motionPresetIds.splice(
+        0,
+        motionPresetIds.length,
+        ...selectMotionPresetPool(brief.style, understanding?.avgMotion, brief.motionPresetHints).slice(
+          0,
+          overlayCountForDuration(targetDuration, 5, 7)
+        )
+      );
+    } else {
+      motionPresetIds.length = 0;
+    }
+    if (brief.wantShapes || brief.wantLines) {
+      shapePresetIds.splice(
+        0,
+        shapePresetIds.length,
+        ...selectShapePresetPool(brief.wantShapes, brief.wantLines).slice(
+          0,
+          overlayCountForDuration(targetDuration, 7, 6)
+        )
+      );
+    } else {
+      shapePresetIds.length = 0;
+    }
+    if (!brief.wantColorGrade) {
+      filterType = undefined;
+    }
+  }
+
+  const enabled = new Set(overrides.enabledStepIds ?? []);
+  if (enabled.size > 0) {
+    for (const id of enabled) {
+      if (id === "analyze" || id === "finish") continue;
+      const index = steps.findIndex((s) => s.id === id);
+      if (index < 0) continue;
+      if (id === "montage" && mediaCount === 0) continue;
+      if (id === "music" && !brief.wantMusic) {
+        // Re-enabling a manually disabled music step restores the bundled bed.
+        brief.wantMusic = true;
+        musicTrackId = chooseMusicTrackId(brief);
+      }
+      if (id === "captions" && !brief.wantCaptions) {
+        if (!hasSpeakableSource) continue;
+        brief.wantCaptions = true;
+      }
+      if (id === "filter" && !brief.wantColorGrade) {
+        brief.wantColorGrade = true;
+        brief.filterIntent = brief.filterIntent || "auto";
+        filterType = chooseFilterType(brief);
+      }
+      steps[index] = { ...steps[index], enabled: true };
+    }
+    palette = paletteForStyle(brief.style, understanding);
+    zoomDirection = resolveZoomDirection(brief, understanding);
+  }
+
+  return {
+    ...plan,
+    brief,
+    steps,
+    templateId,
+    musicTrackId,
+    captionTemplateId,
+    brollMediaIds: brollIds,
+    filterType,
+    transitionType,
+    speedMode,
+    titleText: brief.titleText,
+    aspect: brief.aspect,
+    targetDuration,
+    language: brief.language,
+    motionPresetIds,
+    motionText: brief.motionText,
+    shapePresetIds,
+    zoomDirection,
+    accentColor: palette.accent,
+    secondaryColor: palette.secondary,
+    colorAdjustments: filterType ? (colorAdjustments ?? computeFilterAdjustments(understanding)) : undefined,
+    ...(understanding ? { understanding } : {}),
   };
 }
 

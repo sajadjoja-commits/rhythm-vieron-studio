@@ -32,6 +32,7 @@ import type {
   AgentBrief,
   AgentMusicResult,
   AgentOutput,
+  AgentPlanOverrides,
   AgentProgress,
   AgentRunCallbacks,
   AgentRunnerDeps,
@@ -39,6 +40,7 @@ import type {
 } from "./types";
 import { detectLanguage, parseBrief } from "./brief";
 import {
+  applyPlanOverrides,
   chooseBrollMedia,
   chooseCaptionTemplateId,
   findMusicTrack,
@@ -76,6 +78,8 @@ export interface DirectorInput {
   captions?: Caption[];
   overlays?: OverlayItem[];
   audioTracks?: AudioTrackItem[];
+  /** Edits / follow-up instructions applied on top of the parsed request. */
+  planOverrides?: AgentPlanOverrides;
   deps?: AgentRunnerDeps;
   callbacks?: AgentRunCallbacks;
 }
@@ -307,7 +311,7 @@ function summarizeMessages(
 }
 
 export async function runDirector(input: DirectorInput): Promise<DirectorRunResult> {
-  const { prompt, media, clips: originalClips, captions = [], overlays = [], audioTracks = [], deps, callbacks } = input;
+  const { prompt, media, clips: originalClips, captions = [], overlays = [], audioTracks = [], planOverrides, deps, callbacks } = input;
   const signal = callbacks?.signal;
   const summary = summarizeMedia(media);
 
@@ -351,7 +355,10 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
 
   // Re-plan with the measured understanding so palette, zoom direction and
   // colour tuning come from the real footage, not guesses.
-  const plan = planAgent(media, prompt, understanding);
+  const plan = applyPlanOverrides(planAgent(media, prompt, understanding), planOverrides, {
+    media,
+    understanding,
+  });
   const brief = plan.brief;
   const language = brief.language;
   const warnings = [...plan.warnings];
@@ -683,7 +690,9 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
             understanding,
             palette,
             style: brief.style,
-            text: plan.titleText,
+            text: plan.motionText ?? plan.titleText,
+            styleHint: plan.motionStyle,
+            presetHints: plan.motionPresetHints,
             idPrefix: `${dirPrefix}-m`,
           })
         : [];

@@ -1,9 +1,9 @@
 import { useRef, useState, useEffect, useMemo } from "react";
 import { useMedia, AudioFxType } from "@/context/MediaContext";
-import { Upload, Music2, Sparkles, Mic, Wand2, X, Loader2, Activity, Scissors, Plus, Check, Play, Pause, Trash2, Image as ImageIcon, Link, Film, Clock, RotateCw } from "lucide-react";
+import { Upload, Music2, Sparkles, Mic, Wand2, X, Loader2, Activity, Scissors, Plus, Check, Play, Pause, Trash2, Image as ImageIcon, Link, Film, Clock, RotateCw, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { describeVideoAudioError } from "@/lib/extractVideoAudio";
-import { extractAndSaveVideoAudio } from "@/lib/extractAudioLibrary";
+import { extractVideoAudio, saveExtractedAudioToLibrary, type ExtractedVideoAudioResult } from "@/lib/extractAudioLibrary";
 import { analyzeBeats, analyzeBeatsFromUrl } from "@/lib/audioAnalysis";
 import { reverseAudioUrl } from "@/lib/audioFx";
 import { BUILTIN_TRACKS, BuiltinTrack, getGenreCoverImage, loadBundledMusicTracks, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, generateSvgCoverFallback } from "@/lib/builtinMusic";
@@ -12,6 +12,7 @@ import { matchesAccept } from "@/lib/mediaValidation";
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { AIToolsPanel } from "@/components/editor/AIToolsPanel";
+import type { ResolvedAudioSource } from "@/ai/audio/AudioSourceResolver";
 import { analyzeDirectorVideo, describeUnderstanding, suggestFromUnderstanding } from "@/services/agent/videoUnderstanding";
 import { runSmartBeatMontage } from "@/lib/autoMontage";
 import type { DirectorUnderstanding } from "@/services/agent/types";
@@ -249,12 +250,50 @@ const VoiceRecorderTab = ({ currentTime, addAudioTrack }: { currentTime: number;
   );
 };
 
+interface PendingAudioAiResult {
+  id: string;
+  sources: Array<{ key: string; url: string }>;
+  selectedKey: string;
+  targetTrackId: string | null;
+  resolvedSource: ResolvedAudioSource | null;
+  noiseReductionDb: number;
+  unchanged?: boolean;
+  message?: string;
+}
+
+type AudioAiUndoEntry =
+  | { id: string; kind: "track"; trackId: string; previousUrl: string }
+  | {
+      id: string;
+      kind: "clip";
+      clipId: string;
+      previousProcessedAudioUrl?: string;
+      previousMuteOriginalAudio?: boolean;
+      linkedTrackId: string;
+      linkedTrackExisted: boolean;
+      previousLinkedTrackUrl?: string;
+    }
+  | { id: string; kind: "added-track"; trackId: string };
+
+const AI_STEM_LABELS: Record<string, { ar: string; en: string }> = {
+  result: { ar: "النتيجة", en: "Result" },
+  vocals: { ar: "الغناء", en: "Vocals" },
+  instrumental: { ar: "الموسيقى", en: "Instrumental" },
+  drums: { ar: "الإيقاع", en: "Drums" },
+  bass: { ar: "البيز", en: "Bass" },
+  other: { ar: "أخرى", en: "Other" },
+};
+
 const MusicPanel = ({ open, onClose, currentTime }: Props) => {
-  const { media, clips, overlays, audioTracks, setClips, addFiles, addAudioTrack, updateAudioTrack, splitClipsAtBeats, audioBeats, setAudioBeats, selectedAudioTrackId, setSelectedAudioTrackId, videoMuted, setVideoMuted, videoVolume, setVideoVolume, videoAudioFx, setVideoAudioFx, totalDuration } = useMedia();
+  const { media, clips, overlays, audioTracks, setClips, addFiles, addAudioTrack, updateAudioTrack, removeAudioTrack, splitClipsAtBeats, audioBeats, setAudioBeats, selectedAudioTrackId, setSelectedAudioTrackId, videoMuted, setVideoMuted, videoVolume, setVideoVolume, videoAudioFx, setVideoAudioFx, totalDuration } = useMedia();
   const [tab, setTab] = useState<"music" | "record" | "sfx" | "fx" | "beat" | "ai">("music");
+  const [pendingAudioAi, setPendingAudioAi] = useState<PendingAudioAiResult | null>(null);
+  const [audioAiUndoStack, setAudioAiUndoStack] = useState<AudioAiUndoEntry[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
+  const videoPickRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingExtracted, setPendingExtracted] = useState<ExtractedVideoAudioResult[]>([]);
   const [beatProgress, setBeatProgress] = useState(0);
   const [beatProgressText, setBeatProgressText] = useState("");
   const [beatDensity, setBeatDensity] = useState<1 | 2 | 4>(1);
@@ -584,6 +623,136 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
     }
   };
 
+  const addExtractedResultToTimeline = (result: ExtractedVideoAudioResult) => {
+    addAudioTrack({
+      name: result.title,
+      url: result.playableUrl,
+      file: result.file,
+      coverUrl: result.coverUrl,
+      start: currentTime,
+      offset: 0,
+      duration: result.duration,
+      sourceDuration: result.duration,
+      volume: 0.9,
+      muted: false,
+      fx: "none",
+      color: "#10b981",
+      kind: "video-audio",
+    });
+  };
+
+  const extractPickedPhoneVideo = async (file: File | null | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const result = await extractVideoAudio({
+        source: { file },
+        sourceVideoName: file.name || "video",
+        en,
+        color: "#10b981",
+      });
+      addExtractedResultToTimeline(result);
+      setPendingExtracted((prev) => [...prev, result]);
+      playSfx("success");
+      toast.success(
+        en
+          ? `Audio extracted from ${file.name || "video"} — added to timeline`
+          : `تم استخراج الصوت من ${file.name || "الفيديو"} وإضافته إلى الشريط الزمني`
+      );
+    } catch (err) {
+      console.error("Extract audio from picked video failed:", file.name, err);
+      toast.error(describeVideoAudioError(err, en));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onPickVideoFromPhone = async () => {
+    playSfx("click");
+    if (isNativePlatform()) {
+      const picked = await pickNativeMedia("video", false);
+      if (picked.status === "cancelled") return;
+      if (picked.status === "error") {
+        toast.error(en ? "Could not open your video picker" : "تعذر فتح منتقي الفيديو");
+        return;
+      }
+      await extractPickedPhoneVideo(picked.files[0]);
+      return;
+    }
+    if (videoPickRef.current) {
+      videoPickRef.current.value = "";
+      videoPickRef.current.click();
+    }
+  };
+
+  const onVideoFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    e.target.value = "";
+    await extractPickedPhoneVideo(file);
+  };
+
+  const onSaveExtractedToLibrary = async () => {
+    if (!pendingExtracted.length) return;
+    setBusy(true);
+    let savedCount = 0;
+    let failedCount = 0;
+    const remaining: ExtractedVideoAudioResult[] = [];
+    try {
+      for (const item of pendingExtracted) {
+        try {
+          const saved = await saveExtractedAudioToLibrary(item);
+          if (saved.persisted) {
+            savedCount++;
+          } else {
+            failedCount++;
+            remaining.push(saved);
+          }
+        } catch (err) {
+          console.error("Save extracted audio failed:", item.title, err);
+          failedCount++;
+          remaining.push(item);
+        }
+      }
+      setPendingExtracted(remaining);
+      if (savedCount > 0) {
+        try {
+          const [bundledTracks, savedTracks] = await Promise.all([
+            loadBundledMusicTracks(),
+            loadSavedMusicTracks(),
+          ]);
+          const map = new Map<string, BuiltinTrack>();
+          [...bundledTracks, ...savedTracks].forEach((t) => map.set(t.id, t));
+          setLibraryTracks(Array.from(map.values()));
+        } catch {
+          const savedTracks = await loadSavedMusicTracks();
+          setLibraryTracks([...savedTracks, ...BUILTIN_TRACKS]);
+        }
+        playSfx("success");
+      }
+      if (savedCount > 0 && failedCount === 0) {
+        toast.success(
+          en
+            ? `Saved ${savedCount} extracted track${savedCount > 1 ? "s" : ""} to your library`
+            : `تم حفظ ${savedCount} مقطع صوتي في مكتبتك`
+        );
+      } else if (savedCount > 0) {
+        toast.info(
+          en
+            ? `Saved ${savedCount} track${savedCount > 1 ? "s" : ""}; ${failedCount} could not be saved on this device`
+            : `تم حفظ ${savedCount} مقطع؛ تعذر حفظ ${failedCount} على هذا الجهاز`
+        );
+      } else {
+        toast.error(
+          en
+            ? "Could not save extracted audio to your library on this device"
+            : "تعذر حفظ الصوت المستخرج في المكتبة على هذا الجهاز"
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onExtractFromVideo = async () => {
     const videos = media.filter((m) => m.type === "video");
     if (!videos.length) {
@@ -593,12 +762,11 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
     setBusy(true);
     let extracted = 0;
     let failed = 0;
-    let savedToLibrary = 0;
     let lastError: unknown = null;
     try {
       for (const v of videos) {
         try {
-          const result = await extractAndSaveVideoAudio({
+          const result = await extractVideoAudio({
             source: {
               file: v.file,
               url: v.url,
@@ -611,23 +779,8 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
             en,
             color: "#10b981",
           });
-          if (result.persisted) savedToLibrary++;
-
-          addAudioTrack({
-            name: result.title,
-            url: result.playableUrl,
-            file: result.file,
-            coverUrl: result.coverUrl,
-            start: currentTime,
-            offset: 0,
-            duration: result.duration,
-            sourceDuration: result.duration,
-            volume: 0.9,
-            muted: false,
-            fx: "none",
-            color: "#10b981",
-            kind: "video-audio",
-          });
+          addExtractedResultToTimeline(result);
+          setPendingExtracted((prev) => [...prev, result]);
           extracted++;
         } catch (err) {
           lastError = err;
@@ -637,14 +790,12 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
       }
 
       if (extracted > 0) {
-        const savedTracks = await loadSavedMusicTracks();
-        setLibraryTracks([...savedTracks, ...BUILTIN_TRACKS]);
         playSfx("success");
         if (failed === 0) {
           toast.success(
             en
-              ? `Extracted ${extracted} audio track${extracted > 1 ? "s" : ""} — ${savedToLibrary === extracted ? "saved to your library" : "added to timeline"}`
-              : `تم استخراج ${extracted} مقطع صوتي — ${savedToLibrary === extracted ? "وحفظه تلقائياً في مكتبتك" : "وإضافته إلى الشريط الزمني"}`
+              ? `Extracted ${extracted} audio track${extracted > 1 ? "s" : ""} — added to timeline`
+              : `تم استخراج ${extracted} مقطع صوتي وإضافته إلى الشريط الزمني`
           );
         } else {
           toast.info(
@@ -893,6 +1044,195 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
     }
   };
 
+  // ---- Audio AI result staging: preview first, apply/undo explicitly ----
+  const handleAudioAiResult = (resData: any): boolean => {
+    const primaryUrl =
+      resData?.enhancedAudioUrlOrBase64 ||
+      resData?.outputAudioBase64OrUrl ||
+      resData?.stems?.vocals ||
+      resData?.stems?.instrumental;
+    if (typeof primaryUrl !== "string" || !primaryUrl) {
+      toast.error(en ? "AI tool returned no playable audio" : "لم تُعد أداة الذكاء الاصطناعي صوتاً قابلاً للتشغيل");
+      return false;
+    }
+
+    const sources: Array<{ key: string; url: string }> = [{ key: "result", url: primaryUrl }];
+    const stems = resData?.stems;
+    if (stems && typeof stems === "object") {
+      for (const key of ["vocals", "instrumental", "drums", "bass", "other"]) {
+        const url = stems[key];
+        if (typeof url === "string" && url && !sources.some((s) => s.url === url)) {
+          sources.push({ key, url });
+        }
+      }
+    }
+
+    const resolvedSource: ResolvedAudioSource | null = resData?.resolvedAudioSource || null;
+    let targetTrackId: string | null = null;
+    if (resolvedSource?.type === "clip-video-audio" && resolvedSource.associatedClipId) {
+      targetTrackId = null;
+    } else if (!resolvedSource || resolvedSource.type === "audio-track") {
+      const targetTrack = audioTracks.find((t) => t.id === selectedAudioTrackId) || audioTracks[0];
+      targetTrackId = targetTrack?.id || null;
+    }
+
+    setPendingAudioAi({
+      id: `audio_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      sources,
+      selectedKey: "result",
+      targetTrackId,
+      resolvedSource,
+      noiseReductionDb: Number(resData?.metrics?.noiseReductionDb || 0),
+      unchanged: Boolean(resData?.unchanged),
+      message: typeof resData?.message === "string" ? resData.message : undefined,
+    });
+    return true;
+  };
+
+  const dismissPendingAudioAi = () => {
+    playSfx("click");
+    setPendingAudioAi(null);
+  };
+
+  const applyPendingAudioAi = (mode: "replace" | "add") => {
+    if (!pendingAudioAi) return;
+    const chosen =
+      pendingAudioAi.sources.find((s) => s.key === pendingAudioAi.selectedKey) ||
+      pendingAudioAi.sources[0];
+    if (!chosen) return;
+    playSfx("click");
+
+    const resolvedSource = pendingAudioAi.resolvedSource;
+    const upsertClipAudio = (clipId: string, url: string) => {
+      const existingLinkedTrack = audioTracks.find((t) => t.clipId === clipId);
+      const clip = clips.find((c) => c.id === clipId);
+      const undo: AudioAiUndoEntry = {
+        id: `undo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: "clip",
+        clipId,
+        previousProcessedAudioUrl: clip?.processedAudioUrl,
+        previousMuteOriginalAudio: clip?.muteOriginalAudio,
+        linkedTrackId: existingLinkedTrack?.id || "",
+        linkedTrackExisted: Boolean(existingLinkedTrack),
+        previousLinkedTrackUrl: existingLinkedTrack?.url,
+      };
+
+      setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, processedAudioUrl: url, muteOriginalAudio: true } : c));
+
+      if (existingLinkedTrack) {
+        undo.linkedTrackId = existingLinkedTrack.id;
+        updateAudioTrack(existingLinkedTrack.id, { url, muted: false });
+      } else {
+        const newTrackId = addAudioTrack({
+          name: en ? "Enhanced Video Audio" : "صوت الفيديو المعالج",
+          url,
+          start: resolvedSource?.start || 0,
+          offset: resolvedSource?.offset || 0,
+          duration: resolvedSource?.duration || totalDuration || 10,
+          sourceDuration: resolvedSource?.duration || totalDuration || 10,
+          volume: 1.0,
+          muted: false,
+          fx: "none",
+          color: "#10b981",
+          kind: "video-audio",
+          clipId,
+        });
+        undo.linkedTrackId = newTrackId;
+      }
+      setAudioAiUndoStack((prev) => [...prev, undo]);
+    };
+
+    if (mode === "add") {
+      const newTrackId = addAudioTrack({
+        name: en ? "AI Processed Audio" : "صوت معالج بالذكاء الاصطناعي",
+        url: chosen.url,
+        start: resolvedSource?.start || currentTime,
+        offset: 0,
+        duration: resolvedSource?.duration || totalDuration || 10,
+        sourceDuration: resolvedSource?.duration || totalDuration || 10,
+        volume: 1.0,
+        muted: false,
+        fx: "none",
+        color: "#8b5cf6",
+        kind: resolvedSource?.type === "clip-video-audio" ? "video-audio" : "music",
+      });
+      setAudioAiUndoStack((prev) => [...prev, { id: `undo_${Date.now()}`, kind: "added-track", trackId: newTrackId }]);
+      setPendingAudioAi(null);
+      toast.success(en ? "Added as a new track — Undo is available." : "أضيف كمسار جديد — يمكنك التراجع.");
+      return;
+    }
+
+    if (resolvedSource?.type === "clip-video-audio" && resolvedSource.associatedClipId) {
+      upsertClipAudio(resolvedSource.associatedClipId, chosen.url);
+      setPendingAudioAi(null);
+      toast.success(en ? "Applied to the video clip's audio — Undo is available." : "طُبّق على صوت مقطع الفيديو — يمكنك التراجع.");
+      return;
+    }
+
+    const targetTrack =
+      (pendingAudioAi.targetTrackId
+        ? audioTracks.find((t) => t.id === pendingAudioAi.targetTrackId)
+        : null) ||
+      audioTracks.find((t) => t.id === selectedAudioTrackId) ||
+      audioTracks[0];
+    if (targetTrack) {
+      setAudioAiUndoStack((prev) => [
+        ...prev,
+        {
+          id: `undo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          kind: "track",
+          trackId: targetTrack.id,
+          previousUrl: targetTrack.url,
+        },
+      ]);
+      updateAudioTrack(targetTrack.id, { url: chosen.url });
+      setPendingAudioAi(null);
+      toast.success(en ? "Applied to the selected track — Undo is available." : "طُبّق على المسار المحدد — يمكنك التراجع.");
+      return;
+    }
+
+    toast.error(en ? "No target audio track — add it as a new track instead." : "لا يوجد مسار صوتي مستهدف — أضفه كمسار جديد بدلاً من ذلك.");
+  };
+
+  const undoLastAudioAi = () => {
+    const entry = audioAiUndoStack[audioAiUndoStack.length - 1];
+    if (!entry) return;
+    playSfx("click");
+    if (entry.kind === "track") {
+      updateAudioTrack(entry.trackId, { url: entry.previousUrl });
+    } else if (entry.kind === "added-track") {
+      if (typeof removeAudioTrack === "function") {
+        removeAudioTrack(entry.trackId);
+      } else {
+        updateAudioTrack(entry.trackId, { muted: true });
+      }
+    } else if (entry.kind === "clip") {
+      setClips((prev) =>
+        prev.map((c) =>
+          c.id === entry.clipId
+            ? {
+                ...c,
+                processedAudioUrl: entry.previousProcessedAudioUrl,
+                muteOriginalAudio: entry.previousMuteOriginalAudio,
+              }
+            : c
+        )
+      );
+      if (entry.linkedTrackExisted) {
+        if (entry.previousLinkedTrackUrl) {
+          updateAudioTrack(entry.linkedTrackId, { url: entry.previousLinkedTrackUrl });
+        }
+      } else if (entry.linkedTrackId && typeof removeAudioTrack === "function") {
+        removeAudioTrack(entry.linkedTrackId);
+      }
+    }
+    setAudioAiUndoStack((prev) => prev.slice(0, -1));
+    toast.success(en ? "Reverted the last AI audio change." : "تم التراجع عن آخر تغيير صوتي من الذكاء الاصطناعي.");
+  };
+
+  const pendingAudioAiSource =
+    pendingAudioAi &&
+    (pendingAudioAi.sources.find((s) => s.key === pendingAudioAi.selectedKey) || pendingAudioAi.sources[0]);
 
   return (
     <DraggableLibrarySheet
@@ -934,6 +1274,120 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
         </div>
       }
     >
+        {pendingAudioAi && pendingAudioAiSource && (
+          <div
+            data-testid="audio-ai-preview-bar"
+            className="mb-3 p-3 rounded-2xl border border-primary/30 bg-primary/5 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                <span>{en ? "Preview AI Audio Result" : "معاينة نتيجة الذكاء الاصطناعي"}</span>
+              </p>
+              <button
+                type="button"
+                onClick={dismissPendingAudioAi}
+                aria-label={en ? "Discard AI result" : "تجاهل نتيجة الذكاء الاصطناعي"}
+                className="p-1 rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <audio
+              key={`${pendingAudioAi.id}_${pendingAudioAi.selectedKey}`}
+              data-testid="audio-ai-preview-audio"
+              controls
+              src={pendingAudioAiSource.url}
+              className="w-full h-8"
+            />
+
+            {pendingAudioAi.sources.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1">
+                {pendingAudioAi.sources.map((src) => {
+                  const labels = AI_STEM_LABELS[src.key] || { ar: src.key, en: src.key };
+                  const active = pendingAudioAi.selectedKey === src.key;
+                  return (
+                    <button
+                      key={src.key}
+                      type="button"
+                      data-testid={`audio-ai-source-${src.key}`}
+                      onClick={() => {
+                        playSfx("click");
+                        setPendingAudioAi((prev) => (prev ? { ...prev, selectedKey: src.key } : prev));
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all ${
+                        active
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-secondary/60 text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {en ? labels.en : labels.ar}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {pendingAudioAi.noiseReductionDb > 0.05 && (
+              <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                {en
+                  ? `Measured noise-floor reduction: ${pendingAudioAi.noiseReductionDb.toFixed(1)} dB`
+                  : `مقدار خفض أرضية الضوضاء المقاس: ${pendingAudioAi.noiseReductionDb.toFixed(1)} dB`}
+              </p>
+            )}
+            {pendingAudioAi.message && (
+              <p className="text-[10px] text-muted-foreground">{pendingAudioAi.message}</p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="audio-ai-apply-track"
+                disabled={!pendingAudioAi.targetTrackId && pendingAudioAi.resolvedSource?.type !== "clip-video-audio"}
+                onClick={() => applyPendingAudioAi("replace")}
+                className="px-2.5 py-1.5 rounded-xl bg-primary text-primary-foreground text-[10px] font-bold disabled:opacity-40"
+              >
+                {en ? "Apply to selected track" : "تطبيق على المسار المحدد"}
+              </button>
+              <button
+                type="button"
+                data-testid="audio-ai-add-track"
+                onClick={() => applyPendingAudioAi("add")}
+                className="px-2.5 py-1.5 rounded-xl bg-secondary text-foreground text-[10px] font-bold hover:bg-secondary/80"
+              >
+                {en ? "Add as new track" : "إضافة كمسار جديد"}
+              </button>
+            </div>
+            <p className="text-[10px] text-muted-foreground leading-relaxed">
+              {en
+                ? "Nothing changes on the timeline until you choose — and every applied change can be undone."
+                : "لا يتغير شيء في الشريط الزمني حتى تختار — وكل تطبيق يمكن التراجع عنه."}
+            </p>
+          </div>
+        )}
+
+        {audioAiUndoStack.length > 0 && (
+          <div
+            data-testid="audio-ai-undo-bar"
+            className="mb-2 px-3 py-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between gap-2"
+          >
+            <span className="text-[11px] font-bold text-foreground truncate">
+              {en
+                ? `Last AI audio change applied (${audioAiUndoStack.length} undo step${audioAiUndoStack.length > 1 ? "s" : ""})`
+                : `آخر تغيير صوتي مطبق (${audioAiUndoStack.length} خطوة تراجع)`}
+            </span>
+            <button
+              type="button"
+              data-testid="audio-ai-undo-button"
+              onClick={undoLastAudioAi}
+              className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shrink-0"
+            >
+              {en ? "Undo" : "تراجع"}
+            </button>
+          </div>
+        )}
+
         {tab === "record" && (
           <VoiceRecorderTab currentTime={currentTime} addAudioTrack={addAudioTrack} />
         )}
@@ -948,75 +1402,7 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                 ? audioTracks.find((t) => t.id === selectedAudioTrackId)?.url
                 : audioTracks[0]?.url) || undefined
             }
-            onApplyResult={(resData) => {
-              const newUrl =
-                resData?.enhancedAudioUrlOrBase64 ||
-                resData?.outputAudioBase64OrUrl ||
-                resData?.stems?.vocals ||
-                resData?.stems?.instrumental;
-
-              if (newUrl) {
-                const resolvedSource = resData?.resolvedAudioSource;
-                const targetTrack =
-                  audioTracks.find((t) => t.id === selectedAudioTrackId) || audioTracks[0];
-
-                if (targetTrack && (!resolvedSource || resolvedSource.type === "audio-track")) {
-                  // Update selected track in-place directly on the matrix
-                  updateAudioTrack(targetTrack.id, { url: newUrl });
-                  toast.success(
-                    en
-                      ? "Applied audio enhancement directly to selected track!"
-                      : "تم تطبيق معالجة الصوت المباشرة وتحديث نفس المسار بنجاح!"
-                  );
-                } else if (resolvedSource?.type === "clip-video-audio" && resolvedSource.associatedClipId) {
-                  const clipId = resolvedSource.associatedClipId;
-                  // Update clip's processed audio and mute original audio to prevent doubling
-                  setClips((prev) => prev.map((c) => c.id === clipId ? { ...c, processedAudioUrl: newUrl, muteOriginalAudio: true } : c));
-
-                  // Add or update synchronized audio track
-                  const existingLinkedTrack = audioTracks.find((t) => t.clipId === clipId);
-                  if (existingLinkedTrack) {
-                    updateAudioTrack(existingLinkedTrack.id, { url: newUrl, muted: false });
-                  } else {
-                    addAudioTrack({
-                      name: en ? "Enhanced Video Audio" : "صوت الفيديو المنقى",
-                      url: newUrl,
-                      start: resolvedSource.start || 0,
-                      offset: resolvedSource.offset || 0,
-                      duration: resolvedSource.duration || totalDuration || 10,
-                      sourceDuration: resolvedSource.duration || totalDuration || 10,
-                      volume: 1.0,
-                      muted: false,
-                      fx: "none",
-                      color: "#10b981",
-                      kind: "video-audio",
-                      clipId,
-                    });
-                  }
-                  toast.success(
-                    en
-                      ? "Extracted and synchronized enhanced video audio!"
-                      : "تم استخراج ومعالجة صوت الفيديو وتزامن المسار الصوتي الجديد بنجاح!"
-                  );
-                } else {
-                  // Fallback: add a single track if none exists
-                  addAudioTrack({
-                    name: en ? "Processed Audio Track" : "مسار الصوت المنقى",
-                    url: newUrl,
-                    start: currentTime,
-                    offset: 0,
-                    duration: totalDuration || 10,
-                    sourceDuration: totalDuration || 10,
-                    volume: 1.0,
-                    muted: false,
-                    fx: "none",
-                    color: "#8b5cf6",
-                    kind: "music",
-                  });
-                  toast.success(en ? "Added Processed Audio Track!" : "تمت إضافة مسار الصوت المعالج!");
-                }
-              }
-            }}
+            onApplyResult={(resData) => handleAudioAiResult(resData)}
           />
         )}
         {tab === "music" && (
@@ -1092,11 +1478,69 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
             >
               <Mic className="w-4 h-4 text-emerald-400" />
               <div className="flex-1 text-right">
-                <p className="text-xs font-bold text-foreground">{en ? "Extract audio from video" : "استخراج صوت من الفيديو"}</p>
-                <p className="text-[10px] text-muted-foreground">{en ? "Adds to timeline and saves to your library" : "يضيفه للشريط الزمني ويحفظه في مكتبتك تلقائياً"}</p>
+                <p className="text-xs font-bold text-foreground">{en ? "Extract audio from timeline video" : "استخراج صوت من فيديو في المشروع"}</p>
+                <p className="text-[10px] text-muted-foreground">{en ? "Adds to timeline only — no auto-save" : "يضيفه للشريط الزمني فقط — بدون حفظ تلقائي"}</p>
               </div>
               {busy && <Loader2 className="w-4 h-4 animate-spin text-primary" />}
             </button>
+
+            <button
+              disabled={busy}
+              onClick={onPickVideoFromPhone}
+              className="w-full flex items-center gap-2 p-3 rounded-2xl bg-card border border-border hover:border-primary/50 transition-all"
+            >
+              <Smartphone className="w-4 h-4 text-sky-400" />
+              <div className="flex-1 text-right">
+                <p className="text-xs font-bold text-foreground">{en ? "Video from phone gallery" : "فيديو من معرض الهاتف"}</p>
+                <p className="text-[10px] text-muted-foreground">{en ? "Pick a stored video and extract its audio to the timeline" : "اختر فيديو مخزناً على جهازك واستخرج صوته إلى الشريط الزمني"}</p>
+              </div>
+            </button>
+            <input
+              ref={videoPickRef}
+              data-testid="music-video-picker-input"
+              type="file"
+              accept="video/*"
+              hidden
+              onChange={onVideoFilePicked}
+            />
+
+            {pendingExtracted.length > 0 && (
+              <div
+                data-testid="pending-extracted-bar"
+                className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30"
+              >
+                <div className="text-right min-w-0">
+                  <p className="text-[11px] font-bold text-foreground">
+                    {en
+                      ? `${pendingExtracted.length} extracted track${pendingExtracted.length > 1 ? "s" : ""} ready`
+                      : `${pendingExtracted.length} مقطع صوتي مستخرج جاهز`}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {en ? "Saved to timeline only until you confirm" : "أضيف إلى الشريط الزمني فقط حتى تؤكد الحفظ"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onSaveExtractedToLibrary()}
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>{en ? "Save to library" : "حفظ في المكتبة"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingExtracted([])}
+                    className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground"
+                    title={en ? "Dismiss" : "إخفاء"}
+                    aria-label={en ? "Dismiss extracted save prompt" : "إخفاء تذكير حفظ المستخرج"}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Music & Songs Library */}
             <div className="pt-2">
