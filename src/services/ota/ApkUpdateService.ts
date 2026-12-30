@@ -15,6 +15,10 @@ import { Capacitor, callNative } from "@/lib/native";
 export interface AppUpdateManifest {
   available: boolean;
   supportedSdk: boolean;
+  /** "major" = new version/release; "minor" = in-place refresh of the same version. */
+  releaseKind?: "major" | "minor" | string;
+  /** True when the update is an in-place refresh (same versionCode, new APK hash). */
+  inPlace?: boolean;
   currentVersionName: string;
   currentVersionCode: number;
   versionName: string;

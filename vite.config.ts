@@ -169,7 +169,7 @@ export default defineConfig(({ mode }) => ({
         clientsClaim: true,
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,mp4}"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [
           /^\/api/,
@@ -208,11 +208,22 @@ export default defineConfig(({ mode }) => ({
             }
           },
           {
-            urlPattern: /^\/audio\/.*|\.(?:mp3|wav|ogg)$/i,
+            // Bundled stock overlays (PNG/MP4) are immutable: precached above
+            // and kept in a dedicated cache so the library works fully offline.
+            urlPattern: /\/audio\/stock-overlays\/.*/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "stock-overlays-cache",
+              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 24 * 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] }
+            }
+          },
+          {
+            urlPattern: /^\/audio\/.*|\.(?:mp3|wav|ogg|mp4|m4a|aac)$/i,
             handler: "CacheFirst",
             options: {
               cacheName: "audio-cache",
-              expiration: { maxEntries: 40, maxAgeSeconds: 30 * 24 * 60 * 60 },
+              expiration: { maxEntries: 60, maxAgeSeconds: 30 * 24 * 60 * 60 },
               cacheableResponse: { statuses: [0, 200] },
               rangeRequests: true
             }

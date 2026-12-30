@@ -26,6 +26,10 @@ import { parseBrief } from "./brief";
 import { normalizeArabic } from "./text";
 import { describeUnderstanding } from "./videoUnderstanding";
 import {
+  planTopicMotionGraphics,
+  type MotionStoryboard,
+} from "@/lib/motionPlanner";
+import {
   computeFilterAdjustments,
   overlayCountForDuration,
   paletteForStyle,
@@ -75,19 +79,19 @@ const MOOD_MUSIC: Record<Exclude<AgentMusicMood, "auto">, string> = {
 };
 
 const STYLE_CAPTION: Record<AgentStyle, string> = {
-  auto: "capcut-karaoke",
-  cinematic: "cinematic-title",
-  energetic: "capcut-karaoke",
-  vlog: "clean-fade",
-  tutorial: "swiss-clean",
-  food: "viral-pop",
-  travel: "instagram-creator",
-  sports: "sports-score-bar",
-  retro: "retro-vhs-80s",
-  luxury: "golden-luxury",
-  podcast: "podcast-clean",
-  product: "high-hook",
-  gaming: "gaming-impact",
+  auto: "anim-karaoke",
+  cinematic: "clean-cinema",
+  energetic: "anim-word-by-word",
+  vlog: "clean-white",
+  tutorial: "clean-tech",
+  food: "box-yellow",
+  travel: "box-pill",
+  sports: "emphasis-contrast",
+  retro: "box-navy",
+  luxury: "clean-cinema",
+  podcast: "box-dark",
+  product: "emphasis-big-small",
+  gaming: "stacked-yellow",
 };
 
 /** Real FilterType entries that exist in the renderer, per editing style. */
@@ -162,22 +166,22 @@ export function chooseMusicTrackId(brief: AgentBrief): string {
 
 export function chooseCaptionTemplateId(brief: AgentBrief): string {
   const available = new Set(TEXT_TEMPLATES.map((t) => t.id));
-  const pick = (id: string) => (available.has(id) ? id : "capcut-karaoke");
+  const pick = (id: string) => (available.has(id) ? id : "anim-karaoke");
   switch (brief.captionStyleHint) {
     case "words":
-      return pick("capcut-word-by-word");
+      return pick("anim-word-by-word");
     case "keywords":
-      return pick("capcut-smart-keywords");
+      return pick("emphasis-keyword-color");
     case "big-keywords":
-      return pick("capcut-keyword-power");
+      return pick("emphasis-big-small");
     case "karaoke":
-      return pick("capcut-karaoke");
+      return pick("anim-karaoke");
     case "bold":
-      return pick("word-punch");
+      return pick("stacked-bold");
     case "minimal":
-      return pick("clean-fade");
+      return pick("clean-white");
     case "neon":
-      return pick("neon-pulse");
+      return pick("anim-karaoke");
     default:
       return pick(STYLE_CAPTION[brief.style] ?? STYLE_CAPTION.auto);
   }
@@ -274,6 +278,27 @@ function step(
   };
 }
 
+/**
+ * Topic-aware motion storyboard for prompts that describe a real topic and do
+ * not pin explicit literal text or preset hints. Explicit requests keep their
+ * exact behavior through the existing typography/preset pipeline.
+ */
+export function planMotionStoryboard(
+  brief: AgentBrief,
+  duration: number
+): MotionStoryboard | undefined {
+  if (!brief.wantMotionGraphics) return undefined;
+  if (brief.motionPresetHints?.length || brief.motionText || brief.titleText) return undefined;
+  const storyboard = planTopicMotionGraphics({
+    prompt: brief.raw,
+    title: brief.motionText ?? brief.titleText,
+    language: brief.language,
+    style: brief.style,
+    duration,
+  });
+  return storyboard.topic !== "general" ? storyboard : undefined;
+}
+
 export function resolveZoomDirection(
   brief: AgentBrief,
   understanding?: DirectorUnderstanding
@@ -351,12 +376,15 @@ export function planAgent(
   const shapesEnabled = (brief.wantShapes || brief.wantLines) && summary.mediaCount > 0;
   const zoomEnabled = brief.wantZoom && visualCount > 0;
   const keyframesEnabled = brief.wantKeyframes && summary.mediaCount > 0;
+  const motionStoryboard = planMotionStoryboard(brief, targetDuration);
   const motionPresetIds = brief.wantMotionGraphics
-    ? selectMotionPresetPool(
-        brief.style,
-        understanding?.avgMotion,
-        brief.motionPresetHints
-      ).slice(0, overlayCountForDuration(targetDuration, 5, 7))
+    ? motionStoryboard
+      ? Array.from(new Set(motionStoryboard.scenes.map((scene) => scene.preset)))
+      : selectMotionPresetPool(
+          brief.style,
+          understanding?.avgMotion,
+          brief.motionPresetHints
+        ).slice(0, overlayCountForDuration(targetDuration, 5, 7))
     : [];
   const shapePresetIds =
     brief.wantShapes || brief.wantLines
@@ -513,17 +541,21 @@ export function planAgent(
       {
         title: "موشن جرافيك",
         detail: motionEnabled
-          ? brief.titleText
-            ? `موشن جرافيك نصي متحرك للنص «${brief.titleText}» بألوان المشهد (${palette.accent}).`
-            : `طبقات موشن جرافيك حقيقية (${motionPresetIds.length} أنماط) على ذروات الحركة المقاسة باللون ${palette.accent}.`
+          ? motionStoryboard
+            ? `فهمت الموضوع «${motionStoryboard.topicLabelAr}» وأخطط ${motionStoryboard.scenes.length} مشاهد موشن احترافية (${motionStoryboard.scenes.map((scene) => scene.preset).join("، ")}) بألوان المشهد (${palette.accent}).`
+            : brief.titleText
+              ? `موشن جرافيك نصي متحرك للنص «${brief.titleText}» بألوان المشهد (${palette.accent}).`
+              : `طبقات موشن جرافيك حقيقية (${motionPresetIds.length} أنماط) على ذروات الحركة المقاسة باللون ${palette.accent}.`
           : "لم يُطلب موشن جرافيك.",
       },
       {
         title: "Motion graphics",
         detail: motionEnabled
-          ? brief.titleText
-            ? `Animated motion-graphic typography for “${brief.titleText}” in the scene palette (${palette.accent}).`
-            : `Real procedural motion-graphic layers (${motionPresetIds.length} presets) on measured motion peaks, accent ${palette.accent}.`
+          ? motionStoryboard
+            ? `Understood the “${motionStoryboard.topicLabelEn}” topic and planned ${motionStoryboard.scenes.length} professional motion scenes (${motionStoryboard.scenes.map((scene) => scene.preset).join(", ")}) in the scene palette (${palette.accent}).`
+            : brief.titleText
+              ? `Animated motion-graphic typography for “${brief.titleText}” in the scene palette (${palette.accent}).`
+              : `Real procedural motion-graphic layers (${motionPresetIds.length} presets) on measured motion peaks, accent ${palette.accent}.`
           : "Motion graphics not requested.",
       }
     ),
@@ -698,6 +730,9 @@ export function planAgent(
       : {}),
     ...(brief.motionText ? { motionText: brief.motionText } : {}),
     ...(brief.motionPresetHints?.length ? { motionPresetHints: brief.motionPresetHints } : {}),
+    ...(motionStoryboard
+      ? { motionTopic: motionStoryboard.topic, motionStoryboard }
+      : {}),
     shapePresetIds,
     zoomDirection,
     accentColor: palette.accent,
@@ -884,13 +919,16 @@ export function applyPlanOverrides(
       }
     }
     if (brief.wantMotionGraphics) {
+      const nextStoryboard = planMotionStoryboard(brief, targetDuration);
       motionPresetIds.splice(
         0,
         motionPresetIds.length,
-        ...selectMotionPresetPool(brief.style, understanding?.avgMotion, brief.motionPresetHints).slice(
-          0,
-          overlayCountForDuration(targetDuration, 5, 7)
-        )
+        ...(nextStoryboard
+          ? Array.from(new Set(nextStoryboard.scenes.map((scene) => scene.preset)))
+          : selectMotionPresetPool(brief.style, understanding?.avgMotion, brief.motionPresetHints).slice(
+              0,
+              overlayCountForDuration(targetDuration, 5, 7)
+            ))
       );
     } else {
       motionPresetIds.length = 0;
@@ -939,6 +977,22 @@ export function applyPlanOverrides(
     zoomDirection = resolveZoomDirection(brief, understanding);
   }
 
+  const finalStoryboard = planMotionStoryboard(brief, targetDuration);
+  if (brief.wantMotionGraphics) {
+    motionPresetIds.splice(
+      0,
+      motionPresetIds.length,
+      ...(finalStoryboard
+        ? Array.from(new Set(finalStoryboard.scenes.map((scene) => scene.preset)))
+        : selectMotionPresetPool(brief.style, understanding?.avgMotion, brief.motionPresetHints).slice(
+            0,
+            overlayCountForDuration(targetDuration, 5, 7)
+          ))
+    );
+  } else {
+    motionPresetIds.length = 0;
+  }
+
   return {
     ...plan,
     brief,
@@ -955,6 +1009,9 @@ export function applyPlanOverrides(
     targetDuration,
     language: brief.language,
     motionPresetIds,
+    ...(finalStoryboard
+      ? { motionTopic: finalStoryboard.topic, motionStoryboard: finalStoryboard }
+      : { motionStoryboard: undefined, motionTopic: undefined }),
     motionText: brief.motionText,
     shapePresetIds,
     zoomDirection,

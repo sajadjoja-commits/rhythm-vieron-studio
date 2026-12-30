@@ -1,10 +1,7 @@
 import { extractVideoAudioFile } from "@/lib/extractVideoAudio";
 import { getAudioDuration } from "@/lib/audioLibrary";
-import {
-  getGenreCoverImage,
-  persistUploadedMusicTrack,
-  type BuiltinTrack,
-} from "@/lib/builtinMusic";
+import { getGenreCoverImage, type BuiltinTrack } from "@/lib/builtinMusic";
+import { persistExtractedAudioTrack } from "@/lib/extractedAudioLibrary";
 import type { MediaInput } from "@/lib/mediaInput";
 
 export interface ExtractAndSaveVideoAudioOptions {
@@ -101,7 +98,7 @@ export async function saveExtractedAudioToLibrary(
 ): Promise<ExtractedVideoAudioResult> {
   if (result.persisted) return result;
 
-  const { track: savedTrack, persisted } = await persistUploadedMusicTrack(result.track, result.file);
+  const { track: savedTrack, persisted } = await persistExtractedAudioTrack(result.track, result.file);
   const playableUrl = savedTrack.url || result.playableUrl;
   if (playableUrl !== result.playableUrl && result.playableUrl.startsWith("blob:")) {
     try {

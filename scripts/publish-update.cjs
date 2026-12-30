@@ -7,11 +7,19 @@
  * signing server. Android still verifies the APK signature at install time,
  * so a tampered manifest cannot install anything that was not signed by you.
  *
+ * Release policy (see scripts/lib/release-policy.cjs):
+ *   --kind major  big changes: requires a bumped version (new tag/Release).
+ *   --kind minor  small changes: same version, update the existing Release in place.
+ *   When omitted, src/build_info.json `releaseKind` is used, otherwise the kind
+ *   is derived by comparing against the last published manifest mirror.
+ *
  * Usage:
  *   node scripts/publish-update.cjs [--apk <path>] [--url <apkUrl>]
+ *                                   [--kind major|minor]
  *                                   [--notes-ar "<text>"] [--notes-ar-file <path>]
  *                                   [--notes-en "<text>"] [--notes-en-file <path>]
  *                                   [--out <manifest path>] [--critical]
+ *                                   [--mirror <published mirror path>]
  *
  * Defaults:
  *   --apk   android/app/build/outputs/apk/debug/app-debug.apk
@@ -22,6 +30,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { classifyRelease } = require("./lib/release-policy.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const REPO = "sajadjoja-commits/rhythm-vieron-studio";
@@ -78,9 +87,38 @@ const apkUrl = String(
   arg("url", `https://github.com/${REPO}/releases/download/${tag}/VIERON-${versionName}.apk`)
 );
 const outPath = path.resolve(ROOT, arg("out", "artifacts/vieron-update.json"));
+const mirrorPath = path.resolve(ROOT, arg("mirror", "artifacts/vieron-update.json"));
 
 if (!apkUrl.startsWith("https://")) {
   console.error("[publish-update] Refusing a non-HTTPS apkUrl.");
+  process.exit(1);
+}
+
+let previousManifest = null;
+try {
+  if (fs.existsSync(mirrorPath)) {
+    previousManifest = JSON.parse(fs.readFileSync(mirrorPath, "utf8"));
+  }
+} catch {
+  console.warn(`[publish-update] Could not read previous manifest at ${mirrorPath}; treating as first publish.`);
+  previousManifest = null;
+}
+
+const requestedKind = arg(
+  "kind",
+  arg("in-place", false) === true ? "minor" : buildInfo.releaseKind || undefined
+);
+
+let release;
+try {
+  release = classifyRelease({
+    kind: requestedKind === true ? undefined : requestedKind,
+    versionName,
+    versionCode,
+    previous: previousManifest,
+  });
+} catch (err) {
+  console.error(`[publish-update] ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }
 
@@ -90,6 +128,8 @@ const checksum = sha256(apkPath);
 const manifest = {
   versionCode,
   versionName,
+  releaseKind: release.kind,
+  inPlace: release.kind === "minor",
   apkUrl,
   sha256: checksum,
   sizeBytes: stats.size,
@@ -105,17 +145,18 @@ fs.writeFileSync(outPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
 // Always keep the repository mirror in sync, without rewriting the same file
 // twice when --out already points at artifacts/vieron-update.json.
-const mirrorPath = path.join(ROOT, "artifacts", "vieron-update.json");
 if (path.resolve(mirrorPath) !== path.resolve(outPath)) {
   fs.mkdirSync(path.dirname(mirrorPath), { recursive: true });
   fs.writeFileSync(mirrorPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
+const isMinor = release.kind === "minor";
 console.log("");
 console.log("  VIERON UPDATE MANIFEST");
 console.log("  ----------------------");
 console.log(`  APK        : ${apkPath}`);
 console.log(`  Version    : ${versionName} (code ${versionCode})`);
+console.log(`  Release    : ${isMinor ? "in-place (minor) — same version, replaces the APK in the existing release" : "major — new version and new GitHub Release"}`);
 console.log(`  Size       : ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
 console.log(`  SHA-256    : ${checksum}`);
 console.log(`  apkUrl     : ${apkUrl}`);
@@ -123,8 +164,15 @@ console.log(`  Manifest   : ${outPath}`);
 console.log(`  Mirror     : ${mirrorPath}`);
 console.log("");
 console.log("  Publish (free, no OTA service):");
-console.log(`    gh release create ${tag} "${apkPath}" "${outPath}" --title "VIERON ${versionName}"`);
-console.log("    gh release upload ${tag} ... for later builds");
+if (isMinor) {
+  console.log(`    cp "${apkPath}" "VIERON-${versionName}.apk"`);
+  console.log(`    gh release upload ${tag} "VIERON-${versionName}.apk" "${outPath}" --clobber`);
+  console.log(`    gh release edit ${tag} --latest`);
+  console.log("  Existing installs of this version receive it as an in-place update (same versionCode, new APK hash).");
+} else {
+  console.log(`    gh release create ${tag} "${apkPath}" "${outPath}" --title "VIERON ${versionName}" --latest`);
+  console.log("    gh release upload ${tag} ... for later builds");
+}
 console.log("");
 console.log("  The manifest must be reachable as:");
 console.log(`    https://github.com/${REPO}/releases/latest/download/vieron-update.json`);

@@ -23,13 +23,20 @@ import {
   setAutoUpdateEnabled,
   subscribeUpdateDelivery,
 } from "@/services/ota/updateDelivery";
-import { requestSystemNotificationPermission } from "@/lib/systemNotifications";
+import {
+  getNotificationPermissionState,
+  requestNotificationPermission,
+  sendTestNotification,
+  type NotificationPermissionState,
+} from "@/lib/notificationBootstrap";
 
 const SettingsScreen = (_props: SettingsScreenProps) => {
   const { installed, install, isNative } = useInstallPrompt();
   const [theme, setTheme] = useState<"dark" | "light" | "auto">(() => (localStorage.getItem("vireon:theme") as any) || "dark");
   const [lang, setLangState] = useState<"ar" | "en">(() => (localStorage.getItem("vireon:lang") as any) || "ar");
   const [notifications, setNotifications] = useState(() => localStorage.getItem("vireon:notifications") !== "0");
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() => getNotificationPermissionState());
+  const [notifTestMessage, setNotifTestMessage] = useState<string | null>(null);
   const [autoUpdate, setAutoUpdateState] = useState(() => isAutoUpdateEnabled());
   const [storageUsed, setStorageUsed] = useState("...");
   const [showDebug, setShowDebug] = useState(false);
@@ -96,12 +103,55 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
 
   const handleTheme = (th: "dark" | "light" | "auto") => { setTheme(th); localStorage.setItem("vireon:theme", th); applyThemeToDOM(th); };
   const handleLang = (l: "ar" | "en") => { setLangState(l); applyLang(l); };
+  useEffect(() => {
+    const onPermission = () => setNotifPermission(getNotificationPermissionState());
+    window.addEventListener("vireon_notification_permission_changed", onPermission);
+    return () => window.removeEventListener("vireon_notification_permission_changed", onPermission);
+  }, []);
+
   const handleNotifications = () => {
     const next = !notifications;
     setNotifications(next);
+    setNotifTestMessage(null);
     localStorage.setItem("vireon:notifications", next ? "1" : "0");
-    if (next) void requestSystemNotificationPermission();
+    if (next) {
+      void requestNotificationPermission("settings").then(() => {
+        setNotifPermission(getNotificationPermissionState());
+      });
+    }
   };
+
+  const handleTestNotification = async () => {
+    if (!notifications) {
+      setNotifTestMessage(lang === "en" ? "Enable notifications first." : "فعّل الإشعارات أولاً.");
+      return;
+    }
+    setNotifTestMessage(lang === "en" ? "Sending…" : "جاري الإرسال…");
+    const result = await sendTestNotification();
+    setNotifTestMessage(
+      result.shown
+        ? (lang === "en" ? "Test notification sent." : "تم إرسال الإشعار التجريبي.")
+        : (lang === "en"
+            ? "Saved in the app center. Allow system notifications to see it outside the app."
+            : "حُفظ في مركز الإشعارات. اسمح بإشعارات النظام ليظهر خارج التطبيق.")
+    );
+    setNotifPermission(getNotificationPermissionState());
+  };
+
+  const permissionLabel = (() => {
+    if (!notifications) return lang === "en" ? "Notifications are off" : "الإشعارات متوقفة";
+    switch (notifPermission) {
+      case "granted":
+        return lang === "en" ? "System permission granted" : "إذن إشعارات النظام ممنوح";
+      case "denied":
+        return lang === "en" ? "System permission denied — open system settings" : "إذن النظام مرفوض — افتح إعدادات النظام";
+      case "prompt":
+      case "prompted":
+        return lang === "en" ? "System permission not granted yet" : "إذن النظام غير ممنوح بعد";
+      default:
+        return lang === "en" ? "In-app notifications only" : "إشعارات داخل التطبيق فقط";
+    }
+  })();
   const handleClearCache = async () => { try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); localStorage.removeItem("vireon:projects"); localStorage.removeItem("vireon:trash"); setStorageUsed("0 MB"); } catch {} };
 
   const profile = getLocalProfile();
@@ -148,6 +198,31 @@ const SettingsScreen = (_props: SettingsScreenProps) => {
           <div className="flex items-center gap-2">{notifications ? <Bell className="w-4 h-4 text-primary" /> : <BellOff className="w-4 h-4 text-muted-foreground" />}<p className="text-sm font-bold text-foreground">{t("settings.notifications")}</p></div>
           <div className={`w-10 h-6 rounded-full transition-all flex items-center px-0.5 ${notifications ? "bg-primary" : "bg-secondary"}`}><div className={`w-5 h-5 rounded-full bg-card shadow transition-transform ${notifications ? "translate-x-4" : "translate-x-0"}`} /></div>
         </button>
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2">
+          <span className={`text-[10px] ${notifPermission === "denied" ? "text-amber-500" : "text-muted-foreground"}`}>{permissionLabel}</span>
+          <button
+            type="button"
+            onClick={handleTestNotification}
+            data-testid="test-notification-button"
+            className="shrink-0 rounded-lg bg-secondary px-2.5 py-1 text-[10px] font-bold text-foreground hover:bg-secondary/80"
+          >
+            {lang === "en" ? "Test notification" : "إشعار تجريبي"}
+          </button>
+        </div>
+        {notifTestMessage && (
+          <p className="mt-1.5 text-[10px] text-muted-foreground" data-testid="test-notification-status">{notifTestMessage}</p>
+        )}
+        {notifications && (notifPermission === "prompt" || notifPermission === "prompted") && (
+          <button
+            type="button"
+            onClick={() => {
+              void requestNotificationPermission("settings").then(() => setNotifPermission(getNotificationPermissionState()));
+            }}
+            className="mt-2 w-full rounded-lg bg-primary/15 py-1.5 text-[10px] font-bold text-primary border border-primary/30"
+          >
+            {lang === "en" ? "Allow system notifications" : "السماح بإشعارات النظام"}
+          </button>
+        )}
       </div>
       <div className="bg-card border border-border rounded-2xl p-4 mb-4">
         <div className="flex items-center justify-between mb-3"><div className="flex items-center gap-2"><HardDrive className="w-4 h-4 text-primary" /><p className="text-sm font-bold text-foreground">{t("settings.storage")}</p></div><span className="text-[10px] text-muted-foreground">{storageUsed}</span></div>

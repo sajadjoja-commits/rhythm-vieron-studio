@@ -37,7 +37,7 @@ import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nat
 import { matchesMediaKind, type MediaKind } from "@/lib/mediaValidation";
 import { describeVideoAudioError } from "@/lib/extractVideoAudio";
 import { extractVideoAudio, saveExtractedAudioToLibrary, type ExtractedVideoAudioResult } from "@/lib/extractAudioLibrary";
-import { removeSavedMusicTrack } from "@/lib/builtinMusic";
+import { removeExtractedAudioTrack } from "@/lib/extractedAudioLibrary";
 import { aiRuntime } from "@/ai/runtime/AIRuntime";
 import type { AITaskType } from "@/ai/types/ai";
 import { aiPlugins } from "@/ai/plugins";
@@ -45,7 +45,6 @@ import { AIJobProgress, DeviceResourceProfile } from "@/ai/runtime/types";
 import { getLang, isRTL } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
 import { PayloadValidator } from "@/ai/utils/PayloadValidator";
-import { BeforeAfterSlider } from "@/components/ui/BeforeAfterSlider";
 import { ImagePreviewEngine } from "@/components/imageAi/ImagePreviewEngine";
 import { AILoadingOverlay } from "@/components/ui/AILoadingOverlay";
 import { BackgroundRemovalResult } from "@/components/imageAi/BackgroundRemovalResult";
@@ -310,59 +309,6 @@ const getToolInputKind = (tool: AIToolConfig | null): MediaKind => {
   if (tool?.accept === "audio") return "audio";
   return tool?.category === "image" ? "image" : tool?.category === "audio" ? "audio" : "video";
 };
-
-/**
- * Builds a short, fully offline sample clip: a voiced tone plus low-level
- * broadband noise and a mains hum, so the denoise/separation tools have
- * something real to act on without any network request.
- */
-function createSampleAudioDataUrl(seconds = 4, sampleRate = 44100): string {
-  const total = Math.floor(seconds * sampleRate);
-  const pcm = new Int16Array(total);
-  for (let i = 0; i < total; i++) {
-    const t = i / sampleRate;
-    const envelope = 0.5 + 0.5 * Math.sin(2 * Math.PI * 0.7 * t);
-    const voice =
-      0.32 * Math.sin(2 * Math.PI * 180 * t) +
-      0.18 * Math.sin(2 * Math.PI * 360 * t) +
-      0.09 * Math.sin(2 * Math.PI * 720 * t);
-    const hum = 0.05 * Math.sin(2 * Math.PI * 60 * t);
-    const noise = (Math.random() * 2 - 1) * 0.06;
-    const sample = Math.max(-1, Math.min(1, voice * envelope + hum + noise));
-    pcm[i] = Math.round(sample * 32767);
-  }
-
-  const header = new ArrayBuffer(44);
-  const view = new DataView(header);
-  const writeAscii = (offset: number, text: string) => {
-    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
-  };
-  const dataBytes = pcm.length * 2;
-  writeAscii(0, "RIFF");
-  view.setUint32(4, 36 + dataBytes, true);
-  writeAscii(8, "WAVE");
-  writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeAscii(36, "data");
-  view.setUint32(40, dataBytes, true);
-
-  const bytes = new Uint8Array(44 + dataBytes);
-  bytes.set(new Uint8Array(header), 0);
-  bytes.set(new Uint8Array(pcm.buffer), 44);
-
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunk)));
-  }
-  return `data:audio/wav;base64,${btoa(binary)}`;
-}
 
 interface AIStudioScreenProps {
   onBack?: () => void;
@@ -728,42 +674,6 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
     }
   };
 
-  // Helper to load sample media for easy 1-click testing
-  const handleLoadSampleMedia = (type: "image" | "video" | "audio") => {    playSfx("click");
-    if (type === "image") {
-      // High-quality SVG/Canvas sample image
-      const canvas = document.createElement("canvas");
-      canvas.width = 600;
-      canvas.height = 600;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        const grad = ctx.createLinearGradient(0, 0, 600, 600);
-        grad.addColorStop(0, "#1e1b4b");
-        grad.addColorStop(0.5, "#4c1d95");
-        grad.addColorStop(1, "#831843");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 600, 600);
-
-        ctx.fillStyle = "#f43f5e";
-        ctx.beginPath();
-        ctx.arc(300, 300, 140, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 32px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("Vireon AI Studio Sample", 300, 310);
-      }
-      const dataUrl = canvas.toDataURL("image/png");
-      replaceInputMedia({ url: dataUrl, name: "Sample_Photo.png" });
-      toast.info(en ? "Sample media loaded for testing" : "تم تحميل ملف وسائط تجريبي للاختبار");
-    } else if (type === "audio") {
-      // Sample audio is synthesised on-device so the "try it" flow works offline.
-      replaceInputMedia({ url: createSampleAudioDataUrl(), name: "Sample_Audio_Recording.wav" });
-      toast.info(en ? "Sample audio loaded for testing" : "تم تحميل ملف صوتي تجريبي للاختبار");
-    }
-  };
-
   const isAcceptedForToolCategory = (file: Pick<File, "type" | "name">) => {
     return matchesMediaKind(file, getToolInputKind(selectedTool));
   };
@@ -1009,7 +919,9 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
           }}
         >
           <div
-            className="w-full max-w-xl max-h-[90vh] overflow-y-auto no-scrollbar rounded-3xl bg-card border border-border p-6 shadow-2xl animate-in zoom-in-95 duration-200"
+            className={`w-full ${
+              resultData?.outputImageBase64OrUrl ? "max-w-3xl" : "max-w-xl"
+            } max-h-[92vh] overflow-y-auto no-scrollbar rounded-3xl bg-card border border-border p-4 sm:p-6 shadow-2xl animate-in zoom-in-95 duration-200`}
             dir={rtl ? "rtl" : "ltr"}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1140,18 +1052,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                   />
                   </>
 
-                  {selectedInputKind !== "video" && (
-                    <button
-                      onClick={() => handleLoadSampleMedia(selectedTool.category)}
-                      className="flex flex-col items-center justify-center p-4 rounded-2xl border border-border hover:border-primary/50 bg-card hover:bg-secondary/40 transition-colors text-center"
-                    >
-                      <Sparkles className="w-6 h-6 text-amber-500 mb-1.5" />
-                      <span className="text-xs font-bold text-foreground">{en ? "Use Sample" : "ملف تجريبي"}</span>
-                      <span className="text-[9px] text-muted-foreground mt-0.5">
-                        {en ? "Quick 1-click test" : "تجربة فورية بنقرة واحدة"}
-                      </span>
-                    </button>
-                  )}
+
                 </div>
               )}
             </div>
@@ -1413,56 +1314,49 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                 {/* Preview Outputs */}
                 {resultData.outputImageBase64OrUrl && (
                   <div className="space-y-3">
-                    {inputMedia?.url ? (
-                      <div className="h-72 rounded-2xl overflow-hidden border border-border">
-                        <ImagePreviewEngine
-                          {...({} as any)}
-                          originalUrl={inputMedia.url}
-                          processedUrl={resultData.outputImageBase64OrUrl}
-                          isTransparent={selectedTool.actionName === "remove-background"}
-                          className="h-full w-full"
-                        />
-                      </div>
-                    ) : (
-                      <div className="relative rounded-xl overflow-hidden border border-border max-h-60 flex items-center justify-center bg-black/40">
-                        <img
-                          src={resultData.outputImageBase64OrUrl}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                          className="max-h-60 object-contain"
-                        />
-                      </div>
-                    )}
-                    {selectedTool.actionName === "remove-background" && (
+                    <div className="w-full h-[min(66vh,620px)] min-h-[300px] overflow-hidden rounded-2xl border border-border bg-slate-950 shadow-inner">
+                      <ImagePreviewEngine
+                        originalImage={inputMedia?.url || ""}
+                        processedImage={resultData.outputImageBase64OrUrl}
+                        originalWidth={resultData.width}
+                        originalHeight={resultData.height}
+                        aspectRatio="auto"
+                        isCutout={selectedTool.actionName === "remove-background"}
+                        showCheckerboard={selectedTool.actionName === "remove-background"}
+                        className="h-full w-full"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {selectedTool.actionName === "remove-background" && (
+                        <button
+                          type="button"
+                          onClick={() => setShowMaskEditorModal(true)}
+                          className="w-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow"
+                        >
+                          <Brush className="w-4 h-4" />
+                          <span>{en ? "Open Smart Mask Editor & Backgrounds" : "فتح محرر القناع وتخصيص الخلفيات"}</span>
+                        </button>
+                      )}
                       <button
-                        type="button"
-                        onClick={() => setShowMaskEditorModal(true)}
-                        className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow"
+                        onClick={async () => {
+                          try {
+                            const res = await fetch(resultData.outputImageBase64OrUrl);
+                            const blob = await res.blob();
+                            const { saveImageToGallery } = await import("@/services/NativeService");
+                            await saveImageToGallery(blob, `Vireon_AI_${selectedTool.actionName}.png`);
+                            toast.success(en ? "Image saved to gallery!" : "تم حفظ الصورة في الاستوديو!");
+                          } catch (err) {
+                            toast.error(en ? "Failed to save image" : "فشل حفظ الصورة");
+                          }
+                        }}
+                        className={`w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow ${
+                          selectedTool.actionName === "remove-background" ? "" : "sm:col-span-2"
+                        }`}
                       >
-                        <Brush className="w-4 h-4" />
-                        <span>{en ? "Open Smart Mask Editor & Backgrounds" : "فتح محرر القناع وتخصيص الخلفيات"}</span>
+                        <Download className="w-4 h-4" />
+                        {en ? "Save to Gallery" : "حفظ في الاستوديو"}
                       </button>
-                    )}
-                    <button
-                      onClick={async () => {
-                        try {
-                          const res = await fetch(resultData.outputImageBase64OrUrl);
-                          const blob = await res.blob();
-                          const { saveImageToGallery } = await import("@/services/NativeService");
-                          await saveImageToGallery(blob, `Vireon_AI_${selectedTool.actionName}.png`);
-                          toast.success(en ? "Image saved to gallery!" : "تم حفظ الصورة في الاستوديو!");
-                        } catch (err) {
-                          toast.error(en ? "Failed to save image" : "فشل حفظ الصورة");
-                        }
-                      }}
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow"
-                    >
-                      <Download className="w-4 h-4" />
-                      {en ? "Save to Gallery" : "حفظ في الاستوديو"}
-                    </button>
+                    </div>
                   </div>
                 )}
 
@@ -1585,8 +1479,8 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                           <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
                             {resultData.extractedAudioSaved
                               ? en
-                                ? "Saved to your Music library"
-                                : "تم حفظه في مكتبة الموسيقى"
+                                ? "Saved to extracted audio library"
+                                : "تم حفظه في مكتبة الصوت المستخرج"
                               : en
                               ? "Ready for this session — not saved to library"
                               : "جاهز لهذه الجلسة — غير محفوظ في المكتبة"}
@@ -1644,7 +1538,7 @@ const AIStudioScreen: React.FC<AIStudioScreenProps> = ({ onBack, onOpenPhotoEdit
                           type="button"
                           onClick={async () => {
                             try {
-                              await removeSavedMusicTrack(resultData.extractedAudioTrackId);
+                              await removeExtractedAudioTrack(resultData.extractedAudioTrackId);
                               setPendingExtractedAudio(null);
                               setResultData(null);
                               toast.success(

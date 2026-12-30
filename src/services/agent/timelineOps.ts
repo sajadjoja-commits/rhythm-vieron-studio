@@ -104,6 +104,7 @@ export function insertBrollCutaways(
       mediaRevision: media.mediaRevision,
       // The cutaway inherits the slot's entrance so the rhythm reads the same.
       transitionIn: clip.transitionIn,
+      transitionOut: clip.transitionOut,
     });
     usedMediaIds.push(media.id);
     inserted++;
@@ -194,6 +195,7 @@ export function removeSilentRanges(
         speedCurve: remapSpeedCurve(clip.speedCurve, clip, { in: a, out: b }),
       };
       if (index > 0) delete child.transitionIn;
+      if (index < usable.length - 1) delete child.transitionOut;
       out.push(child);
     });
   }
@@ -275,7 +277,7 @@ export interface RawCaptionChunk {
 const WORD_GAP_LIMIT = 0.9;
 
 /**
- * Group a transcript into short CapCut-style phrases (2–4 words). Word
+ * Group a transcript into short animated caption phrases (2–4 words). Word
  * timings are used when available; otherwise the phrase is distributed across
  * the segment by character count so timing never runs ahead of speech.
  */

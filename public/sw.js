@@ -106,6 +106,24 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Bundled stock overlay assets are immutable and small: cache-first so the
+  // stock library keeps working offline after the first open.
+  if (url.pathname.startsWith("/audio/stock-overlays/")) {
+    event.respondWith(
+      caches.match(request).then((cachedResponse) => {
+        if (cachedResponse) return cachedResponse;
+        return fetch(request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const responseToCache = networkResponse.clone();
+            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, responseToCache)).catch(() => {});
+          }
+          return networkResponse;
+        });
+      })
+    );
+    return;
+  }
+
   // Static Assets Strategy (Stale-While-Revalidate with Cache Fallback)
   event.respondWith(
     caches.match(request).then((cachedResponse) => {

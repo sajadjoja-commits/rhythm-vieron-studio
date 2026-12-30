@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#06070f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.75" cy="0.2" r="0.8">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="400" height="400" rx="28" fill="url(#bg)"/>
+  <rect width="400" height="400" rx="28" fill="url(#glow)"/>
+  <g fill="#22d3ee" fill-opacity="0.85"><rect x="42" y="240" width="16" height="40" rx="6"/><rect x="87" y="187" width="16" height="93" rx="6"/><rect x="127" y="134" width="16" height="146" rx="6"/><rect x="167" y="211" width="16" height="69" rx="6"/><rect x="207" y="158" width="16" height="122" rx="6"/><rect x="252" y="235" width="16" height="45" rx="6"/><rect x="297" y="182" width="16" height="98" rx="6"/><rect x="332" y="129" width="16" height="151" rx="6"/></g>
+  <rect x="0" y="300" width="400" height="100" fill="#000" fill-opacity="0.38"/>
+  <text x="28" y="338" fill="#ffffff" font-family="Cairo, system-ui, sans-serif" font-size="26" font-weight="800">Street Groove</text>
+  <text x="28" y="368" fill="#22d3ee" font-family="Cairo, system-ui, sans-serif" font-size="13" font-weight="700" letter-spacing="1.6">VIREON ORIGINALS</text>
+</svg>

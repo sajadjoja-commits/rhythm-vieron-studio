@@ -100,6 +100,7 @@ export interface Clip {
   in: number;
   out: number;
   transitionIn?: Transition;
+  transitionOut?: Transition;
   speed?: number;
   scale?: number;
   panX?: number;

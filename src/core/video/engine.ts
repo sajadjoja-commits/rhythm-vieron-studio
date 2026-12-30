@@ -177,7 +177,10 @@ export function selectVideoEngine(
     };
   }
 
-  if (singleClip.transitionIn && singleClip.transitionIn.type !== "none") {
+  if (
+    (singleClip.transitionIn && singleClip.transitionIn.type !== "none") ||
+    (singleClip.transitionOut && singleClip.transitionOut.type !== "none")
+  ) {
     return complexTimeline("Clip has transition effect", capabilities);
   }
 

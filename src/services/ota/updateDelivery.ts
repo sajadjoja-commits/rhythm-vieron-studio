@@ -309,6 +309,7 @@ async function doCheck(options: CheckUpdateOptions): Promise<CheckUpdateResult> 
       const alreadyReady =
         previous.phase === "ready" &&
         previous.manifest?.versionCode === manifest.versionCode &&
+        previous.manifest?.sha256 === manifest.sha256 &&
         Boolean(previous.downloadedPath);
       setState({
         phase: alreadyReady ? "ready" : "available",
@@ -320,14 +321,22 @@ async function doCheck(options: CheckUpdateOptions): Promise<CheckUpdateResult> 
         needsInstallPermission: false,
       });
 
+      const isInPlace = manifest.releaseKind === "minor" || manifest.inPlace === true;
       notifyUpdate(
         `available:${manifest.versionCode}:${manifest.sha256}`,
         `app-update-available-${manifest.versionCode}`,
-        bi(`تحديث جديد متاح (${manifest.versionName})`, `New update available (${manifest.versionName})`),
-        bi(
-          `الإصدار ${manifest.versionName} نزل (${formatBytes(manifest.sizeBytes)}). افتح الإعدادات للتحديث.`,
-          `Version ${manifest.versionName} is out (${formatBytes(manifest.sizeBytes)}). Open Settings to update.`
-        ),
+        isInPlace
+          ? bi(`تحديث صغير متاح (${manifest.versionName})`, `Minor update available (${manifest.versionName})`)
+          : bi(`تحديث جديد متاح (${manifest.versionName})`, `New update available (${manifest.versionName})`),
+        isInPlace
+          ? bi(
+              `تم تحديث الإصدار ${manifest.versionName} في مكانه (${formatBytes(manifest.sizeBytes)}). افتح الإعدادات لتثبيت التحديث.`,
+              `Version ${manifest.versionName} was refreshed in place (${formatBytes(manifest.sizeBytes)}). Open Settings to install it.`
+            )
+          : bi(
+              `الإصدار ${manifest.versionName} نزل (${formatBytes(manifest.sizeBytes)}). افتح الإعدادات للتحديث.`,
+              `Version ${manifest.versionName} is out (${formatBytes(manifest.sizeBytes)}). Open Settings to update.`
+            ),
         "⬆️"
       );
 
@@ -553,11 +562,15 @@ export function describeUpdateStatus(
           ? "أنت على أحدث نسخة ويب"
           : "You are on the latest web build";
     case "available":
-      return snapshot.manifest
-        ? ar
-          ? `الإصدار ${snapshot.manifest.versionName} متاح (${formatBytes(snapshot.manifest.sizeBytes)})`
-          : `Version ${snapshot.manifest.versionName} is available (${formatBytes(snapshot.manifest.sizeBytes)})`
-        : null;
+      if (!snapshot.manifest) return null;
+      if (snapshot.manifest.releaseKind === "minor" || snapshot.manifest.inPlace === true) {
+        return ar
+          ? `تحديث صغير داخل الإصدار ${snapshot.manifest.versionName} متاح (${formatBytes(snapshot.manifest.sizeBytes)})`
+          : `Minor in-place update for ${snapshot.manifest.versionName} is available (${formatBytes(snapshot.manifest.sizeBytes)})`;
+      }
+      return ar
+        ? `الإصدار ${snapshot.manifest.versionName} متاح (${formatBytes(snapshot.manifest.sizeBytes)})`
+        : `Version ${snapshot.manifest.versionName} is available (${formatBytes(snapshot.manifest.sizeBytes)})`;
     case "downloading":
       return ar
         ? `جاري تنزيل التحديث والتحقق من البصمة… ${Math.round(snapshot.downloadRatio * 100)}%`

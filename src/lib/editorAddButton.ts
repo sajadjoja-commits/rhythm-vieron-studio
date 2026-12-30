@@ -1,61 +1,33 @@
 /**
- * Placement helper for the timeline's square add-media (+) button.
+ * Placement helper for the timeline's add-media (+) button.
  *
- * The button must not sit on/next to the playhead ("cursor"). It is placed on
- * the opposite side of the playhead with a clear gap; only when there is not
- * enough room on that side does it flip to the other side, still keeping the
- * wider gap.
+ * The button belongs at the end of the clip strip, right after the last clip,
+ * so it stays in one predictable place instead of jumping around the playhead.
  */
-export interface AddButtonPlacementInput {
-  /** Playhead position in timeline pixels. */
-  playheadPx: number;
-  /** Width of the timeline content in pixels. */
+export interface AddButtonAtTrackEndInput {
+  /** Width of the clips track in pixels. */
   totalPx: number;
+  /** Gap between the last clip and the button (default 12px). */
+  gapPx?: number;
   /** Button width (default 44px). */
   buttonWidth?: number;
-  /** Gap from playhead to nearest button edge (default 74px). */
-  gapPx?: number;
-  /** Minimum left padding inside timeline when possible. */
-  edgePadPx?: number;
-  /** Maximum left coordinate allowed for the button. */
-  maxLeftPx?: number;
 }
 
-export interface AddButtonPlacement {
+export interface AddButtonAtTrackEndPlacement {
   left: number;
-  side: "left" | "right";
-  gapToPlayhead: number;
+  width: number;
+  /** Distance from the end of the last clip to the button's left edge. */
+  gapFromTrackEnd: number;
 }
 
-export function placeAddButtonOppositePlayhead(input: AddButtonPlacementInput): AddButtonPlacement {
-  const {
-    playheadPx,
-    totalPx,
-    buttonWidth = 44,
-    gapPx = 74,
-    edgePadPx = 8,
-    maxLeftPx,
-  } = input;
-  const safeWidth = Math.max(1, buttonWidth);
-  const safeGap = Math.max(0, gapPx);
-  const maxLeft = Math.max(edgePadPx, maxLeftPx ?? totalPx + 14 - safeWidth);
-
-  // Preferred side: left of the playhead (opposite the direction the playhead advances).
-  const leftCandidate = playheadPx - safeGap - safeWidth;
-  if (leftCandidate >= edgePadPx) {
-    const left = Math.min(maxLeft, leftCandidate);
-    return {
-      left,
-      side: "left",
-      gapToPlayhead: Math.max(0, playheadPx - (left + safeWidth)),
-    };
-  }
-
-  // No room on the left: place it to the right with the same wider gap.
-  const rightCandidate = Math.min(maxLeft, Math.max(edgePadPx, playheadPx + safeGap));
+export function placeAddButtonAtTrackEnd(input: AddButtonAtTrackEndInput): AddButtonAtTrackEndPlacement {
+  const { totalPx, gapPx = 12, buttonWidth = 44 } = input;
+  const safeTrackEnd = Number.isFinite(totalPx) ? Math.max(0, totalPx) : 0;
+  const safeGap = Number.isFinite(gapPx) ? Math.max(0, gapPx) : 12;
+  const safeWidth = Number.isFinite(buttonWidth) ? Math.max(1, buttonWidth) : 44;
   return {
-    left: rightCandidate,
-    side: "right",
-    gapToPlayhead: Math.max(0, rightCandidate - playheadPx),
+    left: safeTrackEnd + safeGap,
+    width: safeWidth,
+    gapFromTrackEnd: safeGap,
   };
 }

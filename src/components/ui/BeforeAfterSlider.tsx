@@ -122,26 +122,22 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({
         className="absolute inset-0 w-full h-full object-contain pointer-events-none"
         draggable={false}
       />
-      <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-emerald-600/90 backdrop-blur-md text-[11px] font-bold text-white shadow-lg z-10 pointer-events-none border border-white/20">
+      <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-emerald-600/90 backdrop-blur-md text-[11px] font-bold text-white shadow-lg z-30 pointer-events-none border border-white/20">
         {afterLabel}
       </div>
 
-      {/* Before Image (Clipped overlay) */}
+      {/* Before Image (Clipped overlay) — clip-path keeps both layers perfectly aligned */}
       <div
-        className="absolute inset-0 overflow-hidden"
-        style={{ width: `${sliderPosition}%` }}
+        className="absolute inset-0 overflow-hidden pointer-events-none"
+        style={{ clipPath: `inset(0 ${100 - sliderPosition}% 0 0)` }}
       >
         <img
           src={beforeImage}
           alt="Before"
-          className="absolute inset-0 w-full h-full object-contain max-w-none pointer-events-none"
-          style={{
-            width: containerRef.current ? `${containerRef.current.clientWidth}px` : "100%",
-            height: containerRef.current ? `${containerRef.current.clientHeight}px` : "100%",
-          }}
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
           draggable={false}
         />
-        <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-900/85 backdrop-blur-md text-[11px] font-bold text-slate-200 border border-white/10 shadow-lg z-10 pointer-events-none">
+        <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-900/85 backdrop-blur-md text-[11px] font-bold text-slate-200 border border-white/10 shadow-lg z-30 pointer-events-none">
           {beforeLabel}
         </div>
       </div>

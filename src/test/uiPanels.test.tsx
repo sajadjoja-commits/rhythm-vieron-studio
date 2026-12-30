@@ -36,6 +36,7 @@ const mediaStub = vi.hoisted(() => ({
   removeVfx: vi.fn(),
   totalDuration: 10,
   setTransition: vi.fn(),
+  setTransitionOut: vi.fn(),
 }));
 
 vi.mock("@/context/MediaContext", async (importOriginal) => {

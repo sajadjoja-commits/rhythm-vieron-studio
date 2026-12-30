@@ -65,7 +65,12 @@ import {
   extractVideoAudioFile,
 } from "@/lib/extractVideoAudio";
 import { extractAndSaveVideoAudio, extractVideoAudio, saveExtractedAudioToLibrary } from "@/lib/extractAudioLibrary";
-import { loadSavedMusicTracks, removeSavedMusicTrack } from "@/lib/builtinMusic";
+import { loadSavedMusicTracks } from "@/lib/builtinMusic";
+import {
+  EXTRACTED_AUDIO_LS_KEY,
+  loadExtractedAudioTracks,
+  removeExtractedAudioTrack,
+} from "@/lib/extractedAudioLibrary";
 import AIStudioScreen, { AI_STUDIO_TOOLS } from "@/components/AIStudioScreen";
 import { aiPlugins } from "@/ai/plugins";
 import { TEXT_TEMPLATES, applyTemplateToCaption } from "@/lib/textTemplatesLibrary";
@@ -219,17 +224,27 @@ describe("extracted audio explicit save and removal", () => {
 
     expect(result.persisted).toBe(true);
     expect(result.track.source).toBe("extracted");
-    expect(idbMock.idbPut).toHaveBeenCalledWith("files", `music:${result.track.id}`, result.file);
+    expect(idbMock.idbPut).toHaveBeenCalledWith(
+      "files",
+      `extracted-audio:${result.track.id}`,
+      result.file
+    );
 
-    const restored = await loadSavedMusicTracks();
+    // Extracted audio lives in its own dedicated library, not the music library.
+    expect(JSON.parse(localStorage.getItem(EXTRACTED_AUDIO_LS_KEY) || "[]")).toHaveLength(1);
+    expect(localStorage.getItem("vireon_custom_music_library") || "[]").toBe("[]");
+    expect(await loadSavedMusicTracks()).toEqual([]);
+
+    const restored = await loadExtractedAudioTracks();
     const savedTrack = restored.find((t) => t.id === result.track.id);
     expect(savedTrack).toBeTruthy();
     expect(savedTrack?.source).toBe("extracted");
+    expect(savedTrack?.sourceVideoName).toBe("holiday.mp4");
     expect(savedTrack?.url.startsWith("blob:")).toBe(true);
 
-    const remaining = await removeSavedMusicTrack(result.track.id);
+    const remaining = await removeExtractedAudioTrack(result.track.id);
     expect(remaining.some((t) => t.id === result.track.id)).toBe(false);
-    expect(idbMock.idbDel).toHaveBeenCalledWith("files", `music:${result.track.id}`);
+    expect(idbMock.idbDel).toHaveBeenCalledWith("files", `extracted-audio:${result.track.id}`);
   });
 
   it("extractAndSaveVideoAudio remains an explicit one-step extract + persist helper", async () => {
@@ -252,26 +267,29 @@ describe("extracted audio explicit save and removal", () => {
   });
 });
 
-describe("modern caption templates and AI Studio tool", () => {
-  it("ships modern caption templates using only renderer-supported fields", () => {
-    const modern = TEXT_TEMPLATES.filter((t) => t.category === "modern");
-    expect(modern.length).toBeGreaterThanOrEqual(8);
+describe("rebuilt caption templates and AI Studio tool", () => {
+  it("ships the five caption groups using only renderer-supported fields", () => {
+    for (const category of ["clean", "boxed", "animated", "stacked", "emphasis"] as const) {
+      expect(TEXT_TEMPLATES.filter((t) => t.category === category).length).toBeGreaterThanOrEqual(4);
+    }
 
     const ids = TEXT_TEMPLATES.map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length);
 
-    for (const template of modern) {
-      expect(template.id.startsWith("modern-")).toBe(true);
+    for (const template of TEXT_TEMPLATES) {
       expect(template.name.length).toBeGreaterThan(2);
       expect(template.nameEn.length).toBeGreaterThan(2);
       expect(template.typography.fontFamily.length).toBeGreaterThan(0);
       expect(template.typography.fontSize).toBeGreaterThan(0);
       expect(template.sampleTextAr.length).toBeGreaterThan(0);
       expect(template.sampleTextEn.length).toBeGreaterThan(0);
-      // The caption renderer does not support gradient fills; modern templates
+      // The caption renderer does not support gradient fills; templates
       // must stay honest and rely on solid fills, stroke, shadow and background.
       expect(template.fill.gradient).toBeUndefined();
       expect(template.background.enabled).toBeTypeOf("boolean");
+      expect(template.id.toLowerCase()).not.toContain("capcut");
+      expect(template.name).not.toContain("كاب كات");
+      expect(template.nameEn.toLowerCase()).not.toContain("capcut");
 
       const caption = applyTemplateToCaption(
         template,
@@ -279,7 +297,8 @@ describe("modern caption templates and AI Studio tool", () => {
         2
       );
       expect(caption.templateId).toBe(template.id);
-      expect(caption.presetCategory).toBe("modern");
+      expect(caption.presetCategory).toBe(template.category);
+      expect(caption.stackWords).toBe(template.layout.stackWords === true);
       expect(caption.keyframes).toBeUndefined();
     }
   });
@@ -378,18 +397,21 @@ describe("AI Studio extract-audio UI flow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save to library" }));
 
-    await waitFor(() => expect(screen.getByText("Saved to your Music library")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("Saved to extracted audio library")).toBeInTheDocument()
+    );
     expect(toastMock.success).toHaveBeenCalledWith("Extracted audio saved to your library");
 
-    const stored = JSON.parse(localStorage.getItem("vireon_custom_music_library") || "[]");
+    const stored = JSON.parse(localStorage.getItem(EXTRACTED_AUDIO_LS_KEY) || "[]");
     expect(stored).toHaveLength(1);
     expect(stored[0].source).toBe("extracted");
     expect(stored[0].sourceVideoName).toBe("clip.mp4");
+    expect(JSON.parse(localStorage.getItem("vireon_custom_music_library") || "[]")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Remove from library" }));
 
     await waitFor(() => expect(screen.queryByText("Audio Extracted!")).not.toBeInTheDocument());
-    expect(JSON.parse(localStorage.getItem("vireon_custom_music_library") || "[]")).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(EXTRACTED_AUDIO_LS_KEY) || "[]")).toHaveLength(0);
     expect(toastMock.success).toHaveBeenCalledWith("Extracted audio removed from your library");
   });
 });

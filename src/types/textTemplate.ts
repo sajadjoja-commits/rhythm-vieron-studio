@@ -1,25 +1,12 @@
 import { CaptionAnimation, Keyframe } from "@/context/MediaContext";
 
 export type TextTemplateCategory =
-  | "viral"
-  | "minimal"
-  | "cinematic"
-  | "music"
-  | "reels"
-  | "shorts"
-  | "gaming"
-  | "meme"
-  | "podcast"
-  | "talking"
-  | "sports"
-  | "news"
-  | "elegant"
-  | "neon"
-  | "retro"
-  | "glitch"
-  | "3d"
-  | "social"
-  | "modern";
+  | "clean"
+  | "boxed"
+  | "animated"
+  | "stacked"
+  | "emphasis"
+  | "custom";
 
 export type TextTemplateEasing =
   | "linear"
@@ -43,7 +30,7 @@ export interface WordAnimationConfig {
   easing?: TextTemplateEasing;
   /**
    * "progressive" (default): words reveal one after another and stay visible.
-   * "active-only": CapCut-style word-by-word, only the current spoken word is shown.
+   * "active-only": word-by-word mode, only the current spoken word is shown.
    */
   reveal?: "progressive" | "active-only";
   /** When true, words are spread evenly across the caption's full duration. */
@@ -114,6 +101,8 @@ export interface TextTemplateLayout {
   scale?: number;
   rotation?: number;
   maxWidth?: number;
+  /** Render every word on its own line for stacked-word caption styles. */
+  stackWords?: boolean;
 }
 
 export interface TextTemplateEntrance {

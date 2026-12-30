@@ -198,12 +198,25 @@ describe("MusicPanel phone video picker and explicit library save", () => {
     await waitFor(() =>
       expect(toastMock.success).toHaveBeenCalledWith("Saved 1 extracted track to your library")
     );
-    const stored = JSON.parse(localStorage.getItem("vireon_custom_music_library") || "[]");
+    const stored = JSON.parse(localStorage.getItem("vireon_extracted_audio_library_v1") || "[]");
     expect(stored).toHaveLength(1);
     expect(stored[0].source).toBe("extracted");
     expect(stored[0].sourceVideoName).toBe("phone-clip.mp4");
+    expect(localStorage.getItem("vireon_custom_music_library") || "[]").toBe("[]");
     expect(idbMock.idbPut).toHaveBeenCalledTimes(1);
+    expect(idbMock.idbPut).toHaveBeenCalledWith(
+      "files",
+      expect.stringMatching(/^extracted-audio:extract-/),
+      expect.any(File)
+    );
     expect(screen.queryByTestId("pending-extracted-bar")).not.toBeInTheDocument();
+
+    // The saved track appears in the dedicated extracted-audio library, not the music list.
+    await waitFor(() => expect(screen.getByTestId("extracted-audio-list")).toBeInTheDocument());
+    expect(screen.getByTestId("extracted-audio-list")).toHaveTextContent("Audio from phone-clip");
+
+    fireEvent.click(screen.getByTestId("music-library-tab"));
+    expect(screen.getByTestId("music-library-list")).not.toHaveTextContent("Audio from phone-clip");
   });
 
   it("uses the native video picker on Android and still requires explicit save", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, Plus, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,10 @@ import { getLang } from "@/lib/i18n";
 import { MOTION_PRESETS, type MotionCategory } from "@/lib/motionGraphics";
 import { READY_MOTION_ASSETS, type ReadyMotionCategory } from "@/lib/motionAssets";
 import { directMotion, type DirectorStyle } from "@/lib/motionDirector";
+import {
+  buildTopicMotionOverlays,
+  planTopicMotionGraphics,
+} from "@/lib/motionPlanner";
 import { analyzeDirectorVideo } from "@/services/agent/videoUnderstanding";
 import { parseMotionPresetHints, parseMotionStyleHint } from "@/services/agent/brief";
 import { normalizeArabic } from "@/services/agent/text";
@@ -27,9 +31,22 @@ export default function MotionLibrary({ currentTime, selectedId, onSelect }: { c
   useEffect(() => () => abortRef.current?.abort(), []);
   const selected = overlays.find(o => o.id === selectedId && o.type === "motion");
   const categories: { id: MotionCategory; label: string }[] = [
+    { id: "kinetic", label: en ? "Kinetic" : "تايبوغرافي" },
+    { id: "infographic", label: en ? "Infographic" : "إنفوجرافيك" },
     { id: "text", label: en ? "Text" : "نصوص" }, { id: "shape", label: en ? "Shapes" : "أشكال" },
     { id: "intro", label: en ? "Intros" : "مقدمات" }, { id: "3d", label: "3D" }, { id: "sticker", label: en ? "Stickers" : "ملصقات" },
   ];
+  const topicPreview = useMemo(() => {
+    if (!script.trim()) return null;
+    const storyboard = planTopicMotionGraphics({
+      prompt: script,
+      script,
+      language: en ? "en" : "ar",
+      style: style === "auto" ? undefined : style,
+      duration: totalDuration || 20,
+    });
+    return storyboard.topic === "general" ? null : storyboard;
+  }, [script, en, style, totalDuration]);
   const generate = async () => {
     if (!script.trim() || !totalDuration || !clips.length || abortRef.current) return;
     const controller = new AbortController();
@@ -69,29 +86,48 @@ export default function MotionLibrary({ currentTime, selectedId, onSelect }: { c
         return;
       }
       const energy = analyzed ? understanding.energyPoints.map((p) => ({ ...p })) : [];
-      const items = directMotion({
+      const storyboard = planTopicMotionGraphics({
+        prompt: script,
         script,
+        language: en ? "en" : "ar",
+        style: resolvedStyle === "auto" ? undefined : resolvedStyle,
         duration: totalDuration,
-        energy,
-        style: resolvedStyle,
-        faces: analyzed ? understanding.faces : undefined,
-        presetHints,
-        hookTime: analyzed ? understanding.hookTime : undefined,
-        idPrefix: `director-${Date.now()}`,
+        hints: presetHints,
       });
+      const useStoryboard = storyboard.topic !== "general" && presetHints.length === 0;
+      const items = useStoryboard
+        ? buildTopicMotionOverlays({
+            duration: totalDuration,
+            storyboard,
+            palette: { accent: storyboard.accent, secondary: storyboard.secondary },
+            faces: analyzed ? understanding.faces : undefined,
+            energy,
+            idPrefix: `director-${Date.now()}`,
+            language: en ? "en" : "ar",
+          })
+        : directMotion({
+            script,
+            duration: totalDuration,
+            energy,
+            style: resolvedStyle,
+            faces: analyzed ? understanding.faces : undefined,
+            presetHints,
+            hookTime: analyzed ? understanding.hookTime : undefined,
+            idPrefix: `director-${Date.now()}`,
+          });
       setOverlays(prev => [...prev.filter(o => !o.id.startsWith("director-")), ...items]);
       if (items[0]) onSelect(items[0].id);
       if (analyzed) {
         toast.success(
           en
-            ? `Analysed ${understanding.sampleCount} frames and created ${items.length} motion layers`
-            : `حلّلت ${understanding.sampleCount} إطارًا وأنشأت ${items.length} طبقة موشن`
+            ? `Analysed ${understanding.sampleCount} frames and created ${items.length} motion layers${useStoryboard ? ` (${storyboard.topicLabelEn} storyboard)` : ""}`
+            : `حلّلت ${understanding.sampleCount} إطارًا وأنشأت ${items.length} طبقة موشن${useStoryboard ? ` (سرد بصري: ${storyboard.topicLabelAr})` : ""}`
         );
       } else {
         toast.message(
           en
-            ? `Created ${items.length} motion layers from your text only — no video frames were analysed.`
-            : `أنشأت ${items.length} طبقة موشن من النص فقط — لم تُحلَّل إطارات فيديو.`
+            ? `Created ${items.length} motion layers from your topic only — no video frames were analysed.`
+            : `أنشأت ${items.length} طبقة موشن حسب موضوع الفيديو فقط — لم تُحلَّل إطارات فيديو.`
         );
       }
     } catch (error) {
@@ -100,8 +136,23 @@ export default function MotionLibrary({ currentTime, selectedId, onSelect }: { c
   };
   return <div className="space-y-4">
     <div className="space-y-2">
-      <label htmlFor="motion-script" className="text-xs font-semibold">{en ? "Script" : "السكربت"}</label>
-      <Textarea id="motion-script" value={script} onChange={e => setScript(e.target.value)} maxLength={5000} disabled={progress !== null} className="min-h-20" />
+      <label htmlFor="motion-script" className="text-xs font-semibold">{en ? "Video topic or script" : "موضوع الفيديو أو السكربت"}</label>
+      <Textarea id="motion-script" value={script} onChange={e => setScript(e.target.value)} maxLength={5000} disabled={progress !== null} className="min-h-20" placeholder={en ? "e.g. A video about specialty coffee…" : "مثال: فيديو عن القهوة المختصة أو رحلة سفر…"} />
+      {topicPreview && (
+        <div className="rounded-md border border-primary/25 bg-primary/5 p-2 space-y-1.5" data-motion-storyboard={topicPreview.topic}>
+          <p className="text-[11px] font-semibold text-foreground">
+            {en ? `Detected topic: ${topicPreview.topicLabelEn}` : `الموضوع المكتشف: ${topicPreview.topicLabelAr}`}
+          </p>
+          <p className="text-[10px] text-muted-foreground line-clamp-2">{topicPreview.headline}</p>
+          <div className="flex flex-wrap gap-1">
+            {topicPreview.scenes.map((scene, index) => (
+              <span key={`${scene.preset}-${index}`} className="text-[9px] px-1.5 py-0.5 rounded-full bg-secondary text-secondary-foreground">
+                {scene.preset}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       <label htmlFor="motion-style" className="text-xs">{en ? "Style" : "الأسلوب"}</label>
       <select id="motion-style" value={style} onChange={e => setStyle(e.target.value as DirectorStyle)} disabled={progress !== null} className="w-full rounded-md border border-input bg-background text-foreground p-2 text-xs">
         <option value="auto">{en ? "Automatic" : "تلقائي"}</option><option value="energetic">{en ? "Energetic" : "حماسي"}</option><option value="cinematic">{en ? "Cinematic" : "سينمائي"}</option><option value="minimal">{en ? "Minimal" : "بسيط"}</option>

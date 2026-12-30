@@ -1,4 +1,4 @@
-name: Vieron OTA Deployment (Staging)
+name: Vieron Offline Staging Build
 
 on:
   push:
@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 jobs:
-  deploy-staging:
-    name: Build and Deploy to Capgo Staging
+  verify-staging:
+    name: Typecheck, Test and Build Offline Bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -38,36 +38,31 @@ jobs:
           echo "Node version: $(node -v)"
           echo "NPM version: $(npm -v)"
           echo "Git SHA: ${GITHUB_SHA::7}"
-          echo "App ID: 4ff5064c-bd8c-4b62-b998-25e5da1d59c5"
-          echo "Channel: staging"
+          VERSION=$(node -p "require('./src/build_info.json').native || '0.0.0'")
+          CODE=$(node -p "require('./src/build_info.json').versionCode || 0")
+          echo "Version: $VERSION ($CODE)"
 
-      - name: Vieron Asset Sync & Validation
-        run: npm run vieron:sync
+      - name: Typecheck
+        run: npm run typecheck
 
-      - name: Verify Build Artifacts
+      - name: Unit and Integration Tests
+        run: npm test
+
+      - name: Build Web Bundle
+        run: npm run build
+
+      - name: Verify Offline Build Artifacts
         run: |
           if [ ! -d "dist" ]; then
             echo "Error: dist directory missing after build."
             exit 1
           fi
-          if [ ! -f "dist/index.html" ]; then
-            echo "Error: index.html missing in dist."
-            exit 1
-          fi
-          echo "Build artifacts verified."
+          node scripts/verify-staging-dist.mjs --dist dist
+          echo "Offline build artifacts verified."
 
-      - name: Deploy to Capgo
-        env:
-          CAPGO_TOKEN: ${{ secrets.CAPGO_TOKEN }}
-        run: |
-          if [ -z "$CAPGO_TOKEN" ]; then
-            echo "Error: CAPGO_TOKEN secret is missing in GitHub repository settings."
-            exit 1
-          fi
-          
-          npx @capgo/cli@latest bundle upload \
-            --app-id "4ff5064c-bd8c-4b62-b998-25e5da1d59c5" \
-            --channel "staging" \
-            --version "web-${GITHUB_SHA::7}" \
-            --path "dist" \
-            --token "$CAPGO_TOKEN"
+      - name: Upload Staging Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: vieron-web-staging
+          path: dist/
+          retention-days: 7

@@ -14,6 +14,11 @@ import { clipTimelineLen } from "@/core/media/timeline";
 import { getMotionPreset } from "@/lib/motionGraphics";
 import { directMotion, type DirectorStyle, type EnergyPoint } from "@/lib/motionDirector";
 import {
+  buildTopicMotionOverlays,
+  planTopicMotionGraphics,
+  type MotionStoryboard,
+} from "@/lib/motionPlanner";
+import {
   facesNearTime,
   isUsableFootageMoment,
   pickFaceSafePosition,
@@ -345,6 +350,11 @@ export interface MotionOverlayOptions {
   styleHint?: "auto" | "energetic" | "cinematic" | "minimal";
   /** Valid motion preset ids explicitly requested in the prompt. */
   presetHints?: readonly string[];
+  /** Original user request (topic-aware motion storyboard source). */
+  prompt?: string;
+  /** Topic storyboard planned from the request, when a topic was detected. */
+  topicStoryboard?: MotionStoryboard;
+  language?: "ar" | "en";
   text?: string;
   withKeyframes?: boolean;
   idPrefix?: string;
@@ -358,6 +368,9 @@ export function buildMotionOverlays(options: MotionOverlayOptions): OverlayItem[
     style,
     styleHint,
     presetHints,
+    prompt,
+    topicStoryboard,
+    language = "ar",
     text,
     withKeyframes = false,
     idPrefix = "dir",
@@ -411,6 +424,53 @@ export function buildMotionOverlays(options: MotionOverlayOptions): OverlayItem[
       }
       return bounded;
     });
+  }
+
+  // Topic-aware storyboard: when the request describes a real video topic
+  // (tech, food, travel, finance…) draw a coherent professional sequence
+  // instead of random decorative presets. Explicit preset hints keep priority.
+  const hasExplicitHints = Boolean(presetHints && presetHints.length > 0);
+  if (!hasExplicitHints) {
+    const storyboard =
+      topicStoryboard && topicStoryboard.scenes.length > 0
+        ? topicStoryboard
+        : prompt
+          ? planTopicMotionGraphics({
+              prompt,
+              style,
+              duration,
+              language,
+            })
+          : undefined;
+    if (storyboard && storyboard.topic !== "general") {
+      const layered = buildTopicMotionOverlays({
+        duration,
+        storyboard,
+        palette,
+        faces: understanding?.faces,
+        energy: understanding?.analyzed ? understanding.energyPoints : undefined,
+        idPrefix: `${idPrefix}-topic`,
+        language,
+      });
+      return layered.map((layer, index) => {
+        const bounded: OverlayItem = {
+          ...layer,
+          start: Math.max(0, Math.min(duration, layer.start)),
+          end: Math.max(0, Math.min(duration, layer.end)),
+        };
+        if (withKeyframes && bounded.end > bounded.start) {
+          bounded.keyframes = buildOverlayKeyframes(bounded.id, bounded.end - bounded.start, {
+            scaleFrom: 0.88,
+            scaleMid: 1.04,
+            scaleTo: 1,
+            rotationFrom: 0,
+            rotationTo: index % 2 ? 3 : -3,
+            fadeIn: true,
+          });
+        }
+        return bounded;
+      });
+    }
   }
 
   const pool = selectMotionPresetPool(style, understanding?.avgMotion, presetHints);

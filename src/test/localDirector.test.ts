@@ -226,9 +226,9 @@ describe("agent timeline surgery", () => {
 });
 
 describe("agent caption building", () => {
-  const template = TEXT_TEMPLATES.find((t) => t.id === "capcut-karaoke")!;
+  const template = TEXT_TEMPLATES.find((t) => t.id === "anim-karaoke")!;
 
-  it("groups word timings into short CapCut-style phrases", () => {
+  it("groups word timings into short animated phrases", () => {
     const chunks = chunkTranscript([
       {
         start: 0,
@@ -258,13 +258,13 @@ describe("agent caption building", () => {
       "en"
     );
     expect(captions.length).toBeGreaterThan(0);
-    expect(captions[0].templateId).toBe("capcut-karaoke");
+    expect(captions[0].templateId).toBe("anim-karaoke");
     expect(captions[0].start).toBeGreaterThanOrEqual(0.9);
     expect(captions[0].end).toBeLessThanOrEqual(2.6);
   });
 });
 
-describe("CapCut-style caption templates", () => {
+describe("rebuilt caption templates", () => {
   it("ships every smart caption with valid required fields", () => {
     for (const template of TEXT_TEMPLATES) {
       expect(template.id.length).toBeGreaterThan(2);
@@ -279,31 +279,32 @@ describe("CapCut-style caption templates", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("includes the new smart caption presets", () => {
+  it("includes the five requested caption groups with distinct presets", () => {
     const ids = new Set(TEXT_TEMPLATES.map((t) => t.id));
     for (const id of [
-      "capcut-word-stack",
-      "capcut-neon-glow",
-      "capcut-typewriter-card",
-      "capcut-subtitle-bar",
-      "bold-outline-pop",
-      "capcut-comic-burst",
-      "capcut-emoji-pop",
-      "capcut-3d-stack",
+      "clean-white",
+      "box-yellow",
+      "anim-karaoke",
+      "stacked-bold",
+      "emphasis-big-small",
     ]) {
       expect(ids.has(id)).toBe(true);
+    }
+    for (const category of ["clean", "boxed", "animated", "stacked", "emphasis"] as const) {
+      expect(TEXT_TEMPLATES.filter((t) => t.category === category).length).toBeGreaterThanOrEqual(4);
     }
   });
 
   it("applies a template to a real caption without fabricating keyframes", () => {
-    const template = TEXT_TEMPLATES.find((t) => t.id === "capcut-word-stack")!;
+    const template = TEXT_TEMPLATES.find((t) => t.id === "stacked-bold")!;
     const caption = applyTemplateToCaption(
       template,
       { id: "cap1", text: "اختبار الكابشن", start: 1, end: 3 },
       2
     );
     expect(caption).toMatchObject({ start: 1, end: 3, text: "اختبار الكابشن" });
-    expect(caption.templateId).toBe("capcut-word-stack");
+    expect(caption.templateId).toBe("stacked-bold");
+    expect(caption.stackWords).toBe(true);
     expect(caption.keyframes).toBeUndefined();
     expect(caption.wordAnimation?.enabled).toBe(true);
   });

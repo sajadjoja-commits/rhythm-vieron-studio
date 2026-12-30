@@ -25,7 +25,7 @@ import {
   DUCK_RAMP_UP_SEC,
 } from "@/lib/audio/mixPlan";
 import { getPreviewAutoGain } from "@/lib/audio/previewAudioAnalysis";
-import { placeAddButtonOppositePlayhead } from "@/lib/editorAddButton";
+import { placeAddButtonAtTrackEnd } from "@/lib/editorAddButton";
 
 function sine(
   length: number,
@@ -296,24 +296,21 @@ describe("Shared mix plan (auto gain, speech-only ducking, fades)", () => {
 });
 
 describe("Timeline add-media (+) button placement", () => {
-  it("sits opposite (left of) the playhead with a farther gap", () => {
-    const placement = placeAddButtonOppositePlayhead({ playheadPx: 400, totalPx: 2000 });
-    expect(placement.side).toBe("left");
-    expect(placement.left).toBe(400 - 74 - 44);
-    expect(placement.gapToPlayhead).toBe(74);
+  it("sits at the end of the clip strip with a clear gap", () => {
+    const placement = placeAddButtonAtTrackEnd({ totalPx: 2000 });
+    expect(placement.left).toBe(2012);
+    expect(placement.gapFromTrackEnd).toBe(12);
+    expect(placement.width).toBe(44);
   });
 
-  it("flips to the right with the same wider gap near the timeline start", () => {
-    const placement = placeAddButtonOppositePlayhead({ playheadPx: 10, totalPx: 2000 });
-    expect(placement.side).toBe("right");
-    expect(placement.left).toBe(10 + 74);
-    expect(placement.gapToPlayhead).toBeGreaterThanOrEqual(74);
+  it("stays at a consistent position regardless of playhead or clip timing", () => {
+    expect(placeAddButtonAtTrackEnd({ totalPx: 0 }).left).toBe(12);
+    expect(placeAddButtonAtTrackEnd({ totalPx: 420, gapPx: 16 }).left).toBe(436);
   });
 
-  it("clamps inside the timeline bounds and preserves gap far from cursor", () => {
-    const placement = placeAddButtonOppositePlayhead({ playheadPx: 1990, totalPx: 2000 });
-    expect(placement.side).toBe("left");
-    expect(placement.gapToPlayhead).toBeGreaterThanOrEqual(50);
-    expect(placement.left).toBeGreaterThanOrEqual(0);
+  it("handles invalid track widths without leaving the timeline", () => {
+    const placement = placeAddButtonAtTrackEnd({ totalPx: Number.NaN, gapPx: -4 });
+    expect(placement.left).toBe(0);
+    expect(placement.width).toBe(44);
   });
 });

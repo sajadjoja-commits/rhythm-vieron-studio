@@ -139,6 +139,86 @@ export function attachFxChain(
     const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 600;
     source.connect(lp).connect(gain);
     nodes.push(lp);
+  } else if (fx === "bass-boost") {
+    const ls = ctx.createBiquadFilter(); ls.type = "lowshelf"; ls.frequency.value = 140; ls.gain.value = 10;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 75; pk.gain.value = 5; pk.Q.value = 1.1;
+    source.connect(ls).connect(pk).connect(gain);
+    nodes.push(ls, pk);
+  } else if (fx === "treble") {
+    const hs = ctx.createBiquadFilter(); hs.type = "highshelf"; hs.frequency.value = 4200; hs.gain.value = 9;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 7500; pk.gain.value = 4; pk.Q.value = 1.2;
+    source.connect(hs).connect(pk).connect(gain);
+    nodes.push(hs, pk);
+  } else if (fx === "distortion") {
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeDistortionCurve(120);
+    shaper.oversample = "2x";
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 4200;
+    const pre = ctx.createGain(); pre.gain.value = 1.4;
+    source.connect(pre).connect(shaper).connect(lp).connect(gain);
+    nodes.push(pre, shaper, lp);
+  } else if (fx === "chorus") {
+    const delay = ctx.createDelay(0.1); delay.delayTime.value = 0.024;
+    const lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.value = 1.5;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.005;
+    lfo.connect(lfoGain).connect(delay.delayTime);
+    const wet = ctx.createGain(); wet.gain.value = 0.55;
+    const dry = ctx.createGain(); dry.gain.value = 0.75;
+    source.connect(dry).connect(gain);
+    source.connect(delay).connect(wet).connect(gain);
+    lfo.start();
+    nodes.push(delay, lfo, lfoGain, wet, dry);
+  } else if (fx === "flanger") {
+    const delay = ctx.createDelay(0.05); delay.delayTime.value = 0.004;
+    const lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.value = 0.35;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.003;
+    lfo.connect(lfoGain).connect(delay.delayTime);
+    const fb = ctx.createGain(); fb.gain.value = 0.42;
+    delay.connect(fb).connect(delay);
+    const wet = ctx.createGain(); wet.gain.value = 0.6;
+    const dry = ctx.createGain(); dry.gain.value = 0.7;
+    source.connect(dry).connect(gain);
+    source.connect(delay).connect(wet).connect(gain);
+    lfo.start();
+    nodes.push(delay, lfo, lfoGain, fb, wet, dry);
+  } else if (fx === "lofi") {
+    const bp = ctx.createBiquadFilter(); bp.type = "lowpass"; bp.frequency.value = 3200; bp.Q.value = 0.9;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 180;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 1900; pk.gain.value = 4; pk.Q.value = 1;
+    source.connect(hp).connect(bp).connect(pk).connect(gain);
+    nodes.push(hp, bp, pk);
+  } else if (fx === "podcast") {
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 95;
+    const mud = ctx.createBiquadFilter(); mud.type = "peaking"; mud.frequency.value = 260; mud.gain.value = -3; mud.Q.value = 1.1;
+    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 3200; presence.gain.value = 5; presence.Q.value = 1.2;
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.18;
+    source.connect(hp).connect(mud).connect(presence).connect(comp).connect(gain);
+    nodes.push(hp, mud, presence, comp);
+  } else if (fx === "stadium") {
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 90;
+    const conv = ctx.createConvolver(); conv.buffer = makeImpulseResponse(ctx, 2.4, 3);
+    const wet = ctx.createGain(); wet.gain.value = 0.4;
+    const delay = ctx.createDelay(1.0); delay.delayTime.value = 0.19;
+    const delayGain = ctx.createGain(); delayGain.gain.value = 0.25;
+    const dry = ctx.createGain(); dry.gain.value = 0.75;
+    source.connect(hp);
+    hp.connect(dry).connect(gain);
+    hp.connect(conv).connect(wet).connect(gain);
+    hp.connect(delay).connect(delayGain).connect(gain);
+    nodes.push(hp, conv, wet, delay, delayGain, dry);
+  } else if (fx === "warm") {
+    const ls = ctx.createBiquadFilter(); ls.type = "lowshelf"; ls.frequency.value = 220; ls.gain.value = 4;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 850; pk.gain.value = 2; pk.Q.value = 0.9;
+    const hs = ctx.createBiquadFilter(); hs.type = "highshelf"; hs.frequency.value = 5200; hs.gain.value = -4;
+    source.connect(ls).connect(pk).connect(hs).connect(gain);
+    nodes.push(ls, pk, hs);
+  } else if (fx === "vocal-boost") {
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 115;
+    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 2900; presence.gain.value = 7; presence.Q.value = 1.1;
+    const air = ctx.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 6500; air.gain.value = 3;
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3; comp.attack.value = 0.004; comp.release.value = 0.16;
+    source.connect(hp).connect(presence).connect(air).connect(comp).connect(gain);
+    nodes.push(hp, presence, air, comp);
   } else {
     source.connect(gain);
   }
@@ -283,9 +363,103 @@ export function applyOfflineFxChain(
     const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 600;
     inputNode.connect(lp);
     return lp;
+  } else if (fx === "bass-boost") {
+    const ls = ctx.createBiquadFilter(); ls.type = "lowshelf"; ls.frequency.value = 140; ls.gain.value = 10;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 75; pk.gain.value = 5; pk.Q.value = 1.1;
+    inputNode.connect(ls).connect(pk);
+    return pk;
+  } else if (fx === "treble") {
+    const hs = ctx.createBiquadFilter(); hs.type = "highshelf"; hs.frequency.value = 4200; hs.gain.value = 9;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 7500; pk.gain.value = 4; pk.Q.value = 1.2;
+    inputNode.connect(hs).connect(pk);
+    return pk;
+  } else if (fx === "distortion") {
+    const pre = ctx.createGain(); pre.gain.value = 1.4;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeDistortionCurve(120);
+    shaper.oversample = "2x";
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 4200;
+    inputNode.connect(pre).connect(shaper).connect(lp);
+    return lp;
+  } else if (fx === "chorus") {
+    const delay = ctx.createDelay(0.1); delay.delayTime.value = 0.024;
+    const lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.value = 1.5;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.005;
+    lfo.connect(lfoGain).connect(delay.delayTime);
+    const wet = ctx.createGain(); wet.gain.value = 0.55;
+    const dry = ctx.createGain(); dry.gain.value = 0.75;
+    const out = ctx.createGain();
+    inputNode.connect(dry).connect(out);
+    inputNode.connect(delay).connect(wet).connect(out);
+    try { lfo.start(); } catch {}
+    return out;
+  } else if (fx === "flanger") {
+    const delay = ctx.createDelay(0.05); delay.delayTime.value = 0.004;
+    const lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.value = 0.35;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.003;
+    lfo.connect(lfoGain).connect(delay.delayTime);
+    const fb = ctx.createGain(); fb.gain.value = 0.42;
+    delay.connect(fb).connect(delay);
+    const wet = ctx.createGain(); wet.gain.value = 0.6;
+    const dry = ctx.createGain(); dry.gain.value = 0.7;
+    const out = ctx.createGain();
+    inputNode.connect(dry).connect(out);
+    inputNode.connect(delay).connect(wet).connect(out);
+    try { lfo.start(); } catch {}
+    return out;
+  } else if (fx === "lofi") {
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 180;
+    const bp = ctx.createBiquadFilter(); bp.type = "lowpass"; bp.frequency.value = 3200; bp.Q.value = 0.9;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 1900; pk.gain.value = 4; pk.Q.value = 1;
+    inputNode.connect(hp).connect(bp).connect(pk);
+    return pk;
+  } else if (fx === "podcast") {
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 95;
+    const mud = ctx.createBiquadFilter(); mud.type = "peaking"; mud.frequency.value = 260; mud.gain.value = -3; mud.Q.value = 1.1;
+    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 3200; presence.gain.value = 5; presence.Q.value = 1.2;
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.18;
+    inputNode.connect(hp).connect(mud).connect(presence).connect(comp);
+    return comp;
+  } else if (fx === "stadium") {
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 90;
+    const conv = ctx.createConvolver(); conv.buffer = makeImpulseResponse(ctx, 2.4, 3);
+    const wet = ctx.createGain(); wet.gain.value = 0.4;
+    const delay = ctx.createDelay(1.0); delay.delayTime.value = 0.19;
+    const delayGain = ctx.createGain(); delayGain.gain.value = 0.25;
+    const dry = ctx.createGain(); dry.gain.value = 0.75;
+    const out = ctx.createGain();
+    inputNode.connect(hp);
+    hp.connect(dry).connect(out);
+    hp.connect(conv).connect(wet).connect(out);
+    hp.connect(delay).connect(delayGain).connect(out);
+    return out;
+  } else if (fx === "warm") {
+    const ls = ctx.createBiquadFilter(); ls.type = "lowshelf"; ls.frequency.value = 220; ls.gain.value = 4;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 850; pk.gain.value = 2; pk.Q.value = 0.9;
+    const hs = ctx.createBiquadFilter(); hs.type = "highshelf"; hs.frequency.value = 5200; hs.gain.value = -4;
+    inputNode.connect(ls).connect(pk).connect(hs);
+    return hs;
+  } else if (fx === "vocal-boost") {
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 115;
+    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 2900; presence.gain.value = 7; presence.Q.value = 1.1;
+    const air = ctx.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 6500; air.gain.value = 3;
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3; comp.attack.value = 0.004; comp.release.value = 0.16;
+    inputNode.connect(hp).connect(presence).connect(air).connect(comp);
+    return comp;
   }
 
   return inputNode;
+}
+
+function makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {
+  const samples = 1024;
+  const curve = new Float32Array(samples);
+  const k = Math.max(0, amount);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
+  }
+  return curve;
 }
 
 // Generate procedural SFX (no external assets) — returns a Blob URL for an MP3-ish WAV.

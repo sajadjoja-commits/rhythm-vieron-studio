@@ -5,7 +5,7 @@ import {
   Gauge, Zap, Clapperboard, Undo2, Redo2, Eye, EyeOff, RotateCw, Diamond, Minus, Trash2, Maximize2, Minimize2,
   ChevronLeft, X, Volume2, VolumeX, CircleDot, Bot,
 } from "lucide-react";
-import { useMedia, TransitionType, Clip, interpolateKeyframes, clipSpeedAtTimeline, OverlayItem, MediaItem } from "@/context/MediaContext";
+import { useMedia, TransitionType, Clip, interpolateKeyframes, clipSpeedAtTimeline, clipTimelineLen, OverlayItem, MediaItem } from "@/context/MediaContext";
 import { computeVfxState } from "@/lib/vfxEngine";
 import { hasMask, maskDataUrl, getEffectiveMask, type MaskConfig } from "@/lib/maskEngine";
 import MaskFreeformOverlay from "@/components/editor/MaskFreeformOverlay";
@@ -616,47 +616,65 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
   }, [updateActiveClip]);
 
   // Track active transition state to animate the preview in real-time
-  const [activeTransition, setActiveTransition] = useState<{ type: TransitionType; duration: number; id: string } | null>(null);
+  const [activeTransition, setActiveTransition] = useState<{ type: TransitionType; duration: number; id: string; direction: "in" | "out" } | null>(null);
 
   const transitionInType = resolved?.clip.transitionIn?.type;
   const transitionInDur = resolved?.clip.transitionIn?.duration;
+  const transitionOutType = resolved?.clip.transitionOut?.type;
+  const transitionOutDur = resolved?.clip.transitionOut?.duration;
   const clipStart = resolved?.clipStart;
+  const clipLen = resolved ? clipTimelineLen(resolved.clip) : 0;
 
   useEffect((): (() => void) | undefined => {
     if (!resolved?.clip.id) {
       setActiveTransition((prev) => (prev !== null ? null : prev));
       return undefined;
     }
-    const trans = resolved.clip.transitionIn;
-    if (trans && trans.type !== "none") {
-      const elapsed = currentTime - (clipStart ?? 0);
-      if (elapsed >= 0 && elapsed <= trans.duration) {
-        setActiveTransition((prev) => {
-          if (
-            prev &&
-            prev.type === trans.type &&
-            prev.duration === trans.duration &&
-            prev.id === resolved.clip.id
-          ) {
-            return prev;
-          }
-          return {
-            type: trans.type,
-            duration: trans.duration,
-            id: resolved.clip.id
-          };
-        });
-        const remaining = (trans.duration - elapsed) * 1000;
-        const t = setTimeout(() => {
-          setActiveTransition((prev) => (prev !== null ? null : prev));
-        }, remaining);
-        return () => clearTimeout(t);
-      }
+    const elapsed = currentTime - (clipStart ?? 0);
+    const inTrans = resolved.clip.transitionIn;
+    const outTrans = resolved.clip.transitionOut;
+    const inActive =
+      Boolean(inTrans && inTrans.type !== "none" && inTrans.duration > 0) &&
+      elapsed >= 0 &&
+      elapsed <= (inTrans?.duration ?? 0);
+    const outActive =
+      Boolean(outTrans && outTrans.type !== "none" && outTrans.duration > 0) &&
+      elapsed >= Math.max(0, clipLen - (outTrans?.duration ?? 0)) &&
+      elapsed <= clipLen + 0.05;
+
+    const chooseIn = inActive && (!outActive || elapsed <= (inTrans?.duration ?? 0));
+    const active = chooseIn ? inTrans : outActive ? outTrans : null;
+    if (active && active.type !== "none") {
+      const direction: "in" | "out" = chooseIn ? "in" : "out";
+      setActiveTransition((prev) => {
+        if (
+          prev &&
+          prev.type === active.type &&
+          prev.duration === active.duration &&
+          prev.id === resolved.clip.id &&
+          prev.direction === direction
+        ) {
+          return prev;
+        }
+        return {
+          type: active.type,
+          duration: active.duration,
+          id: resolved.clip.id,
+          direction,
+        };
+      });
+      const remainingMs = direction === "in"
+        ? Math.max(0, (active.duration - elapsed) * 1000)
+        : Math.max(0, (clipLen - elapsed) * 1000);
+      const t = setTimeout(() => {
+        setActiveTransition((prev) => (prev !== null ? null : prev));
+      }, remainingMs);
+      return () => clearTimeout(t);
     }
     setActiveTransition((prev) => (prev !== null ? null : prev));
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolved?.clip.id, currentTime, transitionInType, transitionInDur, clipStart]);
+  }, [resolved?.clip.id, currentTime, transitionInType, transitionInDur, transitionOutType, transitionOutDur, clipStart, clipLen]);
 
   const transitionClass = useMemo(() => {
     if (!activeTransition) return "";
@@ -2181,7 +2199,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         </div>
       </div>
 
-      {/* Preview Area (CapCut style studio stage with responsive height, strictly clipped at stage edges so frame never overflows into top bar or timeline) */}
+      {/* Preview Area (studio stage with responsive height, strictly clipped at stage edges so frame never overflows into top bar or timeline) */}
       <div className="flex items-center justify-center p-3 sm:p-4 flex-shrink-0 relative overflow-hidden z-10 bg-[#07080c]" style={{ height: "clamp(270px, 44vh, 460px)", width: "100%" }}>
         {!hasMedia ? (
           <div className="w-full max-w-sm">
@@ -2598,9 +2616,9 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
               )}
               {resolved && (
                 <TransitionFx
-                  triggerKey={resolved.clip.id}
-                  type={resolved.clip.transitionIn?.type ?? "none"}
-                  durationMs={Math.round((resolved.clip.transitionIn?.duration ?? 0.5) * 1000)}
+                  triggerKey={`${resolved.clip.id}:${activeTransition?.direction ?? "none"}:${activeTransition?.type ?? "none"}`}
+                  type={activeTransition?.type ?? "none"}
+                  durationMs={Math.round((activeTransition?.duration ?? 0.5) * 1000)}
                 />
               )}
 
@@ -2652,7 +2670,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
               onClose={() => setIsFreeformMaskDraw(false)}
             />
 
-            {/* Extended CapCut-style Transform Bounding Box (Visible inside preview stage, clipped by stage container so it never overlaps top bar or timeline) */}
+            {/* Transform Bounding Box (Visible inside preview stage, clipped by stage container so it never overlaps top bar or timeline) */}
             {(((focusedTrack === "video" || showFrame) && !tool) || isPanningPreview) && !isPlaying && !isFullscreen && Boolean(resolved?.clip) && (
               <>
                 <div
@@ -2827,7 +2845,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
 
       {/* Bottom workspace */}
       <div className="relative z-20 bg-card border-t border-border flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* Playback controls + time display (CapCut layout) */}
+        {/* Playback controls + time display */}
         <div className="flex items-center justify-between py-1.5 px-3 sm:px-4 flex-shrink-0 bg-secondary/15 rounded-xl mx-2 sm:mx-3 my-1 border border-border/30">
           {/* Current / Total Time */}
           <div className="flex items-center gap-1 font-mono text-xs text-foreground/90 select-none">
@@ -3021,7 +3039,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
         {/* Scrollable Tools Bar */}
         <div className="flex-shrink-0 border-t border-border">
           <div className="flex overflow-x-auto no-scrollbar gap-1.5 px-2 py-2">
-            {/* CapCut-style Deselect / Back Button when a track is focused */}
+            {/* Deselect / Back Button when a track is focused */}
             {focusedTrack !== null && (
               <button
                 type="button"

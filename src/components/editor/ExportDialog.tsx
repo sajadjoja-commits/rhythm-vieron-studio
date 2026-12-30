@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect, useRef } from "react";
 import { X, Download, Share2, Check, Sparkles, Film, Music, Languages, Sliders, Volume2, Loader2, AlertTriangle } from "lucide-react";
-import { useMedia, interpolateKeyframes } from "@/context/MediaContext";
+import { useMedia, interpolateKeyframes, type Clip } from "@/context/MediaContext";
 import { clipTimelineLen, clipSpeedAtTimeline } from "@/core/media/timeline";
 import { toast } from "sonner";
 import { hasMask, applyMaskToContext, getEffectiveMask } from "@/lib/maskEngine";
@@ -1247,19 +1247,47 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const clip = resClip.clip;
         ctx.save();
 
-        // 1. Staged Alpha transition and keyframed Opacity
+        // 1. Staged Alpha transition and keyframed Opacity (entry + exit)
         const clipLocalTime = elapsed - resClip.clipStart;
-        let alpha = 1;
-        let transDuration = clip.transitionIn?.duration || 0;
-        if (transDuration > 10) transDuration /= 1000;
+        const clipDuration = Math.max(0.05, clipTimelineLen(clip));
+        const normalizeTransDur = (value: number | undefined) => {
+          const raw = value || 0;
+          return raw > 10 ? raw / 1000 : raw;
+        };
+        const inDur = clip.transitionIn && clip.transitionIn.type !== "none" ? normalizeTransDur(clip.transitionIn.duration) : 0;
+        const outDur = clip.transitionOut && clip.transitionOut.type !== "none" ? normalizeTransDur(clip.transitionOut.duration) : 0;
+        const inActive = inDur > 0 && clipLocalTime >= 0 && clipLocalTime < inDur;
+        const remainingToEnd = clipDuration - clipLocalTime;
+        const outActive = outDur > 0 && remainingToEnd >= 0 && remainingToEnd < outDur;
 
-        if (clip.transitionIn && clip.transitionIn.type !== "none") {
-          if (clipLocalTime < transDuration) {
-            alpha = clipLocalTime / transDuration;
-          }
+        let alpha = 1;
+        if (inActive) {
+          alpha *= Math.min(1, Math.max(0, clipLocalTime / inDur));
+        }
+        if (outActive) {
+          alpha *= Math.min(1, Math.max(0, remainingToEnd / outDur));
         }
         const keyframeOpacity = interpolateKeyframes(clip, "opacity", clipLocalTime, clip.opacity ?? 1);
         ctx.globalAlpha = alpha * keyframeOpacity;
+
+        // Active transition descriptor for transform + screen-space stages.
+        // tRatio progresses 0 -> 1 across the transition window; invTRatio is
+        // the visual strength (1 at the start of entry, 1 at the end of exit).
+        let trans: Clip["transitionIn"] | undefined;
+        let transDuration = 0;
+        let tRatio = 0;
+        let invTRatio = 0;
+        if (inActive && clip.transitionIn) {
+          trans = clip.transitionIn;
+          transDuration = inDur;
+          tRatio = clipLocalTime / inDur;
+          invTRatio = 1 - tRatio;
+        } else if (outActive && clip.transitionOut) {
+          trans = clip.transitionOut;
+          transDuration = outDur;
+          tRatio = Math.max(0, Math.min(1, remainingToEnd / outDur));
+          invTRatio = 1 - tRatio;
+        }
 
         // 2. Active Scale, Rotation, Flip, and Position Pan transformations
         const scale = interpolateKeyframes(clip, "scale", clipLocalTime, clip.scale ?? 1);
@@ -1338,12 +1366,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         }
 
         // 5. Render transitions inside transform context
-        const trans = clip.transitionIn;
-        const clipElapsed = elapsed - resClip.clipStart;
-        if (trans && trans.type !== "none" && clipElapsed < transDuration) {
-          const tRatio = clipElapsed / transDuration;
-          const invTRatio = 1 - tRatio;
-          
+        if (trans && trans.type !== "none" && transDuration > 0) {
           if (trans.type === "blur") {
             ctx.save();
             ctx.filter = `blur(${invTRatio * 24}px)`;
@@ -1419,9 +1442,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         ctx.restore();
 
         // 6. Render screen-space transition overlays (fade, iris, wipes, slide, flash)
-        if (trans && trans.type !== "none" && clipElapsed < transDuration) {
-          const tRatio = clipElapsed / transDuration;
-          const invTRatio = 1 - tRatio;
+        if (trans && trans.type !== "none" && transDuration > 0) {
           ctx.save();
 
           if (trans.type === "fade") {
@@ -1851,6 +1872,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const letterSpacing = activeCap.letterSpacing ?? captionStyle.letterSpacing ?? 0;
         const lineHeightRatio = activeCap.lineHeight ?? captionStyle.lineHeight ?? 1.3;
         const textTransform = activeCap.textTransform ?? captionStyle.textTransform ?? "none";
+        const stackWords = activeCap.stackWords ?? captionStyle.stackWords ?? false;
         const badgeIcon = activeCap.badgeIcon ?? captionStyle.badgeIcon;
         const badgePosition = activeCap.badgePosition ?? captionStyle.badgePosition;
         const wordAnimation = activeCap.wordAnimation ?? captionStyle.wordAnimation;
@@ -1882,6 +1904,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const layoutKey = JSON.stringify({
           text: activeCap.text,
           isMultiLine: activeCap.isMultiLine,
+          stackWords,
           font,
           size,
           bgPadding,
@@ -1912,7 +1935,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
           const rawText = activeCap.text || "";
           let textLines: string[] = [];
-          if (activeCap.isMultiLine) {
+          if (stackWords) {
+            textLines = applyCaptionTextTransform(rawText, textTransform)
+              .split(/\s+/)
+              .filter(Boolean);
+            if (textLines.length === 0) textLines = [""];
+          } else if (activeCap.isMultiLine) {
             const maxTextWidth = exportWidth * 0.75;
             const paragraphs = applyCaptionTextTransform(rawText, textTransform).split("\n");
             for (const para of paragraphs) {

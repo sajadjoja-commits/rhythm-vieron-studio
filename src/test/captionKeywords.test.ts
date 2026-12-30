@@ -48,33 +48,33 @@ describe("smart caption keyword heuristics", () => {
   });
 });
 
-describe("CapCut-style smart caption templates", () => {
+describe("smart animated caption templates", () => {
   it("ships word-by-word, smart keyword color and big-keyword templates", () => {
     const byId = new Map(TEXT_TEMPLATES.map((t) => [t.id, t]));
     for (const id of [
-      "capcut-word-by-word",
-      "capcut-smart-keywords",
-      "capcut-keyword-power",
-      "capcut-keyword-pop",
+      "anim-word-by-word",
+      "emphasis-keyword-color",
+      "emphasis-big-small",
+      "emphasis-spotlight",
     ]) {
       expect(byId.has(id)).toBe(true);
     }
-    expect(byId.get("capcut-word-by-word")!.wordAnimation).toMatchObject({
+    expect(byId.get("anim-word-by-word")!.wordAnimation).toMatchObject({
       enabled: true,
       reveal: "active-only",
       syncToDuration: true,
     });
-    expect(byId.get("capcut-smart-keywords")!.wordAnimation).toMatchObject({
+    expect(byId.get("emphasis-keyword-color")!.wordAnimation).toMatchObject({
       emphasisMode: "color",
     });
-    const big = byId.get("capcut-keyword-power")!.wordAnimation!;
+    const big = byId.get("emphasis-big-small")!.wordAnimation!;
     expect(big.emphasisMode).toBe("size-color");
     expect(big.keywordScale).toBeGreaterThan(1);
     expect(big.normalScale).toBeLessThan(1);
   });
 
   it("shows only the active word in active-only word-by-word mode", () => {
-    const template = TEXT_TEMPLATES.find((t) => t.id === "capcut-word-by-word")!;
+    const template = TEXT_TEMPLATES.find((t) => t.id === "anim-word-by-word")!;
     const config = template.wordAnimation!;
     const words = ["تظهر", "كل", "كلمة", "لوحدها"];
     // 4 words over 4 seconds => 1s per word with syncToDuration.
@@ -93,7 +93,7 @@ describe("CapCut-style smart caption templates", () => {
   });
 
   it("recolors and resizes smart keywords while keeping filler words smaller", () => {
-    const template = TEXT_TEMPLATES.find((t) => t.id === "capcut-keyword-power")!;
+    const template = TEXT_TEMPLATES.find((t) => t.id === "emphasis-big-small")!;
     const config = template.wordAnimation!;
     const words = ["النجاح", "يحتاج", "صبرا", "وخطة", "واضحة"];
     const flags = analyzeCaptionKeywords(words);
@@ -113,19 +113,19 @@ describe("CapCut-style smart caption templates", () => {
   });
 
   it("colors keywords in smart keyword color mode", () => {
-    const template = TEXT_TEMPLATES.find((t) => t.id === "capcut-smart-keywords")!;
+    const template = TEXT_TEMPLATES.find((t) => t.id === "emphasis-keyword-color")!;
     const config = template.wordAnimation!;
     const words = ["هذا", "السر", "الصغير", "سيغير", "حياتك", "للأبد"];
     const flags = analyzeCaptionKeywords(words);
     const keywordIdx = flags.findIndex(Boolean);
     const state = computeWordState(keywordIdx, words.length, 5, 6, config, words[keywordIdx], words);
     expect(state.isKeyword).toBe(true);
-    expect(state.highlightColor).toBe("#facc15");
+    expect(state.highlightColor).toBe("#fde047");
     expect(state.fontScale).toBe(1);
   });
 
   it("carries the new word animation config through applyTemplateToCaption as a copy", () => {
-    const template = TEXT_TEMPLATES.find((t) => t.id === "capcut-keyword-power")!;
+    const template = TEXT_TEMPLATES.find((t) => t.id === "emphasis-big-small")!;
     const caption = applyTemplateToCaption(
       template,
       { id: "cap-smart", text: "النجاح يحتاج صبرا", start: 0, end: 3 },
@@ -144,13 +144,13 @@ describe("CapCut-style smart caption templates", () => {
 describe("agent caption style hints", () => {
   it("maps Arabic and English prompts to the matching smart templates", () => {
     const cases: Array<[string, string, string]> = [
-      ["سوي كابشن كلمة بكلمة", "words", "capcut-word-by-word"],
-      ["أريد كابشن تلوين الكلمات المهمة بشكل ذكي", "keywords", "capcut-smart-keywords"],
-      ["اريد كابشن تظهر كلمات مهمة كبيرة والكلمات الأخرى صغيرة", "big-keywords", "capcut-keyword-power"],
-      ["make word by word captions", "words", "capcut-word-by-word"],
-      ["smart keywords caption style", "keywords", "capcut-smart-keywords"],
-      ["make important words big in captions", "big-keywords", "capcut-keyword-power"],
-      ["كابشن كاريوكي", "karaoke", "capcut-karaoke"],
+      ["سوي كابشن كلمة بكلمة", "words", "anim-word-by-word"],
+      ["أريد كابشن تلوين الكلمات المهمة بشكل ذكي", "keywords", "emphasis-keyword-color"],
+      ["اريد كابشن تظهر كلمات مهمة كبيرة والكلمات الأخرى صغيرة", "big-keywords", "emphasis-big-small"],
+      ["make word by word captions", "words", "anim-word-by-word"],
+      ["smart keywords caption style", "keywords", "emphasis-keyword-color"],
+      ["make important words big in captions", "big-keywords", "emphasis-big-small"],
+      ["كابشن كاريوكي", "karaoke", "anim-karaoke"],
     ];
     for (const [prompt, hint, templateId] of cases) {
       const brief = parseBrief(prompt);

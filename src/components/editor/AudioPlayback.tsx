@@ -32,16 +32,34 @@ const AudioPlayback = ({ tracks, currentTime, isPlaying, speechIntervals = [] }:
   const chainRef = useRef<Map<string, ReturnType<typeof attachFxChain>>>(new Map());
   const infos = usePreviewAudioInfos(tracks.map((t) => t.url));
 
+  // Only rebuild FX chains when the track's routing-relevant state changes.
+  // Volume/fade updates mutate the tracks array on every slider tick, but they
+  // must not tear down and recreate the WebAudio graph (oscillators, delays).
+  const fxSignature = tracks
+    .map((t) => `${t.id}:${t.fx ?? "none"}:${t.muted ? 1 : 0}`)
+    .join("|");
+
   // Hook up FX chain whenever fx changes; gain is driven by the shared mix plan.
   useEffect(() => {
     const ctx = getAudioContext();
     if (!ctx) return;
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const liveIds = new Set(tracks.map((t) => t.id));
+    for (const [id, chain] of Array.from(chainRef.current.entries())) {
+      if (!liveIds.has(id)) {
+        try {
+          chain.cleanup();
+        } catch {}
+        chainRef.current.delete(id);
+      }
+    }
     tracks.forEach((t) => {
       const el = audioRefs.current.get(t.id);
       if (!el) return;
       const prev = chainRef.current.get(t.id);
-      if (prev) prev.cleanup();
+      if (prev) {
+        try { prev.cleanup(); } catch {}
+      }
       try {
         const chain = attachFxChain(ctx, el, t.fx, 1, t.muted);
         chainRef.current.set(t.id, chain);
@@ -49,7 +67,7 @@ const AudioPlayback = ({ tracks, currentTime, isPlaying, speechIntervals = [] }:
         chainRef.current.delete(t.id);
       }
     });
-  }, [tracks]);
+  }, [fxSignature]);
 
   useEffect(() => {
     return () => {

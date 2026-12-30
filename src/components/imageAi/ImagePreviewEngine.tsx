@@ -1,15 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
-  ZoomIn,
-  ZoomOut,
-  Maximize2,
   RotateCcw,
   SlidersHorizontal,
-  Eye,
   Layers,
-  Sparkles,
-  Check,
-  Download,
+  ImageOff,
+  AlertTriangle,
 } from "lucide-react";
 import { playSfx } from "@/lib/soundFx";
 
@@ -28,7 +23,7 @@ export interface ImagePreviewEngineProps {
   onExportClick?: () => void;
 }
 
-export type PreviewMode = "slider" | "processed" | "original" | "side-by-side";
+export type PreviewMode = "slider" | "processed" | "original";
 
 export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
   originalImage,
@@ -37,12 +32,10 @@ export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
   originalHeight,
   showCheckerboard = true,
   onCheckerboardChange,
-  aspectRatio = "4/3",
   className = "",
   isCutout = false,
   customBgColor,
   customBgImageUrl,
-  onExportClick,
 }) => {
   const [previewMode, setPreviewMode] = useState<PreviewMode>("slider");
   const [sliderPosition, setSliderPosition] = useState<number>(50);
@@ -54,46 +47,62 @@ export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [panStart, setPanStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
+  // A broken/empty src must never show a half-rendered or wrong image.
+  const [processedError, setProcessedError] = useState(false);
+  const [originalError, setOriginalError] = useState(false);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const initialPinchDistRef = useRef<number | null>(null);
   const initialZoomRef = useRef<number>(1);
   const lastTapRef = useRef<number>(0);
 
-  // Reset zoom & pan
-  const handleResetZoom = useCallback(() => {
-    playSfx("click");
+  useEffect(() => {
+    setProcessedError(false);
+    setOriginalError(false);
+  }, [originalImage, processedImage]);
+
+  const hasProcessed = Boolean(processedImage) && !processedError;
+  const hasOriginal = Boolean(originalImage) && !originalError;
+  const hasBoth = hasProcessed && hasOriginal;
+
+  const effectiveMode: PreviewMode = !hasProcessed
+    ? hasOriginal
+      ? "original"
+      : "processed"
+    : !hasOriginal
+      ? "processed"
+      : previewMode;
+
+  const resetZoom = useCallback(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, []);
 
-  // Quick preset zooms
+  const handleResetZoom = useCallback(() => {
+    playSfx("click");
+    resetZoom();
+  }, [resetZoom]);
+
   const handleSetZoomLevel = (level: number) => {
     playSfx("click");
     setZoom(level);
     if (level === 1) setPan({ x: 0, y: 0 });
   };
 
-  // Slider dragging logic
-  const handleSliderMove = useCallback((clientX: number) => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = clientX - rect.left;
-    let percentage = (x / rect.width) * 100;
-    if (percentage < 0) percentage = 0;
-    if (percentage > 100) percentage = 100;
-    setSliderPosition(percentage);
+  const moveSlider = useCallback((clientX: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const percentage = ((clientX - rect.left) / rect.width) * 100;
+    setSliderPosition(Math.max(0, Math.min(100, percentage)));
   }, []);
 
-  // Touch and Pointer Event Handlers
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // If double tap
     const now = Date.now();
-    if (now - lastTapRef.current < 300) {
-      // Toggle 1x -> 2.5x -> 1x
+    if (now - lastTapRef.current < 300 && e.pointerType !== "mouse") {
       playSfx("click");
       if (zoom > 1.2) {
-        handleResetZoom();
+        resetZoom();
       } else {
         setZoom(2.5);
       }
@@ -102,137 +111,166 @@ export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
     }
     lastTapRef.current = now;
 
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* capture is best-effort */
+    }
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointersRef.current.size === 1) {
-      if (previewMode === "slider" && zoom === 1) {
-        // If clicking near slider divider
-        const rect = containerRef.current?.getBoundingClientRect();
-        if (rect) {
-          const clickPercent = ((e.clientX - rect.left) / rect.width) * 100;
-          if (Math.abs(clickPercent - sliderPosition) < 8 || e.pointerType === "touch") {
-            setIsDraggingSlider(true);
-            handleSliderMove(e.clientX);
-            return;
-          }
-        }
+      if (effectiveMode === "slider" && zoom <= 1.01) {
+        setIsDraggingSlider(true);
+        moveSlider(e.clientX);
+        return;
       }
-      // Otherwise start pan if zoomed
       if (zoom > 1) {
         setIsPanning(true);
         setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
       }
     } else if (activePointersRef.current.size === 2) {
-      // Pinch to zoom start
       setIsDraggingSlider(false);
       setIsPanning(false);
       const points = Array.from(activePointersRef.current.values());
-      const dist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-      initialPinchDistRef.current = dist;
+      initialPinchDistRef.current = Math.hypot(
+        points[0].x - points[1].x,
+        points[0].y - points[1].y
+      );
       initialZoomRef.current = zoom;
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!activePointersRef.current.has(e.pointerId)) return;
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointersRef.current.size === 2 && initialPinchDistRef.current) {
       const points = Array.from(activePointersRef.current.values());
       const dist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
       const scale = dist / initialPinchDistRef.current;
-      const newZoom = Math.min(Math.max(initialZoomRef.current * scale, 1), 5);
-      setZoom(newZoom);
+      setZoom(Math.min(Math.max(initialZoomRef.current * scale, 1), 5));
       return;
     }
 
     if (isDraggingSlider) {
-      handleSliderMove(e.clientX);
+      moveSlider(e.clientX);
     } else if (isPanning && zoom > 1) {
-      setPan({
-        x: e.clientX - panStart.x,
-        y: e.clientY - panStart.y,
-      });
+      setPan({ x: e.clientX - panStart.x, y: e.clientY - panStart.y });
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     activePointersRef.current.delete(e.pointerId);
-    if (activePointersRef.current.size < 2) {
-      initialPinchDistRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      /* ignore */
     }
+    if (activePointersRef.current.size < 2) initialPinchDistRef.current = null;
     if (activePointersRef.current.size === 0) {
       setIsDraggingSlider(false);
       setIsPanning(false);
     }
   };
 
-  const checkerboardStyle: React.CSSProperties = showCheckerboard
-    ? {
-        backgroundImage: `
-          linear-gradient(45deg, #1e293b 25%, transparent 25%),
-          linear-gradient(-45deg, #1e293b 25%, transparent 25%),
-          linear-gradient(45deg, transparent 75%, #1e293b 75%),
-          linear-gradient(-45deg, transparent 75%, #1e293b 75%)
-        `,
-        backgroundSize: "20px 20px",
-        backgroundPosition: "0 0, 0 10px, 10px -10px, -10px 0px",
-        backgroundColor: "#0f172a",
-      }
-    : customBgColor
-    ? { backgroundColor: customBgColor }
-    : { backgroundColor: "#090d16" };
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (effectiveMode !== "slider") return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      setSliderPosition((value) => Math.max(0, value - 2));
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      setSliderPosition((value) => Math.min(100, value + 2));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setSliderPosition(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setSliderPosition(100);
+    }
+  };
+
+  const checkerboardStyle: React.CSSProperties =
+    isCutout && showCheckerboard
+      ? {
+          backgroundImage: `
+            linear-gradient(45deg, #1e293b 25%, transparent 25%),
+            linear-gradient(-45deg, #1e293b 25%, transparent 25%),
+            linear-gradient(45deg, transparent 75%, #1e293b 75%),
+            linear-gradient(-45deg, transparent 75%, #1e293b 75%)
+          `,
+          backgroundSize: "20px 20px",
+          backgroundPosition: "0 0, 0 10px, 10px -10px, -10px 0",
+          backgroundColor: "#0f172a",
+        }
+      : customBgColor
+        ? { backgroundColor: customBgColor }
+        : { backgroundColor: "#090d16" };
+
+  const imageTransform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+  const bothAvailable = hasBoth;
+  const sourceImage = hasProcessed ? processedImage : originalImage;
+  const sourceError = hasProcessed ? processedError : originalError;
 
   return (
-    <div className={`flex flex-col w-full h-full select-none ${className}`}>
-      {/* 1. Top Controls Bar: Mode Switcher & Zoom Controls */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-800 backdrop-blur-md rounded-t-2xl flex-shrink-0">
-        {/* View Mode Pills */}
+    <div
+      className={`flex flex-col w-full h-full min-h-0 select-none overflow-hidden rounded-2xl bg-slate-950 ${className}`}
+    >
+      {/* Top controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex-shrink-0">
         <div className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800/80">
-          <button
-            type="button"
-            onClick={() => {
-              playSfx("click");
-              setPreviewMode("slider");
-            }}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition ${
-              previewMode === "slider"
-                ? "bg-primary text-white shadow"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            مقارنة (قبل/بعد)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playSfx("click");
-              setPreviewMode("processed");
-            }}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition ${
-              previewMode === "processed"
-                ? "bg-primary text-white shadow"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            النتيجة
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playSfx("click");
-              setPreviewMode("original");
-            }}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition ${
-              previewMode === "original"
-                ? "bg-primary text-white shadow"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            الأصل
-          </button>
+          {bothAvailable && (
+            <button
+              type="button"
+              onClick={() => {
+                playSfx("click");
+                setPreviewMode("slider");
+              }}
+              className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition ${
+                effectiveMode === "slider"
+                  ? "bg-primary text-primary-foreground shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              قبل / بعد
+            </button>
+          )}
+          {hasProcessed && (
+            <button
+              type="button"
+              onClick={() => {
+                playSfx("click");
+                setPreviewMode("processed");
+              }}
+              className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition ${
+                effectiveMode === "processed"
+                  ? "bg-primary text-primary-foreground shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              النتيجة
+            </button>
+          )}
+          {hasOriginal && (
+            <button
+              type="button"
+              onClick={() => {
+                playSfx("click");
+                setPreviewMode("original");
+              }}
+              className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition ${
+                effectiveMode === "original"
+                  ? "bg-primary text-primary-foreground shadow"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              الأصل
+            </button>
+          )}
         </div>
 
-        {/* Zoom & Checkerboard Utilities */}
         <div className="flex items-center gap-1.5">
           {isCutout && onCheckerboardChange && (
             <button
@@ -247,12 +285,13 @@ export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
                   : "bg-slate-800 border-slate-700 text-slate-400"
               }`}
               title="تفعيل خلفية الشفافية (Checkerboard)"
+              aria-label="تبديل خلفية الشفافية"
             >
               <Layers className="w-4 h-4" />
             </button>
           )}
 
-          <div className="flex items-center gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800/80 text-xs">
+          <div className="flex items-center gap-0.5 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800/80 text-xs">
             <button
               type="button"
               onClick={() => handleSetZoomLevel(1)}
@@ -260,7 +299,7 @@ export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
                 zoom === 1 ? "bg-slate-700 text-white" : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              Fit
+              100%
             </button>
             <button
               type="button"
@@ -285,7 +324,8 @@ export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
                 type="button"
                 onClick={handleResetZoom}
                 className="p-1 text-slate-400 hover:text-white"
-                title="إعادة تعيين"
+                title="إعادة ضبط التكبير"
+                aria-label="إعادة ضبط التكبير"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -294,112 +334,137 @@ export const ImagePreviewEngine: React.FC<ImagePreviewEngineProps> = ({
         </div>
       </div>
 
-      {/* 2. Interactive Canvas / Image Display Viewport */}
+      {/* Viewport */}
       <div
         ref={containerRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="relative flex-1 w-full min-h-0 overflow-hidden touch-none cursor-crosshair flex items-center justify-center"
+        onKeyDown={handleKeyDown}
+        tabIndex={0}
+        role="img"
+        aria-label={
+          effectiveMode === "slider"
+            ? "معاينة قبل وبعد المعالجة"
+            : effectiveMode === "processed"
+              ? "معاينة النتيجة المعالجة"
+              : "معاينة الصورة الأصلية"
+        }
+        className={`relative flex-1 min-h-0 w-full overflow-hidden touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
+          effectiveMode === "slider" && zoom <= 1.01
+            ? "cursor-ew-resize"
+            : zoom > 1
+              ? "cursor-grab active:cursor-grabbing"
+              : "cursor-default"
+        }`}
         style={checkerboardStyle}
       >
-        {/* Custom background image preview if specified */}
         {customBgImageUrl && isCutout && (
           <img
             src={customBgImageUrl}
-            alt="Custom BG"
+            alt=""
+            aria-hidden="true"
             className="absolute inset-0 w-full h-full object-cover pointer-events-none opacity-90"
           />
         )}
 
-        {/* Viewport Transform Layer (Handles Zoom & Pan) */}
-        <div
-          className="relative w-full h-full flex items-center justify-center transition-transform duration-75"
-          style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            transformOrigin: "center center",
-          }}
-        >
-          {/* A. Slider Mode */}
-          {previewMode === "slider" && (
-            <div className="relative w-full h-full flex items-center justify-center">
-              {/* After / Processed Image (Full bottom layer) */}
-              <img
-                src={processedImage}
-                alt="Processed"
-                className="w-full h-full object-contain pointer-events-none"
-                draggable={false}
-              />
-
-              {/* Before / Original Image (Clipped overlay) */}
-              <div
-                className="absolute inset-0 overflow-hidden pointer-events-none"
-                style={{ width: `${sliderPosition}%` }}
-              >
-                <img
-                  src={originalImage}
-                  alt="Original"
-                  className="w-full h-full object-contain max-w-none pointer-events-none"
-                  style={{
-                    width: containerRef.current ? `${containerRef.current.clientWidth}px` : "100%",
-                    height: containerRef.current ? `${containerRef.current.clientHeight}px` : "100%",
-                  }}
-                  draggable={false}
-                />
-              </div>
-
-              {/* Divider Line & Touch Handle */}
-              <div
-                className="absolute top-0 bottom-0 z-20 flex items-center justify-center pointer-events-none"
-                style={{ left: `${sliderPosition}%` }}
-              >
-                <div className="w-0.5 h-full bg-gradient-to-b from-blue-400 via-primary to-purple-500 shadow-[0_0_10px_rgba(59,130,246,0.8)]" />
-                <div className="absolute w-8 h-8 rounded-full bg-white text-slate-900 border-2 border-primary shadow-xl flex items-center justify-center transform -translate-x-1/2">
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-primary" />
-                </div>
-              </div>
+        {sourceError || (!hasProcessed && !hasOriginal) ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center text-slate-300">
+            <div className="w-12 h-12 rounded-2xl bg-slate-800/80 flex items-center justify-center">
+              <ImageOff className="w-6 h-6 text-slate-400" />
             </div>
-          )}
-
-          {/* B. Processed Only Mode */}
-          {previewMode === "processed" && (
+            <p className="text-sm font-bold text-slate-100">تعذر عرض الصورة</p>
+            <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+              {processedError && originalError
+                ? "تعذر تحميل الصورة الأصلية والنتيجة. أعد المحاولة أو اختر ملفاً آخر."
+                : processedError
+                  ? "تعذر تحميل صورة النتيجة، لكن يمكنك مقارنتها بالصورة الأصلية."
+                  : "تعذر تحميل الصورة الأصلية، لكن النتيجة المعالجة متاحة."}
+            </p>
+          </div>
+        ) : effectiveMode === "slider" ? (
+          <>
+            {/* Processed (after) full layer */}
             <img
               src={processedImage}
-              alt="Processed"
-              className="w-full h-full object-contain pointer-events-none"
+              alt="النتيجة بعد المعالجة"
               draggable={false}
+              onError={() => setProcessedError(true)}
+              className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+              style={{ transform: imageTransform, transformOrigin: "center center" }}
             />
-          )}
 
-          {/* C. Original Only Mode */}
-          {previewMode === "original" && (
-            <img
-              src={originalImage}
-              alt="Original"
-              className="w-full h-full object-contain pointer-events-none"
-              draggable={false}
-            />
-          )}
-        </div>
+            {/* Original (before) clipped layer — clip-path keeps both images aligned */}
+            <div
+              className="absolute inset-0 overflow-hidden pointer-events-none"
+              style={{ clipPath: `inset(0 ${100 - sliderPosition}% 0 0)` }}
+            >
+              <img
+                src={originalImage}
+                alt="الصورة الأصلية قبل المعالجة"
+                draggable={false}
+                onError={() => setOriginalError(true)}
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                style={{ transform: imageTransform, transformOrigin: "center center" }}
+              />
+            </div>
 
-        {/* Labels Overlay */}
-        <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between pointer-events-none z-10 text-[11px] font-bold">
-          {previewMode === "slider" ? (
-            <>
-              <span className="px-2 py-0.5 rounded-md bg-slate-950/80 border border-slate-800 text-slate-300 backdrop-blur-md">
-                الأصل (قبل)
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-primary/80 border border-primary/40 text-white backdrop-blur-md">
-                النتيجة (بعد)
-              </span>
-            </>
-          ) : (
-            <span className="px-2.5 py-0.5 rounded-md bg-slate-950/80 border border-slate-800 text-slate-300 backdrop-blur-md">
-              {previewMode === "processed" ? "النتيجة المعالجة بالذكاء الاصطناعي" : "الصورة الأصلية"}
+            {/* Divider */}
+            <div
+              className="absolute top-0 bottom-0 z-20 flex items-center justify-center pointer-events-none"
+              style={{ left: `${sliderPosition}%` }}
+            >
+              <div className="w-0.5 h-full bg-white/90 shadow-[0_0_12px_rgba(0,0,0,0.8)]" />
+              <div className="absolute w-9 h-9 rounded-full bg-white text-slate-900 border-2 border-primary shadow-2xl flex items-center justify-center -translate-x-1/2">
+                <SlidersHorizontal className="w-4 h-4 text-primary" />
+              </div>
+            </div>
+
+            {/* Labels */}
+            <span className="absolute top-3 left-3 z-30 px-2.5 py-1 rounded-lg bg-slate-950/75 border border-white/15 text-[11px] font-bold text-slate-100 backdrop-blur-md pointer-events-none">
+              قبل
             </span>
-          )}
-        </div>
+            <span className="absolute top-3 right-3 z-30 px-2.5 py-1 rounded-lg bg-primary/90 border border-white/20 text-[11px] font-bold text-white backdrop-blur-md pointer-events-none">
+              بعد
+            </span>
+            <span className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-slate-950/70 border border-white/10 text-[10px] text-slate-200 backdrop-blur-md pointer-events-none whitespace-nowrap">
+              اسحب للمقارنة بين الأصل والنتيجة
+            </span>
+          </>
+        ) : (
+          <>
+            <img
+              src={sourceImage}
+              alt={effectiveMode === "processed" ? "النتيجة بعد المعالجة" : "الصورة الأصلية"}
+              draggable={false}
+              onError={() => {
+                if (effectiveMode === "processed") setProcessedError(true);
+                else setOriginalError(true);
+              }}
+              className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+              style={{ transform: imageTransform, transformOrigin: "center center" }}
+            />
+            <span className="absolute top-3 left-3 z-30 px-2.5 py-1 rounded-lg bg-slate-950/75 border border-white/15 text-[11px] font-bold text-slate-100 backdrop-blur-md pointer-events-none">
+              {effectiveMode === "processed" ? "النتيجة" : "الأصل"}
+            </span>
+          </>
+        )}
+
+        {hasOriginal !== hasProcessed && !sourceError && (
+          <div className="absolute bottom-3 left-3 right-3 z-30 flex justify-center pointer-events-none">
+            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-[10px] font-bold text-amber-200 backdrop-blur-md">
+              <AlertTriangle className="w-3 h-3" />
+              {!hasOriginal ? "الصورة الأصلية غير متوفرة — يتم عرض النتيجة فقط" : "النتيجة غير متوفرة — يتم عرض الأصل فقط"}
+            </span>
+          </div>
+        )}
+
+        {showCheckerboard && isCutout && (originalWidth || originalHeight) && (
+          <span className="absolute bottom-3 right-3 z-30 px-2 py-0.5 rounded-md bg-slate-950/65 text-[10px] font-mono text-slate-300 pointer-events-none">
+            {originalWidth ?? "—"} × {originalHeight ?? "—"}
+          </span>
+        )}
       </div>
     </div>
   );

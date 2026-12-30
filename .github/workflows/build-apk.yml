@@ -5,6 +5,11 @@ on:
     branches: [ main ]
     tags: [ "v*" ]
   workflow_dispatch:
+    inputs:
+      release_kind:
+        description: "Release policy: auto (from build_info.json), major (new version) or minor (in-place on current version)"
+        required: false
+        default: "auto"
 
 permissions:
   contents: write
@@ -68,16 +73,28 @@ jobs:
 
     - name: Generate verified update manifest
       id: update_manifest
+      env:
+        INPUT_RELEASE_KIND: ${{ github.event.inputs.release_kind }}
       run: |
         if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
           APK=android/app/build/outputs/apk/release/app-release.apk
         else
           APK=android/app/build/outputs/apk/debug/app-debug.apk
         fi
-        node scripts/publish-update.cjs --apk "$APK" --out artifacts/vieron-update.json
+        KIND="$INPUT_RELEASE_KIND"
+        if [ -z "$KIND" ] || [ "$KIND" = "auto" ]; then
+          KIND=$(node -p "require('./src/build_info.json').releaseKind || ''")
+        fi
+        if [ -n "$KIND" ]; then
+          node scripts/publish-update.cjs --apk "$APK" --out artifacts/vieron-update.json --kind "$KIND"
+        else
+          node scripts/publish-update.cjs --apk "$APK" --out artifacts/vieron-update.json
+        fi
         VERSION=$(node -p "require('./src/build_info.json').native || '1.0.0'")
+        RELEASE_KIND=$(node -p "require('./artifacts/vieron-update.json').releaseKind || 'major'")
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         echo "apk=$APK" >> "$GITHUB_OUTPUT"
+        echo "release_kind=$RELEASE_KIND" >> "$GITHUB_OUTPUT"
 
     - name: Upload Verified APK
       uses: actions/upload-artifact@v4
@@ -98,10 +115,23 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         VERSION="${{ steps.update_manifest.outputs.version }}"
+        RELEASE_KIND="${{ steps.update_manifest.outputs.release_kind }}"
         TAG="v$VERSION"
         ASSET="VIERON-$VERSION.apk"
         cp "${{ steps.update_manifest.outputs.apk }}" "$ASSET"
-        if gh release view "$TAG" >/dev/null 2>&1; then
+        if [ "$RELEASE_KIND" = "minor" ]; then
+          # Small change: update the existing version in place (same tag/version).
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" artifacts/vieron-update.json --clobber
+            gh release edit "$TAG" --latest
+          else
+            gh release create "$TAG" "$ASSET" artifacts/vieron-update.json \
+              --title "VIERON $VERSION" \
+              --notes "VIERON $VERSION — in-place update (verified APK + update manifest)." \
+              --latest
+          fi
+        elif gh release view "$TAG" >/dev/null 2>&1; then
+          # Re-run of the same major build: replace the assets, keep the release.
           gh release upload "$TAG" "$ASSET" artifacts/vieron-update.json --clobber
         else
           gh release create "$TAG" "$ASSET" artifacts/vieron-update.json \

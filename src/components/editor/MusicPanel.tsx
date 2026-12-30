@@ -1,12 +1,14 @@
 import { useRef, useState, useEffect, useMemo } from "react";
-import { useMedia, AudioFxType } from "@/context/MediaContext";
+import { useMedia } from "@/context/MediaContext";
 import { Upload, Music2, Sparkles, Mic, Wand2, X, Loader2, Activity, Scissors, Plus, Check, Play, Pause, Trash2, Image as ImageIcon, Link, Film, Clock, RotateCw, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { describeVideoAudioError } from "@/lib/extractVideoAudio";
 import { extractVideoAudio, saveExtractedAudioToLibrary, type ExtractedVideoAudioResult } from "@/lib/extractAudioLibrary";
+import { loadExtractedAudioTracks, removeExtractedAudioTrack } from "@/lib/extractedAudioLibrary";
 import { analyzeBeats, analyzeBeatsFromUrl } from "@/lib/audioAnalysis";
 import { reverseAudioUrl } from "@/lib/audioFx";
-import { BUILTIN_TRACKS, BuiltinTrack, getGenreCoverImage, loadBundledMusicTracks, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { AUDIO_FX_OPTIONS, AUDIO_FX_GROUPS, findAudioFxOption } from "@/lib/audioFxOptions";
+import { BUILTIN_TRACKS, BuiltinTrack, MUSIC_GENRE_LABELS, getGenreCoverImage, loadBundledMusicTracks, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, generateSvgCoverFallback } from "@/lib/builtinMusic";
 import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
 import { matchesAccept } from "@/lib/mediaValidation";
 import { getLang } from "@/lib/i18n";
@@ -29,21 +31,7 @@ interface Props {
   currentTime: number;
 }
 
-const ALL_FX_OPTIONS: { id: AudioFxType; label: string; labelEn: string; icon: string; descAr: string; descEn: string }[] = [
-  { id: "none", label: "طبيعي", labelEn: "Normal", icon: "🎙️", descAr: "الصوت الأصلي بدون تغيير", descEn: "Original voice" },
-  { id: "robot", label: "روبوت آلي", labelEn: "Robot", icon: "🤖", descAr: "صوت معدني مستقبلِي", descEn: "Futuristic robot" },
-  { id: "chipmunk", label: "سنجاب حاد", labelEn: "Chipmunk", icon: "🐿️", descAr: "صوت كرتوني نبرة عالية", descEn: "High-pitched cartoon" },
-  { id: "deep", label: "وحش عميق", labelEn: "Monster Deep", icon: "👹", descAr: "صوت ضخم وعميق جداً", descEn: "Heavy monster bass" },
-  { id: "female", label: "أنثوي ناعم", labelEn: "Female Tone", icon: "👩", descAr: "نبرة ناعمة مرتفعة", descEn: "High-register soft tone" },
-  { id: "male", label: "رجالي فخم", labelEn: "Male Tone", icon: "👨", descAr: "تضخيم النبرة والجهارة", descEn: "Warm male-register" },
-  { id: "megaphone", label: "مكبر صوت", labelEn: "Megaphone", icon: "📢", descAr: "تأثير الميكروفون الميداني", descEn: "Loudspeaker horn" },
-  { id: "alien", label: "فضائي غريب", labelEn: "Alien", icon: "👽", descAr: "ذبذبات فضائية غريبة", descEn: "Cosmic modulated" },
-  { id: "underwater", label: "تحت الماء", labelEn: "Underwater", icon: "🌊", descAr: "صوت مكتوم مغمور", descEn: "Submerged audio" },
-  { id: "echo", label: "صدى صوت", labelEn: "Echo Delay", icon: "🔊", descAr: "ترديد وتكرار بالصوت", descEn: "Rhythmic echo delay" },
-  { id: "studio", label: "استديو نقاء", labelEn: "Studio Clarity", icon: "🎛️", descAr: "معالجة هادئة ونقاء", descEn: "Acoustic room clarity" },
-  { id: "reverb", label: "قاعة صدى", labelEn: "Concert Hall", icon: "🏛️", descAr: "صوت قاعة واسعة", descEn: "Large hall echo" },
-  { id: "telephone", label: "هاتف قديم", labelEn: "Telephone", icon: "📞", descAr: "تصفية صوت المكالمات", descEn: "Vintage phone call" },
-];
+const ALL_FX_OPTIONS = AUDIO_FX_OPTIONS;
 
 const VoiceRecorderTab = ({ currentTime, addAudioTrack }: { currentTime: number; addAudioTrack: any }) => {
   const en = getLang() === "en";
@@ -287,6 +275,7 @@ const AI_STEM_LABELS: Record<string, { ar: string; en: string }> = {
 const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   const { media, clips, overlays, audioTracks, setClips, addFiles, addAudioTrack, updateAudioTrack, removeAudioTrack, splitClipsAtBeats, audioBeats, setAudioBeats, selectedAudioTrackId, setSelectedAudioTrackId, videoMuted, setVideoMuted, videoVolume, setVideoVolume, videoAudioFx, setVideoAudioFx, totalDuration } = useMedia();
   const [tab, setTab] = useState<"music" | "record" | "sfx" | "fx" | "beat" | "ai">("music");
+  const [fxTarget, setFxTarget] = useState<string>("video");
   const [pendingAudioAi, setPendingAudioAi] = useState<PendingAudioAiResult | null>(null);
   const [audioAiUndoStack, setAudioAiUndoStack] = useState<AudioAiUndoEntry[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -364,20 +353,31 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
   // Music library state with iconic genre covers and audio preview player
   const [libraryTracks, setLibraryTracks] = useState<BuiltinTrack[]>(() => [...BUILTIN_TRACKS]);
+  const [extractedTracks, setExtractedTracks] = useState<BuiltinTrack[]>([]);
+  const [libraryView, setLibraryView] = useState<"music" | "extracted">("music");
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const [musicQuery, setMusicQuery] = useState("");
   const [musicGenre, setMusicGenre] = useState("all");
-  const filteredMusic = useMemo(
-    () =>
-      libraryTracks.filter(
-        (tr) =>
-          (musicGenre === "all" ||
-            (musicGenre === "extracted" ? tr.source === "extracted" : tr.genre === musicGenre)) &&
-          `${tr.title} ${tr.titleEn}`.toLowerCase().includes(musicQuery.toLowerCase().trim())
-      ),
-    [libraryTracks, musicGenre, musicQuery]
-  );
+  const filteredMusic = useMemo(() => {
+    const q = musicQuery.toLowerCase().trim();
+    return libraryTracks.filter((tr) => {
+      const okGenre =
+        musicGenre === "all" ||
+        (musicGenre === "featured" ? tr.id.startsWith("original-") : tr.genre === musicGenre);
+      if (!okGenre) return false;
+      if (!q) return true;
+      return `${tr.title} ${tr.titleEn} ${tr.artist || ""}`.toLowerCase().includes(q);
+    });
+  }, [libraryTracks, musicGenre, musicQuery]);
+  const filteredExtracted = useMemo(() => {
+    const q = musicQuery.toLowerCase().trim();
+    if (!q) return extractedTracks;
+    return extractedTracks.filter((tr) =>
+      `${tr.title} ${tr.titleEn} ${tr.artist || ""} ${tr.sourceVideoName || ""}`.toLowerCase().includes(q)
+    );
+  }, [extractedTracks, musicQuery]);
+  const displayedTracks = libraryView === "extracted" ? filteredExtracted : filteredMusic;
   useEffect(() => {
     if (!open || tab !== "music") { audioPreviewRef.current?.pause(); setPreviewingId(null); }
   }, [open, tab]);
@@ -385,11 +385,12 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    Promise.all([loadBundledMusicTracks(), loadSavedMusicTracks()]).then(([bundledTracks, savedTracks]) => {
+    Promise.all([loadBundledMusicTracks(), loadSavedMusicTracks(), loadExtractedAudioTracks()]).then(([bundledTracks, savedTracks, extracted]) => {
       if (!active) return;
       const map = new Map<string, BuiltinTrack>();
       [...bundledTracks, ...savedTracks].forEach((t) => map.set(t.id, t));
       setLibraryTracks(Array.from(map.values()));
+      setExtractedTracks(extracted);
     }).catch(() => {
       if (active) setLibraryTracks([...BUILTIN_TRACKS]);
     });
@@ -585,6 +586,12 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
   const handleRemoveSavedTrack = async (tr: BuiltinTrack) => {
     if (previewingId === tr.id) stopPreview();
     try {
+      if (extractedTracks.some((t) => t.id === tr.id)) {
+        const remaining = await removeExtractedAudioTrack(tr.id);
+        setExtractedTracks(remaining);
+        toast.success(en ? "Extracted audio removed" : "تمت إزالة الصوت المستخرج");
+        return;
+      }
       const saved = await removeSavedMusicTrack(tr.id);
       setLibraryTracks([...saved, ...BUILTIN_TRACKS]);
       toast.success(en ? "Track removed from library" : "تمت إزالة المقطع من المكتبة");
@@ -716,17 +723,11 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
       setPendingExtracted(remaining);
       if (savedCount > 0) {
         try {
-          const [bundledTracks, savedTracks] = await Promise.all([
-            loadBundledMusicTracks(),
-            loadSavedMusicTracks(),
-          ]);
-          const map = new Map<string, BuiltinTrack>();
-          [...bundledTracks, ...savedTracks].forEach((t) => map.set(t.id, t));
-          setLibraryTracks(Array.from(map.values()));
+          setExtractedTracks(await loadExtractedAudioTracks());
         } catch {
-          const savedTracks = await loadSavedMusicTracks();
-          setLibraryTracks([...savedTracks, ...BUILTIN_TRACKS]);
+          /* keep pending list; the user can retry */
         }
+        setLibraryView("extracted");
         playSfx("success");
       }
       if (savedCount > 0 && failedCount === 0) {
@@ -1546,18 +1547,56 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
             <div className="pt-2">
               <div className="flex items-center justify-between mb-2">
                 <p className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
-                  <Music2 className="w-3.5 h-3.5 text-primary" />
-                  <span>{en ? "Music & Songs Library" : "مكتبة الموسيقى والأغاني"}</span>
+                  {libraryView === "extracted" ? <Film className="w-3.5 h-3.5 text-emerald-400" /> : <Music2 className="w-3.5 h-3.5 text-primary" />}
+                  <span>
+                    {libraryView === "extracted"
+                      ? (en ? "Extracted Video Audio Library" : "مكتبة الصوت المستخرج من الفيديو")
+                      : (en ? "Music & Songs Library" : "مكتبة الموسيقى والأغاني")}
+                  </span>
                 </p>
                 <span className="text-[10px] text-muted-foreground px-2 py-0.5 rounded-full bg-secondary">
-                  {libraryTracks.length} {en ? "tracks" : "مقطع"}
+                  {(libraryView === "extracted" ? extractedTracks.length : libraryTracks.length)} {en ? "tracks" : "مقطع"}
                 </span>
               </div>
 
-              <Input aria-label={en ? "Search music" : "بحث الموسيقى"} placeholder={en ? "Search music" : "بحث الموسيقى"} value={musicQuery} onChange={e => setMusicQuery(e.target.value)} className="mb-2" />
-              <div className="mb-2 flex gap-1 overflow-x-auto">{[{ id: "all", ar: "الكل", en: "All" }, { id: "extracted", ar: "من فيديو", en: "From video" }, { id: "lofi", ar: "لوفي", en: "Lofi" }, { id: "cinematic", ar: "سينمائي", en: "Cinematic" }, { id: "electronic", ar: "إلكتروني", en: "Electronic" }, { id: "acoustic", ar: "هادئ", en: "Calm" }, { id: "arabic", ar: "شرقي", en: "Eastern" }, { id: "pop", ar: "حماسي", en: "Upbeat" }].map(g => <Button key={g.id} size="sm" variant={musicGenre === g.id ? "default" : "outline"} onClick={() => setMusicGenre(g.id)}>{en ? g.en : g.ar}</Button>)}</div>
-              <div className="space-y-2">
-                {filteredMusic.map((tr) => {
+              {/* Separate libraries: music/uploads vs extracted video audio */}
+              <div className="mb-2 grid grid-cols-2 gap-1 rounded-xl bg-secondary/40 p-1 border border-border/40">
+                <button
+                  type="button"
+                  data-testid="music-library-tab"
+                  onClick={() => setLibraryView("music")}
+                  className={`h-7 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition-all ${
+                    libraryView === "music" ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Music2 className="w-3 h-3" />
+                  <span>{en ? "Music Library" : "مكتبة الموسيقى"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="extracted-library-tab"
+                  onClick={() => setLibraryView("extracted")}
+                  className={`h-7 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition-all ${
+                    libraryView === "extracted" ? "bg-emerald-600 text-white shadow-sm" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Film className="w-3 h-3" />
+                  <span>{en ? "From Video" : "من الفيديو"} ({extractedTracks.length})</span>
+                </button>
+              </div>
+
+              <Input
+                aria-label={libraryView === "extracted" ? (en ? "Search extracted audio" : "بحث الصوت المستخرج") : (en ? "Search music" : "بحث الموسيقى")}
+                placeholder={libraryView === "extracted" ? (en ? "Search extracted video audio" : "بحث في الصوت المستخرج من الفيديو") : (en ? "Search music" : "بحث الموسيقى")}
+                value={musicQuery}
+                onChange={e => setMusicQuery(e.target.value)}
+                className="mb-2"
+              />
+              {libraryView === "music" && (
+                <div className="mb-2 flex gap-1 overflow-x-auto no-scrollbar">{[{ id: "all", ar: "الكل", en: "All" }, { id: "featured", ar: "مختارات فيريون", en: "Vireon Picks" }, { id: "lofi", ar: "لوفي", en: "Lofi" }, { id: "cinematic", ar: "سينمائي", en: "Cinematic" }, { id: "electronic", ar: "إلكتروني", en: "Electronic" }, { id: "acoustic", ar: "هادئ", en: "Calm" }, { id: "hiphop", ar: "غروف", en: "Hip-Hop" }, { id: "rock", ar: "روك", en: "Rock" }, { id: "arabic", ar: "شرقي", en: "Eastern" }, { id: "pop", ar: "حماسي", en: "Upbeat" }, { id: "other", ar: "أخرى", en: "Other" }].map(g => <Button key={g.id} size="sm" variant={musicGenre === g.id ? "default" : "outline"} onClick={() => setMusicGenre(g.id)}>{en ? g.en : g.ar}</Button>)}</div>
+              )}
+              <div className="space-y-2" data-testid={libraryView === "extracted" ? "extracted-audio-list" : "music-library-list"}>
+                {displayedTracks.map((tr) => {
                   const coverSrc = tr.coverUrl || getGenreCoverImage(tr.genre, tr.title);
                   return (
                     <div
@@ -1609,18 +1648,33 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                             )}
                           </p>
                           <p className="text-[10px] text-muted-foreground truncate">{tr.artist || (en ? "Audio Track" : "مقطع صوتي")}</p>
+                          <div className="flex items-center gap-1 pt-0.5 flex-wrap">
+                            {MUSIC_GENRE_LABELS[tr.genre] && (
+                              <span className="text-[8px] px-1.5 py-0.5 rounded-md bg-secondary text-secondary-foreground font-semibold">
+                                {en ? MUSIC_GENRE_LABELS[tr.genre].en : MUSIC_GENRE_LABELS[tr.genre].ar}
+                              </span>
+                            )}
+                            {tr.bpm > 0 && (
+                              <span className="text-[8px] px-1.5 py-0.5 rounded-md bg-secondary/70 text-muted-foreground font-semibold" dir="ltr">{tr.bpm} BPM</span>
+                            )}
+                            {typeof tr.duration === "number" && tr.duration > 0 && (
+                              <span className="text-[8px] px-1.5 py-0.5 rounded-md bg-secondary/70 text-muted-foreground font-semibold" dir="ltr">
+                                {Math.floor(tr.duration / 60)}:{String(Math.floor(tr.duration % 60)).padStart(2, "0")}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {/* Controls: Add to timeline button */}
                         <div className="flex items-center gap-1 shrink-0">
-                          {!BUILTIN_TRACKS.some((b) => b.id === tr.id) && (
+                          {(libraryView === "extracted" || !BUILTIN_TRACKS.some((b) => b.id === tr.id)) && (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleRemoveSavedTrack(tr)}
                               className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                              title={en ? "Remove from library" : "إزالة من المكتبة"}
-                              aria-label={en ? "Remove from library" : "إزالة من المكتبة"}
+                              title={libraryView === "extracted" ? (en ? "Delete extracted audio" : "حذف الصوت المستخرج") : (en ? "Remove from library" : "إزالة من المكتبة")}
+                              aria-label={libraryView === "extracted" ? (en ? "Delete extracted audio" : "حذف الصوت المستخرج") : (en ? "Remove from library" : "إزالة من المكتبة")}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1653,14 +1707,18 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
                   );
                 })}
 
-                {filteredMusic.length === 0 && (
+                {displayedTracks.length === 0 && (
                   <div className="text-center py-8 px-4 rounded-2xl bg-card/50 border border-dashed border-border space-y-2">
-                    <Music2 className="w-8 h-8 text-muted-foreground/50 mx-auto" />
+                    {libraryView === "extracted" ? <Film className="w-8 h-8 text-muted-foreground/50 mx-auto" /> : <Music2 className="w-8 h-8 text-muted-foreground/50 mx-auto" />}
                     <p className="text-xs font-semibold text-foreground">
-                      {en ? "No music tracks in library" : "لا توجد أغاني أو موسيقى حالياً بالمكتبة"}
+                      {libraryView === "extracted"
+                        ? (en ? "No extracted audio saved yet" : "لا يوجد صوت مستخرج محفوظ بعد")
+                        : (en ? "No music tracks in library" : "لا توجد أغاني أو موسيقى حالياً بالمكتبة")}
                     </p>
                     <p className="text-[10px] text-muted-foreground">
-                      {en ? "Upload your MP3/WAV tracks above with cover art to build your music library." : "قم برفع ملفاتك الصوتية والأغاني أعلاه مع إضافة صورة غلاف لبناء مكتبتك الخاصة."}
+                      {libraryView === "extracted"
+                        ? (en ? "Extract audio from a video above, then confirm “Save to library” to keep it here separately from your music." : "استخرج الصوت من فيديو أعلاه ثم اضغط «حفظ في المكتبة» ليُحفظ هنا منفصلاً عن مكتبة الموسيقى.")
+                        : (en ? "Upload your MP3/WAV tracks above with cover art to build your music library." : "قم برفع ملفاتك الصوتية والأغاني أعلاه مع إضافة صورة غلاف لبناء مكتبتك الخاصة.")}
                     </p>
                   </div>
                 )}
@@ -1695,155 +1753,171 @@ const MusicPanel = ({ open, onClose, currentTime }: Props) => {
 
         {tab === "sfx" && <SoundEffectLibrary en={en} busy={busy} onAdd={effect => void onAddSfx(effect)} />}
 
-        {tab === "fx" && (
+        {tab === "fx" && (() => {
+          const activeTrack = fxTarget !== "video" ? audioTracks.find((t) => t.id === fxTarget) : null;
+          const effectiveTarget = fxTarget === "video" || activeTrack ? fxTarget : "video";
+          const currentFx = activeTrack ? activeTrack.fx : videoAudioFx;
+          const applyFxToTarget = (fxId: typeof currentFx) => {
+            const option = findAudioFxOption(fxId);
+            if (activeTrack) {
+              updateAudioTrack(activeTrack.id, { fx: fxId });
+            } else {
+              setVideoAudioFx(fxId);
+            }
+            toast.success(
+              en
+                ? `${option?.labelEn || fxId} → ${activeTrack ? activeTrack.name : "Original video audio"}`
+                : `${option?.label || fxId} ← ${activeTrack ? activeTrack.name : "صوت الفيديو الأصلي"}`
+            );
+          };
+          return (
           <div className="space-y-4">
-            {/* Main Video Voice Changer Section (Always Available) */}
             <div className="p-3.5 rounded-2xl bg-card border border-primary/30 space-y-3 shadow-sm">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg gradient-primary flex items-center justify-center text-white shadow-sm">
-                    <Mic className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                      <span>{en ? "Original Video Voice Changer" : "مؤثرات وتغيير صوت الفيديو الأصلي"}</span>
-                      {videoAudioFx !== "none" && (
-                        <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/20 text-primary font-black animate-pulse">
-                          {en ? "Active" : "مُفعّل"}
-                        </span>
-                      )}
-                    </h4>
-                    <p className="text-[9px] text-muted-foreground">
-                      {en ? "Applies voice filter directly to the video track audio" : "يغير نبرة وصوت الفيديو الأصلي حتى بدون إضافة موسيقى"}
-                    </p>
-                  </div>
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg gradient-primary flex items-center justify-center text-white shadow-sm">
+                  <Wand2 className="w-3.5 h-3.5" />
                 </div>
+                <div>
+                  <h4 className="text-xs font-bold text-foreground">
+                    {en ? "Audio Effects Library" : "مكتبة مؤثرات الصوت الموحّدة"}
+                  </h4>
+                  <p className="text-[9px] text-muted-foreground">
+                    {en
+                      ? "One shared effects library for the original video audio and any selected audio track."
+                      : "مكتبة واحدة مشتركة لصوت الفيديو الأصلي ولأي مسار صوتي محدد (موسيقى، تسجيل، مؤثرات)."}
+                  </p>
+                </div>
+              </div>
 
+              {/* Target selector */}
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 <button
-                  onClick={() => { playSfx("click"); setVideoMuted(!videoMuted); }}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all active:scale-95 ${
-                    videoMuted ? "bg-destructive/20 text-destructive border border-destructive/30" : "bg-secondary text-foreground hover:bg-secondary/80"
+                  type="button"
+                  data-testid="audio-fx-target-video"
+                  onClick={() => { playSfx("click"); setFxTarget("video"); }}
+                  className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all ${
+                    effectiveTarget === "video" ? "bg-primary text-primary-foreground shadow-sm" : "bg-secondary/70 text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  {videoMuted ? (en ? "Unmute Video" : "إلغاء الكتم") : (en ? "Mute Video" : "كتم الفيديو")}
+                  <Film className="w-3 h-3" />
+                  {en ? "Original Video Audio" : "صوت الفيديو الأصلي"}
                 </button>
+                {audioTracks.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-testid={`audio-fx-target-${t.id}`}
+                    onClick={() => { playSfx("click"); setFxTarget(t.id); setSelectedAudioTrackId?.(t.id); }}
+                    className={`shrink-0 max-w-[180px] px-2.5 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all ${
+                      effectiveTarget === t.id ? "bg-primary text-primary-foreground shadow-sm" : "bg-secondary/70 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Music2 className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{t.name}</span>
+                  </button>
+                ))}
               </div>
 
-              {/* Volume Slider for Video Audio */}
-              <div className="flex items-center gap-2 px-1">
-                <span className="text-[10px] font-bold text-muted-foreground w-14 shrink-0">{en ? "Volume:" : "مستوى الصوت:"}</span>
-                <input
-                  type="range" min={0} max={1000} step={1} value={Math.round(videoVolume * 100)}
-                  onChange={(e) => setVideoVolume(parseFloat(e.target.value) / 100)}
-                  className="flex-1 h-1.5 bg-secondary rounded-lg appearance-none cursor-pointer accent-primary"
-                />
-                <span className="text-[10px] font-extrabold text-primary w-10 text-end">{Math.round(videoVolume * 100)}</span>
-              </div>
-
-              {/* Voice Effect Cards Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-                {ALL_FX_OPTIONS.map((fx) => {
-                  const active = videoAudioFx === fx.id;
-                  return (
+              {/* Active target summary + controls */}
+              <div className="rounded-xl bg-secondary/35 border border-border/50 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-foreground truncate">
+                      {activeTrack ? activeTrack.name : (en ? "Original video audio" : "صوت الفيديو الأصلي")}
+                    </p>
+                    <p className="text-[9px] text-muted-foreground">
+                      {en ? "Active effect: " : "المؤثر الحالي: "}
+                      <span className="font-bold text-primary">{findAudioFxOption(currentFx)?.[en ? "labelEn" : "label"] || currentFx}</span>
+                    </p>
+                  </div>
+                  {activeTrack ? (
                     <button
-                      key={fx.id}
-                      onClick={() => {
-                        playSfx("click");
-                        setVideoAudioFx(fx.id);
-                        toast.success(
-                          en 
-                            ? `Video voice set to: ${fx.labelEn}` 
-                            : `تم تغيير صوت الفيديو إلى: ${fx.label}`
-                        );
-                      }}
-                      className={`flex flex-col items-start p-2.5 rounded-xl border text-start transition-all active:scale-[0.97] relative group ${
-                        active
-                          ? "bg-primary/15 border-primary shadow-md ring-1 ring-primary/40"
-                          : "bg-secondary/40 border-border/60 hover:bg-secondary/80 hover:border-border"
+                      disabled={busy}
+                      onClick={() => onReverseAudioTrack(activeTrack)}
+                      className="shrink-0 px-2 py-1 rounded-lg bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 border border-purple-500/30 text-[10px] font-bold flex items-center gap-1 active:scale-95 transition-all"
+                      title={en ? "Reverse Audio Track" : "عكس اتجاه الصوت"}
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      <span>{en ? "Reverse" : "عكس"}</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => { playSfx("click"); setVideoMuted(!videoMuted); }}
+                      className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all active:scale-95 ${
+                        videoMuted ? "bg-destructive/20 text-destructive border border-destructive/30" : "bg-secondary text-foreground hover:bg-secondary/80"
                       }`}
                     >
-                      <div className="flex items-center justify-between w-full mb-1">
-                        <span className="text-base">{fx.icon}</span>
-                        {active && (
-                          <div className="w-4 h-4 rounded-full bg-primary text-white flex items-center justify-center">
-                            <Check className="w-2.5 h-2.5 stroke-[3]" />
-                          </div>
-                        )}
-                      </div>
-                      <p className="text-[11px] font-bold text-foreground leading-tight">
-                        {en ? fx.labelEn : fx.label}
-                      </p>
-                      <p className="text-[9px] text-muted-foreground mt-0.5 line-clamp-1">
-                        {en ? fx.descEn : fx.descAr}
-                      </p>
+                      {videoMuted ? (en ? "Unmute Video" : "إلغاء الكتم") : (en ? "Mute Video" : "كتم الفيديو")}
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+                <div className="flex items-center gap-2 px-0.5">
+                  <span className="text-[10px] font-bold text-muted-foreground w-14 shrink-0">{en ? "Volume:" : "مستوى الصوت:"}</span>
+                  <input
+                    type="range" min={0} max={1000} step={1}
+                    value={Math.round((activeTrack ? (activeTrack.volume ?? 1) : videoVolume) * 100)}
+                    onChange={(e) => {
+                      const value = parseFloat(e.target.value) / 100;
+                      if (activeTrack) updateAudioTrack(activeTrack.id, { volume: value });
+                      else setVideoVolume(value);
+                    }}
+                    className="flex-1 h-1.5 bg-secondary rounded-lg appearance-none cursor-pointer accent-primary"
+                  />
+                  <span className="text-[10px] font-extrabold text-primary w-10 text-end">
+                    {Math.round((activeTrack ? (activeTrack.volume ?? 1) : videoVolume) * 100)}
+                  </span>
+                </div>
               </div>
-            </div>
 
-            {/* Additional Timeline Audio Tracks (If present) */}
-            {audioTracks.length > 0 && (
-              <div className="pt-2 border-t border-border space-y-2">
-                <p className="text-[11px] font-bold text-foreground px-1 flex items-center gap-1.5">
-                  <Music2 className="w-3.5 h-3.5 text-primary" />
-                  <span>{en ? "Added Audio & Music Tracks" : "مسارات الصوت والموسيقى المضافة"}</span>
-                </p>
-                {audioTracks.map((t) => {
-                  return (
-                    <div key={t.id} className="p-3 rounded-xl bg-card border border-border space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-[11px] font-bold text-foreground truncate min-w-0 flex-1">{t.name}</p>
-                        <div className="flex items-center gap-1.5 shrink-0">
+              {/* Shared effects grid grouped by family */}
+              {AUDIO_FX_GROUPS.map((group) => {
+                const options = ALL_FX_OPTIONS.filter((fx) => fx.group === group.id);
+                if (options.length === 0) return null;
+                return (
+                  <div key={group.id} className="space-y-1.5">
+                    <p className="text-[10px] font-bold text-muted-foreground px-1">{en ? group.labelEn : group.labelAr}</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {options.map((fx) => {
+                        const active = currentFx === fx.id;
+                        return (
                           <button
-                            disabled={busy}
-                            onClick={() => onReverseAudioTrack(t)}
-                            className="px-2 py-1 rounded-lg bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 border border-purple-500/30 text-[10px] font-bold flex items-center gap-1 active:scale-95 transition-all"
-                            title={en ? "Reverse Audio Track" : "عكس اتجاه الصوت"}
+                            key={fx.id}
+                            data-testid={`audio-fx-option-${fx.id}`}
+                            onClick={() => {
+                              playSfx("click");
+                              applyFxToTarget(fx.id);
+                            }}
+                            className={`flex flex-col items-start p-2.5 rounded-xl border text-start transition-all active:scale-[0.97] relative group ${
+                              active
+                                ? "bg-primary/15 border-primary shadow-md ring-1 ring-primary/40"
+                                : "bg-secondary/40 border-border/60 hover:bg-secondary/80 hover:border-border"
+                            }`}
                           >
-                            <RotateCw className="w-3 h-3" />
-                            <span>{en ? "Reverse" : "عكس الصوت 🔄"}</span>
+                            <div className="flex items-center justify-between w-full mb-1">
+                              <span className="text-base">{fx.icon}</span>
+                              {active && (
+                                <div className="w-4 h-4 rounded-full bg-primary text-white flex items-center justify-center">
+                                  <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                </div>
+                              )}
+                            </div>
+                            <p className="text-[11px] font-bold text-foreground leading-tight">
+                              {en ? fx.labelEn : fx.label}
+                            </p>
+                            <p className="text-[9px] text-muted-foreground mt-0.5 line-clamp-1">
+                              {en ? fx.descEn : fx.descAr}
+                            </p>
                           </button>
-                          <span className="text-[9px] font-extrabold text-primary px-2 py-0.5 rounded-full bg-primary/10">
-                            {ALL_FX_OPTIONS.find((f) => f.id === t.fx)?.[en ? "labelEn" : "label"] || t.fx}
-                          </span>
-                        </div>
-                      </div>
-
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {ALL_FX_OPTIONS.map((fx) => (
-                            <button
-                              key={fx.id}
-                              onClick={() => {
-                                playSfx("click");
-                                updateAudioTrack(t.id, { fx: fx.id });
-                              }}
-                              className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
-                                t.fx === fx.id ? "gradient-primary text-white shadow-sm" : "bg-secondary text-foreground hover:bg-secondary/80"
-                              }`}
-                            >
-                              <span className="text-xs">{fx.icon}</span>
-                              <span className="truncate">{en ? fx.labelEn : fx.label}</span>
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="flex items-center gap-2 pt-1">
-                          <span className="text-[10px] text-muted-foreground w-12">{en ? "Volume" : "المستوى"}</span>
-                          <input
-                            type="range" min={0} max={1000} step={1} value={Math.round((t.volume ?? 1) * 100)}
-                            onChange={(e) => updateAudioTrack(t.id, { volume: parseFloat(e.target.value) / 100 })}
-                            className="flex-1 h-1.5 bg-secondary rounded-lg appearance-none cursor-pointer accent-primary"
-                          />
-                          <span className="text-[10px] font-extrabold text-primary w-10 text-end">{Math.round((t.volume ?? 1) * 100)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            )}
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        )}
+          );
+        })()}
 
         {tab === "beat" && (
           <div className="space-y-3.5 bg-secondary/20 p-3 rounded-2xl border border-border/40">

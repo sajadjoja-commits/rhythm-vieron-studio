@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#06070f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.75" cy="0.2" r="0.8">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="400" height="400" rx="28" fill="url(#bg)"/>
+  <rect width="400" height="400" rx="28" fill="url(#glow)"/>
+  <g stroke="#22d3ee" stroke-opacity="0.6" stroke-width="3" fill="none"><path d="M30 70 H370"/><path d="M30 120 H370"/><path d="M30 170 H370"/><path d="M30 220 H370"/><path d="M30 270 H370"/><path d="M30 320 H370"/><path d="M80 50 V320"/><path d="M140 50 V320"/><path d="M200 50 V320"/><path d="M260 50 V320"/><path d="M320 50 V320"/></g>
+        <circle cx="200" cy="185" r="52" fill="#22d3ee" fill-opacity="0.8"/>
+  <rect x="0" y="300" width="400" height="100" fill="#000" fill-opacity="0.38"/>
+  <text x="28" y="338" fill="#ffffff" font-family="Cairo, system-ui, sans-serif" font-size="26" font-weight="800">Neon Drive</text>
+  <text x="28" y="368" fill="#22d3ee" font-family="Cairo, system-ui, sans-serif" font-size="13" font-weight="700" letter-spacing="1.6">VIREON ORIGINALS</text>
+</svg>

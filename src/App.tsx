@@ -12,6 +12,7 @@ import InstallPrompt from "./components/InstallPrompt";
 import NativeChrome from "./components/NativeChrome";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { initUpdateDelivery } from "@/services/ota/updateDelivery";
+import { initNotifications } from "@/lib/notificationBootstrap";
 
 const queryClient = new QueryClient();
 
@@ -22,8 +23,12 @@ const queryClient = new QueryClient();
  */
 function UpdateDeliveryBridge() {
   useEffect(() => {
-    const stop = initUpdateDelivery();
-    return stop;
+    const stopUpdates = initUpdateDelivery();
+    const stopNotifications = initNotifications();
+    return () => {
+      stopUpdates();
+      stopNotifications();
+    };
   }, []);
   return null;
 }

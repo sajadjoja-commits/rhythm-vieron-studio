@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search, Play, Pause, Upload, Music2, Headphones, Guitar, Film, Volume2, Trash2, Sparkles, Mic, Zap } from "lucide-react";
+import { Search, Play, Pause, Upload, Music2, Headphones, Guitar, Film, Volume2, Trash2, Sparkles, Mic, Zap, Star, Drum, Globe2, Disc3 } from "lucide-react";
 import { toast } from "sonner";
-import { BUILTIN_TRACKS, BuiltinTrack, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback } from "@/lib/builtinMusic";
+import { BUILTIN_TRACKS, BuiltinTrack, loadSavedMusicTracks, persistUploadedMusicTrack, removeSavedMusicTrack, getGenreCoverImage, loadBundledMusicTracks, generateSvgCoverFallback, MUSIC_GENRE_LABELS } from "@/lib/builtinMusic";
+import { loadExtractedAudioTracks, removeExtractedAudioTrack } from "@/lib/extractedAudioLibrary";
 import { createFileMediaUrl, isNativePlatform, pickNativeMedia } from "@/lib/nativeMediaPick";
 import { matchesAccept } from "@/lib/mediaValidation";
 import { getLang, t } from "@/lib/i18n";
@@ -9,14 +10,20 @@ import { playSfx } from "@/lib/soundFx";
 
 const genres = [
   { id: "all", label: t("music.all"), labelEn: "All", icon: Music2 },
+  { id: "featured", label: "مختارات فيريون", labelEn: "Vireon Picks", icon: Star },
   { id: "pop", label: "بوب / فلوج", labelEn: "Pop / Vlog", icon: Sparkles },
   { id: "cinematic", label: "سينمائي / حماسي", labelEn: "Cinematic / Epic", icon: Film },
   { id: "lofi", label: "عاطفي / لوفي", labelEn: "Emotional / Lofi", icon: Mic },
   { id: "acoustic", label: "أكوستيك / هادئ", labelEn: "Acoustic / Calm", icon: Guitar },
   { id: "electronic", label: "إلكتروني", labelEn: "Electronic", icon: Headphones },
+  { id: "hiphop", label: "هيب هوب / غروف", labelEn: "Hip-Hop / Groove", icon: Drum },
   { id: "rock", label: "روك / حماسي", labelEn: "Rock / Energetic", icon: Zap },
+  { id: "arabic", label: "شرقي / عربي", labelEn: "Eastern / Arabic", icon: Globe2 },
+  { id: "other", label: "أخرى / هادئة", labelEn: "Other / Ambient", icon: Disc3 },
   { id: "extracted", label: "مستخرج من فيديو", labelEn: "Extracted from video", icon: Film },
 ];
+
+const GENRE_LABELS = MUSIC_GENRE_LABELS;
 
 interface UserTrack extends BuiltinTrack {
   isUser?: true;
@@ -98,8 +105,30 @@ const TrackRow = React.memo(function TrackRow({
                 {en ? "From video" : "من فيديو"}
               </span>
             )}
+            {track.id.startsWith("original-") && (
+              <span className="shrink-0 text-[8px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-bold">
+                {en ? "Original" : "أصلي"}
+              </span>
+            )}
           </p>
           <p className="text-[10px] text-muted-foreground truncate">{track.artist}</p>
+          <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
+            {GENRE_LABELS[track.genre] && (
+              <span className="text-[8px] px-1.5 py-0.5 rounded-md bg-secondary text-secondary-foreground font-semibold">
+                {en ? GENRE_LABELS[track.genre].en : GENRE_LABELS[track.genre].ar}
+              </span>
+            )}
+            {track.bpm > 0 && (
+              <span className="text-[8px] px-1.5 py-0.5 rounded-md bg-secondary/70 text-muted-foreground font-semibold" dir="ltr">
+                {track.bpm} BPM
+              </span>
+            )}
+            {typeof track.duration === "number" && track.duration > 0 && (
+              <span className="text-[8px] px-1.5 py-0.5 rounded-md bg-secondary/70 text-muted-foreground font-semibold" dir="ltr">
+                {fmt(track.duration)}
+              </span>
+            )}
+          </div>
         </div>
         {canRemove && (
           <button
@@ -123,6 +152,7 @@ const MusicScreen = () => {
   const [activeGenre, setActiveGenre] = useState("all");
   const [query, setQuery] = useState("");
   const [savedTracks, setSavedTracks] = useState<BuiltinTrack[]>([]);
+  const [extractedTracks, setExtractedTracks] = useState<BuiltinTrack[]>([]);
   const [bundledTracks, setBundledTracks] = useState<BuiltinTrack[]>(() => BUILTIN_TRACKS);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -138,6 +168,9 @@ const MusicScreen = () => {
     });
     loadSavedMusicTracks().then((tracks) => {
       if (active) setSavedTracks(tracks);
+    }).catch(() => {});
+    loadExtractedAudioTracks().then((tracks) => {
+      if (active) setExtractedTracks(tracks);
     }).catch(() => {});
     return () => {
       active = false;
@@ -156,16 +189,29 @@ const MusicScreen = () => {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return all.filter((tr) => {
+    // Extracted video audio is a dedicated library, not part of the music library.
+    const source = activeGenre === "extracted" ? extractedTracks : all;
+    return source.filter((tr) => {
       const okGenre =
         activeGenre === "all" ||
-        (activeGenre === "extracted" ? tr.source === "extracted" : tr.genre === activeGenre);
+        activeGenre === "extracted" ||
+        (activeGenre === "featured" ? tr.id.startsWith("original-") : tr.genre === activeGenre);
       if (!okGenre) return false;
       if (!q) return true;
       const name = (en ? tr.titleEn || tr.title : tr.title).toLowerCase();
-      return name.includes(q) || (tr.artist && tr.artist.toLowerCase().includes(q));
+      return (
+        name.includes(q) ||
+        (tr.artist && tr.artist.toLowerCase().includes(q)) ||
+        (tr.sourceVideoName && tr.sourceVideoName.toLowerCase().includes(q))
+      );
     });
-  }, [all, activeGenre, query, en]);
+  }, [all, extractedTracks, activeGenre, query, en]);
+
+  const playingTrack = useMemo(
+    () => all.find((tr) => tr.id === playing) || extractedTracks.find((tr) => tr.id === playing),
+    [all, extractedTracks, playing]
+  );
+  const extractedIds = useMemo(() => new Set(extractedTracks.map((t) => t.id)), [extractedTracks]);
 
   const toggle = useCallback((track: UserTrack) => {
     playSfx("click");
@@ -291,6 +337,13 @@ const MusicScreen = () => {
       setPlaying(null);
     }
     try {
+      if (extractedIds.has(trackId)) {
+        const remaining = await removeExtractedAudioTrack(trackId);
+        setExtractedTracks(remaining);
+        playSfx("click");
+        toast.success(en ? "Extracted audio removed" : "تمت إزالة الصوت المستخرج");
+        return;
+      }
       const saved = await removeSavedMusicTrack(trackId);
       setSavedTracks(saved);
       playSfx("click");
@@ -298,7 +351,7 @@ const MusicScreen = () => {
     } catch {
       toast.error(en ? "Could not remove the track" : "تعذرت إزالة المقطع");
     }
-  }, [playing, en]);
+  }, [playing, en, extractedIds]);
 
   const seek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = parseFloat(e.target.value);
@@ -382,20 +435,53 @@ const MusicScreen = () => {
         ))}
 
         {filtered.length === 0 && (
-          <div className="text-center py-10 px-4 rounded-2xl bg-card/40 border border-dashed border-border space-y-2">
-            <Music2 className="w-8 h-8 text-muted-foreground/40 mx-auto" />
-            <p className="text-xs font-semibold text-foreground">{t("music.empty")}</p>
+          <div className="text-center py-10 px-4 rounded-2xl bg-card/40 border border-dashed border-border space-y-2" data-testid="music-screen-empty">
+            {activeGenre === "extracted" ? (
+              <Film className="w-8 h-8 text-muted-foreground/40 mx-auto" />
+            ) : (
+              <Music2 className="w-8 h-8 text-muted-foreground/40 mx-auto" />
+            )}
+            <p className="text-xs font-semibold text-foreground">
+              {activeGenre === "extracted" ? (en ? "No extracted video audio yet" : "لا يوجد صوت مستخرج من فيديو بعد") : t("music.empty")}
+            </p>
             <p className="text-[10px] text-muted-foreground">
-              {en ? "Upload your tracks and songs above to start building your library." : "قم برفع مقاطعك وأغانيكم أعلاه للبدء في بناء مكتبتك الموسيقية الخاصة."}
+              {activeGenre === "extracted"
+                ? (en
+                  ? "Extract audio from any video in AI Studio → Extract Audio, then save it to this separate library."
+                  : "استخرج الصوت من أي فيديو عبر الاستوديو الذكي ← استخراج الصوت ثم احفظه في هذه المكتبة المنفصلة.")
+                : (en ? "Upload your tracks and songs above to start building your library." : "قم برفع مقاطعك وأغانيكم أعلاه للبدء في بناء مكتبتك الموسيقية الخاصة.")}
             </p>
           </div>
         )}
       </div>
 
       {/* Now playing bar */}
-      {playing && (
+      {playing && playingTrack && (
         <div className="fixed bottom-20 inset-x-0 px-4 z-40">
           <div className="mx-auto max-w-md rounded-2xl bg-popover/95 backdrop-blur border border-border shadow-2xl p-3 space-y-2 animate-fade-in">
+            <div className="flex items-center gap-2.5">
+              <img
+                src={playingTrack.coverUrl || getGenreCoverImage(playingTrack.genre, playingTrack.title)}
+                alt={playingTrack.title}
+                className="w-10 h-10 rounded-lg object-cover border border-border shrink-0"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = generateSvgCoverFallback(playingTrack.title, playingTrack.genre);
+                }}
+              />
+              <div className="flex-1 min-w-0 text-start">
+                <p className="text-xs font-bold text-foreground truncate">{en ? playingTrack.titleEn || playingTrack.title : playingTrack.title}</p>
+                <p className="text-[10px] text-muted-foreground truncate">{playingTrack.artist}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggle(playingTrack)}
+                className="w-9 h-9 rounded-full gradient-primary text-primary-foreground flex items-center justify-center shrink-0"
+                aria-label={en ? "Pause preview" : "إيقاف المعاينة"}
+              >
+                <Pause className="w-4 h-4" />
+              </button>
+            </div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] text-muted-foreground w-9 text-center">{fmt(progress)}</span>
               <input

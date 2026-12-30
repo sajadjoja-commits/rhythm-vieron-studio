@@ -950,9 +950,10 @@ const TransitionCardPreview = ({
 
 export const TransitionPanel = ({ open, clipId, onClose }: Props) => {
   const en = getLang() === "en";
-  const { clips, setTransition } = useMedia();
+  const { clips, setTransition, setTransitionOut } = useMedia();
   const clip = clips.find((c) => c.id === clipId);
 
+  const [direction, setDirection] = useState<"in" | "out">("in");
   const [selected, setSelected] = useState<TransitionType>("gsap-elastic-zoom");
   const [duration, setDuration] = useState(0.5);
   const [selectedCategory, setSelectedCategory] = useState<TransitionCategory | "all">("trending");
@@ -964,20 +965,29 @@ export const TransitionPanel = ({ open, clipId, onClose }: Props) => {
     getSampleImages();
   }, []);
 
-  const transitionType = clip?.transitionIn?.type;
-  const transitionDur = clip?.transitionIn?.duration;
+  const activeTransition = direction === "in" ? clip?.transitionIn : clip?.transitionOut;
+  const transitionType = activeTransition?.type;
+  const transitionDur = activeTransition?.duration;
+  const setActiveTransition = (id: string, transition: { type: TransitionType; duration: number }) => {
+    if (direction === "in") setTransition(id, transition);
+    else setTransitionOut(id, transition);
+  };
 
   useEffect(() => {
-    if (clip?.transitionIn) {
-      setSelected(clip.transitionIn.type);
-      if (typeof clip.transitionIn.duration === "number" && clip.transitionIn.duration > 0) {
-        setDuration(clip.transitionIn.duration);
+    if (activeTransition) {
+      setSelected(activeTransition.type);
+      if (typeof activeTransition.duration === "number" && activeTransition.duration > 0) {
+        setDuration(activeTransition.duration);
       }
     } else {
       setSelected("gsap-elastic-zoom");
       setDuration(0.5);
     }
-  }, [clipId, transitionType, transitionDur]);
+  }, [clipId, direction, transitionType, transitionDur]);
+
+  useEffect(() => {
+    if (open) setDirection("in");
+  }, [clipId]);
 
   useEffect(() => {
     if (!open) {
@@ -993,19 +1003,22 @@ export const TransitionPanel = ({ open, clipId, onClose }: Props) => {
     const rounded = Math.round(val * 10) / 10;
     setDuration(rounded);
     if (clip && selected && selected !== "none") {
-      setTransition(clip.id, { type: selected, duration: rounded });
+      setActiveTransition(clip.id, { type: selected, duration: rounded });
     }
   };
 
   const applyToAllClips = () => {
     playSfx("success");
-    clips.forEach((c) => {
-      setTransition(c.id, { type: selected, duration });
+    const targets = direction === "in" ? clips.slice(1) : clips.slice(0, -1);
+    const list = targets.length > 0 ? targets : clips;
+    list.forEach((c) => {
+      if (direction === "in") setTransition(c.id, { type: selected, duration });
+      else setTransitionOut(c.id, { type: selected, duration });
     });
     toast.success(
       en
-        ? `Applied "${selectedMetadata.labelEn}" (${duration}s) to all clips!`
-        : `تم تطبيق انتقال "${selectedMetadata.labelAr}" (${duration} ثانية) على جميع المقاطع!`
+        ? `Applied "${selectedMetadata.labelEn}" (${duration}s) as ${direction === "in" ? "entry" : "exit"} to ${list.length} clips!`
+        : `تم تطبيق انتقال "${selectedMetadata.labelAr}" (${duration} ثانية) ${direction === "in" ? "لدخول" : "لخروج"} ${list.length} مقطع!`
     );
   };
 
@@ -1041,7 +1054,7 @@ export const TransitionPanel = ({ open, clipId, onClose }: Props) => {
   const apply = (type: TransitionType) => {
     playSfx("click");
     setSelected(type);
-    setTransition(clip.id, { type, duration });
+    setActiveTransition(clip.id, { type, duration });
   };
 
   return (
@@ -1058,14 +1071,40 @@ export const TransitionPanel = ({ open, clipId, onClose }: Props) => {
           id="transition-apply-all-btn"
           onClick={applyToAllClips}
           className="h-7 px-2.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/30 text-primary text-[10px] font-bold flex items-center gap-1 transition-all active:scale-95"
-          title={en ? "Apply this transition & duration to all clips" : "تطبيق هذا الانتقال والمدة على جميع المقاطع في المشروع"}
+          title={en ? "Apply this transition & duration to all clips in this direction" : "تطبيق هذا الانتقال والمدة على جميع المقاطع لهذا الاتجاه"}
         >
           <CheckCheck className="w-3 h-3" />
-          <span>{en ? "Apply All" : "تطبيق للكل"}</span>
+          <span>{en ? (direction === "in" ? "Apply All In" : "Apply All Out") : (direction === "in" ? "تطبيق للكل (دخول)" : "تطبيق للكل (خروج)")}</span>
         </button>
       }
       subHeader={
         <div className="space-y-1.5">
+          {/* Entry / Exit transition direction tabs */}
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-secondary/40 p-1 border border-border/40">
+            <button
+              type="button"
+              data-testid="transition-in-tab"
+              onClick={() => { playSfx("click"); setDirection("in"); }}
+              className={`h-7 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition-all ${
+                direction === "in" ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>{en ? "Entry" : "بداية المقطع"}</span>
+              <span className="text-[9px] opacity-75">{en ? "(In)" : "(دخول)"}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="transition-out-tab"
+              onClick={() => { playSfx("click"); setDirection("out"); }}
+              className={`h-7 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition-all ${
+                direction === "out" ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>{en ? "Exit" : "نهاية المقطع"}</span>
+              <span className="text-[9px] opacity-75">{en ? "(Out)" : "(خروج)"}</span>
+            </button>
+          </div>
+
           {/* Compact Search + Categories Row */}
           <div className="flex items-center gap-1.5">
             <div className="relative w-28 sm:w-36 shrink-0">
@@ -1126,6 +1165,9 @@ export const TransitionPanel = ({ open, clipId, onClose }: Props) => {
             <Clock className="w-3 h-3 text-primary shrink-0" />
             <span className="text-[10px] font-black text-primary font-mono shrink-0">
               {duration.toFixed(1)}{en ? "s" : "ث"}
+            </span>
+            <span className="text-[9px] text-muted-foreground shrink-0 hidden sm:inline">
+              {direction === "in" ? (en ? "Entry duration" : "مدة الدخول") : (en ? "Exit duration" : "مدة الخروج")}
             </span>
             <input
               type="range"

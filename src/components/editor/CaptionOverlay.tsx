@@ -449,6 +449,7 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
         const letterSpacing = active.letterSpacing ?? captionStyle.letterSpacing;
         const lineHeight = active.lineHeight ?? captionStyle.lineHeight ?? 1.3;
         const textTransform = active.textTransform ?? captionStyle.textTransform ?? "none";
+        const stackWords = active.stackWords ?? captionStyle.stackWords ?? false;
         const badgeIcon = active.badgeIcon ?? captionStyle.badgeIcon;
         const badgePosition = active.badgePosition ?? captionStyle.badgePosition;
         const isRtl = isRtlCaptionLanguage(captionStyle.language);
@@ -606,7 +607,12 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                   >
                   {renderBadgeGlyph(badgeIcon)}
                   {wordAnimation?.enabled ? (
-                    <span className="inline-flex flex-nowrap items-center justify-center gap-x-1 gap-y-0.5" style={{ width: "max-content", minWidth: "max-content" }}>
+                    <span
+                      className={`inline-flex items-center justify-center gap-x-1 gap-y-0.5 ${
+                        stackWords ? "flex-col" : "flex-nowrap"
+                      }`}
+                      style={{ width: "max-content", minWidth: "max-content" }}
+                    >
                       {wordTokens.map((word, wIdx, arr) => {
                         const wState = computeWordState(
                           wIdx,
@@ -650,6 +656,14 @@ const CaptionOverlay = memo(({ currentTime }: Props) => {
                           characterAnimation
                         ).visibleText
                       }
+                    </span>
+                  ) : stackWords ? (
+                    <span className="inline-flex flex-col items-center justify-center">
+                      {wordTokens.map((word, wIdx) => (
+                        <span key={wIdx} style={{ display: "inline-block", lineHeight: 1.05, whiteSpace: "pre" }}>
+                          {word}
+                        </span>
+                      ))}
                     </span>
                   ) : (
                     <span>{active.text}</span>

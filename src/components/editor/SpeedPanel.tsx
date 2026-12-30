@@ -22,7 +22,7 @@ const CURVE_PRESETS = [
     id: "hero",
     labelEn: "Hero Velocity",
     labelAr: "منحنى تسارع البطل",
-    descEn: "CapCut style fast entry, slow middle, and fast exit.",
+    descEn: "Fast entry, slow middle, and fast exit speed ramp.",
     descAr: "دخول سريع، منتصف بطيء مذهل، وخروج سريع.",
     points: [
       { id: "1", timePct: 0, value: 1.0 },

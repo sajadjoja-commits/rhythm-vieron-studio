@@ -1,0 +1,74 @@
+{
+  "cafe-strings": {
+    "id": "cafe-strings",
+    "bpm": 92,
+    "duration": 24.028,
+    "bytes": 384940,
+    "color": "#f59e0b",
+    "genre": "acoustic"
+  },
+  "sunset-drive": {
+    "id": "sunset-drive",
+    "bpm": 118,
+    "duration": 20.689,
+    "bytes": 331859,
+    "color": "#fb7185",
+    "genre": "electronic"
+  },
+  "epic-trailer": {
+    "id": "epic-trailer",
+    "bpm": 100,
+    "duration": 22.3,
+    "bytes": 357355,
+    "color": "#f97316",
+    "genre": "cinematic"
+  },
+  "street-groove": {
+    "id": "street-groove",
+    "bpm": 90,
+    "duration": 21.783,
+    "bytes": 348995,
+    "color": "#8b5cf6",
+    "genre": "hiphop"
+  },
+  "open-road": {
+    "id": "open-road",
+    "bpm": 140,
+    "duration": 17.693,
+    "bytes": 283794,
+    "color": "#ef4444",
+    "genre": "rock"
+  },
+  "oud-night": {
+    "id": "oud-night",
+    "bpm": 96,
+    "duration": 23.15,
+    "bytes": 371147,
+    "color": "#d97706",
+    "genre": "arabic"
+  },
+  "rainy-lofi": {
+    "id": "rainy-lofi",
+    "bpm": 76,
+    "duration": 22.705,
+    "bytes": 364042,
+    "color": "#6366f1",
+    "genre": "lofi"
+  },
+  "tech-pulse": {
+    "id": "tech-pulse",
+    "bpm": 124,
+    "duration": 17.819,
+    "bytes": 285884,
+    "color": "#06b6d4",
+    "genre": "electronic"
+  },
+  "quiet-horizon": {
+    "id": "quiet-horizon",
+    "bpm": 80,
+    "duration": 25.1,
+    "bytes": 402076,
+    "color": "#10b981",
+    "genre": "other"
+  }
+}

@@ -106,4 +106,28 @@ describe("Settings update controls", () => {
     expect(localStorage.getItem("vireon:notifications")).toBe("1");
     expect(systemNotifyMock.requestSystemNotificationPermission).toHaveBeenCalledTimes(1);
   });
+
+  it("sends a test notification from Settings and reports the result", async () => {
+    render(<SettingsScreen />);
+    const button = screen.getByTestId("test-notification-button");
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(screen.getByTestId("test-notification-status").textContent).toContain(
+        "تم إرسال الإشعار التجريبي"
+      )
+    );
+    expect(systemNotifyMock.showSystemNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "VIERON", tag: "vireon-test" })
+    );
+  });
+
+  it("explains that notifications must be enabled before testing", async () => {
+    localStorage.setItem("vireon:notifications", "0");
+    render(<SettingsScreen />);
+    fireEvent.click(screen.getByTestId("test-notification-button"));
+    expect(screen.getByTestId("test-notification-status").textContent).toContain(
+      "فعّل الإشعارات أولاً"
+    );
+    expect(systemNotifyMock.showSystemNotification).not.toHaveBeenCalled();
+  });
 });

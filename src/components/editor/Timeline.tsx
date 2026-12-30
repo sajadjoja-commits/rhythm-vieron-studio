@@ -3,7 +3,7 @@ import { useMedia, TransitionType } from "@/context/MediaContext";
 import ClipThumbnails from "./ClipThumbnails";
 import TimelineTrimHandle from "./TimelineTrimHandle";
 import MediaPicker from "@/components/MediaPicker";
-import { placeAddButtonOppositePlayhead } from "@/lib/editorAddButton";
+import { placeAddButtonAtTrackEnd } from "@/lib/editorAddButton";
 import { Plus, X, Volume2, VolumeX, Image as ImageIcon } from "lucide-react";
 import { getLang } from "@/lib/i18n";
 import { triggerHapticTick, triggerHapticSelection } from "@/lib/haptics";
@@ -464,10 +464,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
 
   const halfW = containerW / 2;
   const totalPx = totalDuration * pxPerSec;
-  const addButtonPlacement = placeAddButtonOppositePlayhead({
-    playheadPx: currentTime * pxPerSec,
-    totalPx,
-  });
+  const addButtonPlacement = placeAddButtonAtTrackEnd({ totalPx });
 
   const tickInterval = pxPerSec >= 80 ? 1 : pxPerSec >= 40 ? 2 : 5;
   const ticks = useMemo(() => {
@@ -892,7 +889,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
 
     cancelActiveGestureRef.current = cancel;
 
-    // CapCut style long-press (350ms): hold to reorder
+    // Long-press (350ms): hold to reorder
     if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
@@ -1176,7 +1173,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
     });
   }, [clips, getMediaById, pxPerSec, startTrim, startMove, removeClip, dragId, dragDx, selectedClipId, focused, isTrimming, isPinching, isReordering, fromIdx, hoverIdx, slotWidth, activeKeyframeSignature, visibleIndexSet]);
 
-  // CapCut Transition Cut Buttons between adjacent clips
+  // Transition Cut Buttons between adjacent clips
   // Must appear ONLY when the user has NOT selected a clip or track
   const isClipSelected = focused !== false && selectedClipId !== null;
 
@@ -1196,7 +1193,16 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
         return null;
       }
 
-      const hasTransition = clip.transitionIn && clip.transitionIn.type !== "none";
+      const inTransition = clip.transitionIn && clip.transitionIn.type !== "none" ? clip.transitionIn : null;
+      const prevOutTransition = clips[idx - 1]?.transitionOut && clips[idx - 1].transitionOut!.type !== "none"
+        ? clips[idx - 1].transitionOut!
+        : null;
+      const activeTransition = inTransition || prevOutTransition;
+      const hasTransition = Boolean(activeTransition);
+      const transitionLabel = [
+        inTransition ? `دخول: ${inTransition.type}` : null,
+        prevOutTransition ? `خروج: ${prevOutTransition.type}` : null,
+      ].filter(Boolean).join(" • ");
 
       return (
         <button
@@ -1206,7 +1212,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
-            onOpenTransitionRef.current(clip.id);
+            onOpenTransitionRef.current(inTransition || !prevOutTransition ? clip.id : clips[idx - 1].id);
           }}
           style={{
             left: `${cutPx}px`,
@@ -1219,10 +1225,10 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
               ? "bg-primary text-primary-foreground border border-primary/60 ring-2 ring-primary/40 shadow-primary/30"
               : "bg-white hover:bg-slate-100 text-slate-900 border border-black/25 shadow-md"
           }`}
-          title={hasTransition ? `انتقال: ${clip.transitionIn!.type}` : "إضافة انتقال بين المقطعين"}
+          title={hasTransition ? `انتقال — ${transitionLabel}` : "إضافة انتقال بين المقطعين"}
         >
           {hasTransition ? (
-            <span className="text-[10px] font-black leading-none">{TRANSITION_ICON[clip.transitionIn!.type] || "⧉"}</span>
+            <span className="text-[10px] font-black leading-none">{TRANSITION_ICON[activeTransition!.type] || "⧉"}</span>
           ) : (
             <div className="w-[1.5px] h-3.5 bg-slate-800 rounded-full" />
           )}
@@ -1337,23 +1343,24 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
 
             {clipElements}
 
-            {/* CapCut Transition buttons between adjacent clips - placed in top layer so BOTH halves are completely visible */}
+            {/* Transition buttons between adjacent clips - placed in top layer so BOTH halves are completely visible */}
             {!isReordering && transitionElements}
 
             <div
               data-no-scrub
+              data-timeline-add-media
               className="absolute h-full flex items-center"
               style={{
                 left: addButtonPlacement.left,
-                width: 44,
+                width: addButtonPlacement.width,
               }}
               title="إضافة فيديو أو صور جديدة (+)"
             >
               <MediaPicker
                 accept="both"
-                className="w-full h-[54px] rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 border border-white/25 shadow-lg backdrop-blur-sm flex items-center justify-center cursor-pointer transition-all group"
+                className="w-full h-[54px] rounded-xl bg-white text-slate-900 hover:bg-slate-100 active:scale-95 border border-white/40 shadow-lg flex items-center justify-center cursor-pointer transition-all group"
               >
-                <Plus className="w-5 h-5 text-white/90 group-hover:text-white stroke-[2.5] transition-colors" />
+                <Plus className="w-5 h-5 text-slate-900 stroke-[2.75] transition-colors" />
               </MediaPicker>
             </div>
           </div>

@@ -119,6 +119,36 @@ describe("Automatic update delivery controller", () => {
     expect(updateNotifications()).toHaveLength(1);
   });
 
+  it("offers minor in-place updates for the same version without treating them as new releases", async () => {
+    updateMock.check.mockResolvedValue(
+      manifest({
+        releaseKind: "minor",
+        inPlace: true,
+        versionName: "1.1.16",
+        versionCode: 26,
+        currentVersionName: "1.1.16",
+        currentVersionCode: 26,
+        sha256: "b".repeat(64),
+      })
+    );
+    const result = await checkForAppUpdate({ auto: false });
+    expect(result.available).toBe(true);
+    const state = getUpdateDeliveryState();
+    expect(state.phase).toBe("available");
+    expect(describeUpdateStatus(state, "ar")).toContain("تحديث صغير");
+    expect(describeUpdateStatus(state, "en").toLowerCase()).toContain("in-place");
+    const note = updateNotifications().find((n) => n.id === "app-update-available-26");
+    expect(note?.title).toContain("تحديث صغير");
+    expect(note?.body).toContain("1.1.16");
+
+    // Downloading a refreshed APK for the same versionCode still replaces a
+    // previously staged file because the hash changed.
+    await downloadAppUpdate();
+    expect(updateMock.download).toHaveBeenCalledTimes(1);
+    await checkForAppUpdate({ auto: false });
+    expect(getUpdateDeliveryState().phase).toBe("ready");
+  });
+
   it("respects the automatic-updates setting and notifies on availability only", async () => {
     setAutoUpdateEnabled(false);
     expect(isAutoUpdateEnabled()).toBe(false);

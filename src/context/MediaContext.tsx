@@ -74,6 +74,8 @@ export interface Caption {
   keyframes?: Keyframe[];
   editable?: boolean;
   isMultiLine?: boolean;
+  /** Stack each word on its own line (from stacked-word caption templates). */
+  stackWords?: boolean;
   customWidth?: number;
   // Enhanced text styling & template features
   strokeColor?: string;
@@ -141,6 +143,8 @@ export interface CaptionStyle {
   badgeIcon?: string;
   badgePosition?: "left" | "right" | "top";
   isMultiLine?: boolean;
+  /** Stack each word on its own line (from stacked-word caption templates). */
+  stackWords?: boolean;
   flipH?: boolean;
   flipV?: boolean;
   /** Global per-word animation when a caption has no own override. */
@@ -163,7 +167,17 @@ export type AudioFxType =
   | "studio"
   | "reverb"
   | "telephone"
-  | "lowpass";
+  | "lowpass"
+  | "bass-boost"
+  | "treble"
+  | "distortion"
+  | "chorus"
+  | "flanger"
+  | "lofi"
+  | "podcast"
+  | "stadium"
+  | "warm"
+  | "vocal-boost";
 
 export interface AudioTrackItem {
   id: string;
@@ -449,6 +463,7 @@ interface MediaContextType {
   moveClip: (clipId: string, targetIndex: number) => void;
   setClipSpeed: (clipId: string, speed: number) => void;
   setTransition: (clipId: string, transition: Transition) => void;
+  setTransitionOut: (clipId: string, transition: Transition) => void;
   coverImage: string | null; setCoverImage: (url: string | null) => void;
   audioBeats: number[]; setAudioBeats: React.Dispatch<React.SetStateAction<number[]>>;
   selectedAudioTrackId: string | null; setSelectedAudioTrackId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -972,6 +987,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
       const left: Clip = { 
         ...c, 
         out: splitAt,
+        transitionOut: undefined,
         keyframes: leftKeyframes.length > 0 ? leftKeyframes : undefined,
       };
       const right: Clip = { 
@@ -988,7 +1004,8 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
         rotation: c.rotation,
         opacity: c.opacity,
         volume: c.volume,
-        transitionIn: undefined, // New cut point starts clean with CapCut cut indicator
+        transitionIn: undefined, // New cut point starts clean with the cut indicator
+        transitionOut: c.transitionOut,
         keyframes: rightKeyframes.length > 0 ? rightKeyframes : undefined,
       };
       const next = [...prev]; 
@@ -1230,6 +1247,10 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
 
   const setTransition = useCallback((clipId: string, transition: Transition) => {
     setClips((prev) => prev.map((c) => (c.id === clipId ? { ...c, transitionIn: transition } : c)));
+  }, []);
+
+  const setTransitionOut = useCallback((clipId: string, transition: Transition) => {
+    setClips((prev) => prev.map((c) => (c.id === clipId ? { ...c, transitionOut: transition } : c)));
   }, []);
 
   const updateCaption = useCallback((id: string, patch: Partial<Caption>) => {
@@ -1537,6 +1558,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
             speedCurve: remapSpeedCurve(c.speedCurve, c, { in: childIn, out: childOut }),
           };
           if (i > 0) delete child.transitionIn;
+          if (i < bounds.length - 2) delete child.transitionOut;
           out.push(child);
         }
         acc += len;
@@ -1623,7 +1645,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     exportPreset, projectName, projectId,
     filters, vfx, overlays,
     addFiles, updateMediaItem, removeMedia, clearMedia,
-    setClips, splitClipAt, splitTrackAt, trimClip, removeClip, moveClip, setClipSpeed, setTransition,
+    setClips, splitClipAt, splitTrackAt, trimClip, removeClip, moveClip, setClipSpeed, setTransition, setTransitionOut,
     setFilters, setVfx, setOverlays,
     coverImage, setCoverImage,
     audioBeats, setAudioBeats,
@@ -1644,7 +1666,7 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     exportPreset, projectName, projectId,
     filters, vfx, overlays,
     addFiles, updateMediaItem, removeMedia, clearMedia,
-    splitClipAt, splitTrackAt, trimClip, removeClip, moveClip, setClipSpeed, setTransition,
+    splitClipAt, splitTrackAt, trimClip, removeClip, moveClip, setClipSpeed, setTransition, setTransitionOut,
     coverImage, audioBeats, selectedAudioTrackId,
     updateCaption, removeCaption,
     addAudioTrack, updateAudioTrack, removeAudioTrack,

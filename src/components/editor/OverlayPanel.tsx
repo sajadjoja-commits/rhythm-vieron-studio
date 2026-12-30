@@ -1,11 +1,25 @@
-import { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect, useMemo } from "react";
 import { useMedia } from "@/context/MediaContext";
 import { 
   X, Layers, Plus, Upload, Check, 
   Settings, Scissors, Trash2, ArrowUp, ArrowDown, 
   ChevronsUp, ChevronsDown, Image as ImageIcon, Video as VideoIcon,
-  Clock, Sliders, Circle, Square, Star, Heart, Ban, Diamond
+  Clock, Sliders, Circle, Square, Star, Heart, Ban, Diamond,
+  Download, Search, Loader2, Play, Library
 } from "lucide-react";
+import {
+  STOCK_OVERLAY_CATEGORIES,
+  STOCK_OVERLAY_ITEMS,
+  filterStockOverlays,
+  fetchStockOverlayFile,
+  getStockOverlayCategoryLabel,
+  getStockOverlayCounts,
+  stockOverlayDefaultDuration,
+  stockOverlayDefaultScale,
+  stockOverlayDisplayName,
+  type StockOverlayCategoryFilter,
+  type StockOverlayItem,
+} from "@/lib/stockOverlays";
 import type { MaskShape, MaskKeyframe } from "@/lib/maskEngine";
 import { getLang } from "@/lib/i18n";
 import { playSfx } from "@/lib/soundFx";
@@ -23,7 +37,7 @@ interface Props {
   currentTime: number;
 }
 
-type TabType = "layers" | "adjust" | "trim" | "mask" | "motion";
+type TabType = "layers" | "adjust" | "trim" | "mask" | "motion" | "stock";
 
 const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
   const { 
@@ -42,7 +56,17 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<TabType>("layers");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [stockQuery, setStockQuery] = useState("");
+  const [stockCategory, setStockCategory] = useState<StockOverlayCategoryFilter>("all");
+  const [stockBusyId, setStockBusyId] = useState<string | null>(null);
   const en = getLang() === "en";
+  const lang: "ar" | "en" = en ? "en" : "ar";
+
+  const stockCounts = useMemo(() => getStockOverlayCounts(STOCK_OVERLAY_ITEMS), []);
+  const filteredStock = useMemo(
+    () => filterStockOverlays({ query: stockQuery, category: stockCategory, lang, items: STOCK_OVERLAY_ITEMS }),
+    [stockQuery, stockCategory, lang]
+  );
 
   const handleConvertVideoToOverlay = () => {
     playSfx("click");
@@ -224,6 +248,40 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
     await addOverlayFiles(result.files);
   };
 
+  // Adds a bundled stock asset through the normal overlay pipeline.
+  const handleAddStockOverlay = async (item: StockOverlayItem) => {
+    if (stockBusyId) return;
+    playSfx("click");
+    setStockBusyId(item.id);
+    try {
+      const file = await fetchStockOverlayFile(item, lang);
+      const id = await addOverlay(file);
+      const timelineSpan = totalDuration > 0 ? totalDuration : stockOverlayDefaultDuration(item);
+      const start = Math.max(0, Math.min(currentTime, Math.max(0, timelineSpan - 0.5)));
+      const duration = Math.max(0.4, Math.min(stockOverlayDefaultDuration(item), timelineSpan - start));
+      const end = Math.min(timelineSpan, start + duration);
+      const displayName = stockOverlayDisplayName(item, lang);
+      updateOverlay(id, {
+        start,
+        end,
+        scale: stockOverlayDefaultScale(item),
+        name: displayName,
+      });
+      setSelectedId(id);
+      playSfx("success");
+      toast.success(en ? `${displayName} added as overlay` : `تمت إضافة ${displayName} كتراكب`);
+    } catch (err) {
+      console.warn("[OverlayPanel] Failed to add stock overlay:", err);
+      toast.error(
+        en
+          ? "Could not load this stock asset. Please try again."
+          : "تعذر تحميل العنصر الجاهز. حاول مرة أخرى."
+      );
+    } finally {
+      setStockBusyId(null);
+    }
+  };
+
   return (
     <DraggableLibrarySheet
       id="overlay-panel-root"
@@ -249,11 +307,24 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
         </button>
       }
       subHeader={
-        <div className="grid grid-cols-5 gap-1 bg-secondary/40 p-1 rounded-xl border border-border/30">
+        <div className="grid grid-cols-6 gap-1 bg-secondary/40 p-1 rounded-xl border border-border/30">
           <Button variant={activeTab === "motion" ? "default" : "ghost"} className="h-auto px-1 py-1.5 gap-1 text-[10px]" onClick={() => setActiveTab("motion")}><Sparkles className="w-3 h-3" />{en ? "Motion" : "موشن"}</Button>
           <button
+            type="button"
+            data-testid="overlay-tab-stock"
+            onClick={() => { playSfx("click"); setActiveTab("stock"); }}
+            className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
+              activeTab === "stock"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Library className="w-3 h-3" />
+            <span>{en ? "Stock" : "مكتبة"}</span>
+          </button>
+          <button
             onClick={() => { playSfx("click"); setActiveTab("layers"); }}
-            className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
+            className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
               activeTab === "layers" 
                 ? "bg-primary text-primary-foreground shadow-xs" 
                 : "text-muted-foreground hover:text-foreground"
@@ -333,6 +404,159 @@ const OverlayPanel = ({ open, onClose, currentTime }: Props) => {
       {/* Hidden File Input */}
       <input ref={inputRef} type="file" accept="image/*,video/*" multiple className="hidden" onChange={handleFile} />
       {activeTab === "motion" && <MotionLibrary currentTime={currentTime} selectedId={selectedId} onSelect={setSelectedId} />}
+
+      {/* STOCK LIBRARY: bundled ready-to-use images, backgrounds, scenes, ads & shapes */}
+      {activeTab === "stock" && (
+        <div className="space-y-2.5" data-testid="stock-overlay-library">
+          <div className="flex items-center justify-between">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <Library className="w-3.5 h-3.5 text-primary" />
+                <span>{en ? "Ready Stock Library" : "المكتبة الجاهزة"}</span>
+              </p>
+              <p className="text-[10px] text-muted-foreground mt-0.5">
+                {en
+                  ? "Offline assets included with Vireon — tap the download arrow to add."
+                  : "عناصر جاهزة مدمجة داخل فيريون وتعمل بدون إنترنت — اضغط سهم التنزيل لإضافتها."}
+              </p>
+            </div>
+            <span className="text-[10px] font-mono text-muted-foreground px-2 py-0.5 rounded-full bg-secondary shrink-0">
+              {filteredStock.length}/{stockCounts.all}
+            </span>
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-muted-foreground absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+            <input
+              type="search"
+              data-testid="stock-search-input"
+              value={stockQuery}
+              onChange={(e) => setStockQuery(e.target.value)}
+              aria-label={en ? "Search stock library" : "بحث في المكتبة الجاهزة"}
+              placeholder={en ? "Search colors, backgrounds, nature, ads…" : "ابحث في الألوان، الخلفيات، الطبيعة، الإعلانات…"}
+              className="w-full h-9 rounded-xl bg-background border border-border/60 ps-8 pe-8 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+            {stockQuery && (
+              <button
+                type="button"
+                aria-label={en ? "Clear stock search" : "مسح البحث"}
+                onClick={() => setStockQuery("")}
+                className="absolute top-1/2 -translate-y-1/2 end-2 p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-secondary"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex gap-1 overflow-x-auto no-scrollbar pb-0.5">
+            {([
+              { id: "all" as StockOverlayCategoryFilter, label: en ? "All" : "الكل" },
+              ...STOCK_OVERLAY_CATEGORIES.map((c) => ({
+                id: c.id as StockOverlayCategoryFilter,
+                label: en ? c.nameEn : c.nameAr,
+              })),
+            ]).map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                data-testid={`stock-category-${c.id}`}
+                onClick={() => { playSfx("click"); setStockCategory(c.id); }}
+                className={`shrink-0 px-2.5 h-7 rounded-lg text-[10px] font-bold border transition-all ${
+                  stockCategory === c.id
+                    ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                    : "bg-secondary/40 border-border/40 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {c.label} <span className="font-mono opacity-70">({stockCounts[c.id]})</span>
+              </button>
+            ))}
+          </div>
+
+          {filteredStock.length === 0 ? (
+            <div className="text-center py-8 px-4 rounded-2xl bg-secondary/20 border border-dashed border-border/40 space-y-1.5">
+              <Search className="w-7 h-7 text-muted-foreground/40 mx-auto" />
+              <p className="text-xs font-semibold text-foreground">
+                {en ? "No stock items match your search" : "لا توجد عناصر مطابقة لبحثك"}
+              </p>
+              <button
+                type="button"
+                onClick={() => { setStockQuery(""); setStockCategory("all"); }}
+                className="text-[10px] font-bold text-primary hover:underline"
+              >
+                {en ? "Reset search & filters" : "إعادة ضبط البحث والفلاتر"}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2" data-testid="stock-grid">
+              {filteredStock.map((item) => {
+                const displayName = stockOverlayDisplayName(item, lang);
+                const isBusy = stockBusyId === item.id;
+                const disabled = stockBusyId !== null;
+                return (
+                  <div
+                    key={item.id}
+                    data-testid={`stock-item-${item.id}`}
+                    className="group relative rounded-xl overflow-hidden bg-card border border-border/50 hover:border-primary/60 transition-all"
+                  >
+                    <div className="relative aspect-square bg-black/30">
+                      {item.type === "video" ? (
+                        <video
+                          src={item.src}
+                          muted
+                          loop
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={item.src}
+                          alt={displayName}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                      {item.type === "video" && (
+                        <span className="absolute top-1 start-1 flex items-center gap-0.5 rounded-md bg-black/65 px-1 py-0.5 text-[8px] font-bold text-white pointer-events-none">
+                          <Play className="w-2.5 h-2.5 fill-current" />
+                          {item.duration ? `${item.duration.toFixed(1)}s` : (en ? "Video" : "فيديو")}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`stock-add-${item.id}`}
+                        disabled={disabled}
+                        onClick={() => void handleAddStockOverlay(item)}
+                        aria-label={
+                          en ? `Download and add ${displayName} as overlay` : `تنزيل وإضافة ${displayName} كتراكب`
+                        }
+                        title={en ? "Download & add as overlay" : "تنزيل وإضافة كتراكب"}
+                        className="absolute bottom-1 end-1 w-8 h-8 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center transition-all active:scale-90 disabled:opacity-60 disabled:cursor-not-allowed hover:brightness-110"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                    <p className="px-1.5 py-1 text-[9px] font-bold text-foreground truncate" title={displayName}>
+                      {displayName}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <p className="text-[9px] text-muted-foreground/80 text-center pt-1">
+            {en
+              ? "Original Vireon generated assets · free to use in any project · bundled offline"
+              : "أصول أصلية مولّدة لفيريون · مجانية الاستخدام في أي مشروع · مدمجة وتعمل دون إنترنت"}
+          </p>
+        </div>
+      )}
 
           {/* TAB 1: LAYERS & OVERLAYS LIST */}
           {activeTab === "layers" && (

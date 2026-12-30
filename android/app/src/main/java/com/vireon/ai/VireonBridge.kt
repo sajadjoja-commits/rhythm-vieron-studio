@@ -432,6 +432,7 @@ class VireonBridge(
             "install" -> updates.install(args.optString("path"))
             "openInstallSettings" -> updates.openInstallSettings()
             "notify" -> updates.notify(args)
+            "ensureChannel" -> updates.ensureChannel()
             "clear" -> updates.clear()
             else -> throw BridgeException("METHOD_NOT_FOUND", "VireonUpdate.$method is not implemented")
         }

@@ -49,12 +49,24 @@ export const NOTIFICATIONS: AppNotification[] = [
 
 const SEEN_KEY = "vireon_notifications_seen_v1";
 const DYNAMIC_KEY = "vireon_dynamic_notifications_v1";
+const DISMISSED_KEY = "vireon_notifications_dismissed_v1";
+
+function getDismissed(): string[] {
+  try {
+    const raw = localStorage.getItem(DISMISSED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export function getNotifications(): AppNotification[] {
   try {
     const raw = localStorage.getItem(DYNAMIC_KEY);
     const dynamic = raw ? (JSON.parse(raw) as AppNotification[]) : [];
-    return [...dynamic, ...NOTIFICATIONS];
+    const dismissed = new Set(getDismissed());
+    return [...dynamic, ...NOTIFICATIONS].filter((n) => !dismissed.has(n.id));
   } catch {
     return NOTIFICATIONS;
   }
@@ -106,6 +118,50 @@ export function isUnread(id: string): boolean {
 export function markAllRead(): void {
   try {
     localStorage.setItem(SEEN_KEY, JSON.stringify(getNotifications().map((n) => n.id)));
+    window.dispatchEvent(new Event("vireon_notifications_updated"));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function markRead(id: string): void {
+  try {
+    const seen = new Set(getSeen());
+    if (seen.has(id)) return;
+    seen.add(id);
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-120)));
+    window.dispatchEvent(new Event("vireon_notifications_updated"));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Dismisses a notification from the center (dynamic or static). */
+export function dismissNotification(id: string): void {
+  try {
+    const seen = getSeen();
+    if (!seen.includes(id)) {
+      localStorage.setItem(SEEN_KEY, JSON.stringify([...seen, id].slice(-120)));
+    }
+    const dismissed = getDismissed();
+    if (!dismissed.includes(id)) {
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed, id].slice(-120)));
+    }
+    removeDynamicNotification(id);
+    window.dispatchEvent(new Event("vireon_notifications_updated"));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearReadNotifications(): void {
+  try {
+    const seen = new Set(getSeen());
+    const readIds = getNotifications().filter((n) => seen.has(n.id)).map((n) => n.id);
+    if (readIds.length === 0) return;
+    const dismissed = new Set(getDismissed());
+    readIds.forEach((id) => dismissed.add(id));
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed].slice(-120)));
     window.dispatchEvent(new Event("vireon_notifications_updated"));
   } catch {
     /* ignore */

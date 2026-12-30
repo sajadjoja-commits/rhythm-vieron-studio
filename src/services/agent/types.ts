@@ -18,6 +18,7 @@ import type {
   VfxItem,
 } from "@/context/MediaContext";
 import type { MontageResult } from "@/lib/autoMontage";
+import type { MotionStoryboard, MotionTopicId } from "@/lib/motionPlanner";
 import type { SilenceSegment } from "@/lib/videoUtils";
 
 export type AgentLanguage = "ar" | "en";
@@ -303,6 +304,10 @@ export interface AgentPlan {
   motionText?: string;
   /** Preset hints explicitly named in the request (validated preset ids). */
   motionPresetHints?: string[];
+  /** Detected video topic that drives the topic-aware motion storyboard. */
+  motionTopic?: MotionTopicId;
+  /** Planned topic-aware motion storyboard (professional infographic sequence). */
+  motionStoryboard?: MotionStoryboard;
   /** Geometric shape / line presets the director will draw. */
   shapePresetIds: string[];
   /** Resolved zoom direction after optionally reading the analysis. */

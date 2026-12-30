@@ -114,6 +114,7 @@ export function applyTemplateToMedia(
 
     if (slot) {
       if (slot.transitionIn) base.transitionIn = { ...slot.transitionIn };
+      if (slot.transitionOut) base.transitionOut = { ...slot.transitionOut };
       if (typeof slot.scale === "number") base.scale = slot.scale;
       if (typeof slot.panX === "number") base.panX = slot.panX;
       if (typeof slot.panY === "number") base.panY = slot.panY;
@@ -147,6 +148,7 @@ export function applyTemplateToMedia(
       transitionIn: lastSlot?.transitionIn
         ? { ...lastSlot.transitionIn }
         : { type: "fade", duration: 0.4 },
+      ...(lastSlot?.transitionOut ? { transitionOut: { ...lastSlot.transitionOut } } : {}),
     };
     clips.push(extra);
   }

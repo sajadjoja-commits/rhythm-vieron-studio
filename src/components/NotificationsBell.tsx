@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { Bell, X } from "lucide-react";
+import { Bell, CheckCheck, Trash2, X } from "lucide-react";
 import {
   getNotifications,
   unreadCount,
   isUnread,
   markAllRead,
+  dismissNotification,
   AppNotification,
 } from "@/lib/notifications";
+import { getNotificationPermissionState } from "@/lib/notificationBootstrap";
 
 const tagStyles: Record<string, string> = {
   جديد: "bg-primary/20 text-primary",
@@ -18,18 +20,22 @@ const NotificationsBell = () => {
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [permission, setPermission] = useState(() => getNotificationPermissionState());
 
   const refreshNotifications = () => {
     setUnread(unreadCount());
     setNotifications(getNotifications());
+    setPermission(getNotificationPermissionState());
   };
 
   useEffect(() => {
     refreshNotifications();
 
     window.addEventListener("vireon_notifications_updated", refreshNotifications);
+    window.addEventListener("vireon_notification_permission_changed", refreshNotifications);
     return () => {
       window.removeEventListener("vireon_notifications_updated", refreshNotifications);
+      window.removeEventListener("vireon_notification_permission_changed", refreshNotifications);
     };
   }, []);
 
@@ -37,6 +43,16 @@ const NotificationsBell = () => {
     setOpen(true);
     markAllRead();
     setUnread(0);
+  };
+
+  const handleDismiss = (id: string) => {
+    dismissNotification(id);
+    refreshNotifications();
+  };
+
+  const handleMarkAllRead = () => {
+    markAllRead();
+    refreshNotifications();
   };
 
   return (
@@ -69,13 +85,31 @@ const NotificationsBell = () => {
               <span className="font-heading font-bold text-sm text-foreground flex items-center gap-1.5">
                 <Bell className="w-4 h-4 text-primary" /> الإشعارات
               </span>
-              <button
-                onClick={() => setOpen(false)}
-                className="w-7 h-7 rounded-md bg-secondary flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={handleMarkAllRead}
+                  aria-label="تحديد الكل كمقروء"
+                  title="تحديد الكل كمقروء"
+                  className="h-7 px-2 rounded-md bg-secondary text-[10px] font-bold flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  مقروء
+                </button>
+                <button
+                  onClick={() => setOpen(false)}
+                  aria-label="إغلاق"
+                  className="w-7 h-7 rounded-md bg-secondary flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
+
+            {permission === "denied" && (
+              <div className="mx-3 mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[10px] text-amber-400">
+                إشعارات النظام مرفوضة من إعدادات الجهاز — ستظهر الإشعارات داخل التطبيق فقط.
+              </div>
+            )}
 
             <div className="p-3 overflow-y-auto space-y-2">
               {notifications.length === 0 && (
@@ -86,7 +120,9 @@ const NotificationsBell = () => {
               {notifications.map((n) => (
                 <div
                   key={n.id}
-                  className="flex gap-3 p-3 rounded-xl bg-card border border-border"
+                  className={`flex gap-3 p-3 rounded-xl border ${
+                    isUnread(n.id) ? "bg-primary/5 border-primary/30" : "bg-card border-border"
+                  }`}
                 >
                   <div className="text-2xl shrink-0">{n.emoji}</div>
                   <div className="flex-1 min-w-0">
@@ -105,6 +141,13 @@ const NotificationsBell = () => {
                     </p>
                     <p className="text-[9px] text-muted-foreground mt-1">{n.date}</p>
                   </div>
+                  <button
+                    onClick={() => handleDismiss(n.id)}
+                    aria-label="حذف الإشعار"
+                    className="shrink-0 w-7 h-7 rounded-md bg-secondary/60 flex items-center justify-center text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               ))}
             </div>

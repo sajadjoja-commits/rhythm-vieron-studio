@@ -44,6 +44,32 @@ class ApkUpdateManager(
     private val updateDir: File = File(context.cacheDir, "vireon-updates").apply { mkdirs() }
     private val userAgent = "VIERON-Updater/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.SDK_INT})"
 
+    /**
+     * SHA-256 of the currently installed base APK. Used for in-place ("minor")
+     * updates: the publisher keeps the same versionCode and replaces the APK
+     * on the existing release, so the manifest hash differs from what is
+     * installed and the app can offer the refreshed build honestly.
+     */
+    private val installedApkSha256: String? by lazy {
+        try {
+            val sourcePath = context.applicationInfo.sourceDir ?: return@lazy null
+            val apkFile = File(sourcePath)
+            if (!apkFile.isFile) return@lazy null
+            val digest = MessageDigest.getInstance("SHA-256")
+            apkFile.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun describe(): JSONObject {
         val pending = JSONArray()
         updateDir.listFiles()?.forEach { file ->
@@ -107,10 +133,23 @@ class ApkUpdateManager(
 
         val minSdk = manifest.optInt("minSdk", 0)
         val supportedSdk = minSdk <= 0 || Build.VERSION.SDK_INT >= minSdk
+        val releaseKind = manifest.optString("releaseKind", "major").trim().lowercase().let {
+            if (it == "minor" || it == "in-place" || it == "inplace") "minor" else "major"
+        }
         val newer = versionCode > BuildConfig.VERSION_CODE
+        // Policy: big changes ship as a new version (versionCode > installed).
+        // Small changes update the existing version in place: same versionCode,
+        // releaseKind "minor" and a different APK hash than the installed one.
+        val inPlace = !newer &&
+            releaseKind == "minor" &&
+            versionCode == BuildConfig.VERSION_CODE.toLong() &&
+            installedApkSha256 != null &&
+            installedApkSha256 != checksum
 
         return JSONObject()
-            .put("available", newer && supportedSdk)
+            .put("available", (newer || inPlace) && supportedSdk)
+            .put("releaseKind", releaseKind)
+            .put("inPlace", inPlace)
             .put("supportedSdk", supportedSdk)
             .put("currentVersionName", BuildConfig.VERSION_NAME)
             .put("currentVersionCode", BuildConfig.VERSION_CODE)
@@ -332,6 +371,16 @@ class ApkUpdateManager(
             JSONObject().put("shown", true).put("needsPermission", false)
         } catch (_: Exception) {
             JSONObject().put("shown", false).put("needsPermission", false)
+        }
+    }
+
+    /** Creates the local notification channel idempotently (safe to call at startup). */
+    fun ensureChannel(): JSONObject {
+        return try {
+            ensureNotificationChannel()
+            JSONObject().put("success", true).put("created", true)
+        } catch (_: Exception) {
+            JSONObject().put("success", false).put("created", false)
         }
     }
 

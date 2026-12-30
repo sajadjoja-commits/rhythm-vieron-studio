@@ -48,42 +48,18 @@ interface Props {
   currentTime: number;
 }
 
+// Bundled offline fonts (Arabic + Latin) loaded in main.tsx via @fontsource.
 const FONTS = [
   "Cairo",
   "Tajawal",
-  "Almarai",
-  "Amiri",
   "Changa",
-  "El Messiri",
-  "Reem Kufi",
-  "Lalezar",
-  "Aref Ruqaa",
-  "Rakkas",
-  "Markazi Text",
-  "Kufam",
-  "Lemonada",
-  "Mada",
-  "Harmattan",
-  "Marhey",
-  "Alexandria",
+  "Amiri",
   "IBM Plex Sans Arabic",
-  "Noto Sans Arabic",
-  "Vibes",
-  "Plus Jakarta Sans",
-  "Syne",
-  "Inter",
-  "Bebas Neue",
+  "Noto Kufi Arabic",
   "Archivo Black",
-  "Space Grotesk",
-  "Montserrat",
-  "Oswald",
   "Outfit",
-  "Playfair Display",
-  "Fira Code",
-  "JetBrains Mono",
-  "Sacramento",
-  "Fredoka",
-  "Cinzel"
+  "Syne",
+  "Plus Jakarta Sans",
 ];
 const LANGS = [
   { code: "ar", label: "العربية" },
@@ -159,7 +135,7 @@ const MOTION_PRESET_TEMPLATES = [
     nameAr: "سايبر توهج نيون ⚡",
     nameEn: "Cyber Neon Pulse ⚡",
     animation: "neon-flicker" as CaptionAnimation,
-    font: "Space Grotesk",
+    font: "Outfit",
     size: 24,
     color: "#22d3ee",
     bg: "rgba(15, 23, 42, 0.9)",
@@ -176,7 +152,7 @@ const MOTION_PRESET_TEMPLATES = [
     nameAr: "سقوط مرن 🎈",
     nameEn: "Elastic Drop 🎈",
     animation: "elastic-drop" as CaptionAnimation,
-    font: "Marhey",
+    font: "Tajawal",
     size: 25,
     color: "#ffffff",
     bg: "rgba(249,115,22,0.9)",
@@ -256,7 +232,7 @@ const MOTION_PRESET_TEMPLATES = [
     nameAr: "ستارة سينمائية 🎭",
     nameEn: "Curtain Reveal 🎭",
     animation: "curtain-reveal" as CaptionAnimation,
-    font: "Cinzel",
+    font: "Amiri",
     size: 22,
     color: "#f59e0b",
     bg: "rgba(0, 0, 0, 0.9)",
@@ -274,7 +250,7 @@ const MOTION_PRESET_TEMPLATES = [
     nameAr: "جليتش ريترو ⚡",
     nameEn: "Retro Glitch ⚡",
     animation: "glitch" as CaptionAnimation,
-    font: "JetBrains Mono",
+    font: "IBM Plex Sans Arabic",
     size: 21,
     color: "#22d3ee",
     bg: "rgba(0, 0, 0, 0.9)",
@@ -290,22 +266,11 @@ const MOTION_PRESET_TEMPLATES = [
 
 const TEMPLATE_CATEGORIES = [
   { id: "all", labelAr: "الكل 🌟", labelEn: "All 🌟" },
-  { id: "viral", labelAr: "رائج 🔥", labelEn: "Viral 🔥" },
-  { id: "modern", labelAr: "عصري ✨", labelEn: "Modern ✨" },
-  { id: "reels", labelAr: "ريلز 📱", labelEn: "Reels 📱" },
-  { id: "minimal", labelAr: "مينيمال ✨", labelEn: "Minimal ✨" },
-  { id: "cinematic", labelAr: "سينمائي 🎬", labelEn: "Cinematic 🎬" },
-  { id: "music", labelAr: "موسيقى 🎵", labelEn: "Music 🎵" },
-  { id: "gaming", labelAr: "ألعاب 🎮", labelEn: "Gaming 🎮" },
-  { id: "meme", labelAr: "ميمز 😂", labelEn: "Meme 😂" },
-  { id: "podcast", labelAr: "بودكاست 🎙️", labelEn: "Podcast 🎙️" },
-  { id: "news", labelAr: "أخبار 🔴", labelEn: "News 🔴" },
-  { id: "sports", labelAr: "رياضة ⚽", labelEn: "Sports ⚽" },
-  { id: "neon", labelAr: "نيون ⚡", labelEn: "Neon ⚡" },
-  { id: "3d", labelAr: "ثلاثي الأبعاد 🧊", labelEn: "3D 🧊" },
-  { id: "glitch", labelAr: "جليتش 📺", labelEn: "Glitch 📺" },
-  { id: "retro", labelAr: "ريترو 🕹️", labelEn: "Retro 🕹️" },
-  { id: "social", labelAr: "تواصل اجتماعي 📲", labelEn: "Social 📲" },
+  { id: "clean", labelAr: "بدون خلفية ✨", labelEn: "No Background ✨" },
+  { id: "boxed", labelAr: "مع خلفية 🟦", labelEn: "With Background 🟦" },
+  { id: "animated", labelAr: "متحركة 🎬", labelEn: "Animated 🎬" },
+  { id: "stacked", labelAr: "كلمات مكدسة 🧱", labelEn: "Stacked Words 🧱" },
+  { id: "emphasis", labelAr: "كبيرة وصغيرة 🔠", labelEn: "Large & Small 🔠" },
   { id: "custom", labelAr: "قوالبي ⭐", labelEn: "My Presets ⭐" },
 ];
 
@@ -959,6 +924,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
         animation: (tpl.entrance?.animation || "fade") as any,
         badgeIcon: tpl.badgeIcon,
         badgePosition: tpl.badgePosition,
+        stackWords: tpl.layout.stackWords === true,
         wordAnimation: tpl.wordAnimation ? { ...tpl.wordAnimation } : undefined,
         characterAnimation: tpl.characterAnimation ? { ...tpl.characterAnimation } : undefined,
       } as CaptionStyle));
@@ -1013,6 +979,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
       },
       layout: {
         position: captionStyle.position || "bottom",
+        stackWords: captionStyle.stackWords === true,
       },
       entrance: {
         animation: captionStyle.animation || "fade",
@@ -1291,7 +1258,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
               })}
             </div>
 
-            {/* CapCut-inspired Preset Cards Grid */}
+            {/* Preset Cards Grid */}
             <div className="grid grid-cols-1 gap-2">
               {filteredNewTemplates.length === 0 ? (
                 <div className="p-8 text-center text-muted-foreground text-xs bg-secondary/20 rounded-xl border border-border/40">
@@ -1327,16 +1294,37 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
                             ? `${t.stroke.width}px ${t.stroke.color}`
                             : undefined,
                         }}
-                        className="max-w-full font-medium inline-flex items-center gap-1 whitespace-nowrap overflow-hidden"
+                        className={`max-w-full font-medium inline-flex items-center gap-1 overflow-hidden ${
+                          t.layout.stackWords ? "flex-col whitespace-normal" : "whitespace-nowrap"
+                        }`}
+                        dir="auto"
                       >
                         {(() => {
                           const sample = en ? (t.sampleTextEn || t.nameEn || t.name) : (t.sampleTextAr || t.name);
                           const wa = t.wordAnimation;
-                          if (!wa?.enabled) return <span className="truncate">{sample}</span>;
+                          if (!wa?.enabled) {
+                            if (t.layout.stackWords) {
+                              const words = sample.split(/\s+/).filter(Boolean).slice(0, 3);
+                              return (
+                                <span className="flex flex-col items-center leading-tight">
+                                  {words.map((word, wi) => (
+                                    <span key={wi} style={{ fontSize: `${Math.min(13, Math.min(18, t.typography.fontSize) * 0.8)}px` }}>
+                                      {word}
+                                    </span>
+                                  ))}
+                                </span>
+                              );
+                            }
+                            return <span className="truncate">{sample}</span>;
+                          }
                           const basePx = Math.min(18, t.typography.fontSize);
                           const allWords = sample.split(/\s+/).filter(Boolean);
                           const activeOnly = wa.reveal === "active-only";
-                          const visibleWords = activeOnly ? allWords.slice(0, 1) : allWords;
+                          const visibleWords = activeOnly
+                            ? allWords.slice(0, 1)
+                            : t.layout.stackWords
+                            ? allWords.slice(0, 3)
+                            : allWords;
                           const keywordFlags = analyzeCaptionKeywords(visibleWords);
                           const activeIdx = activeOnly ? 0 : Math.min(1, visibleWords.length - 1);
                           return visibleWords.map((word, wi) => {

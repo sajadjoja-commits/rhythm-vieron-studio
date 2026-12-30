@@ -91,4 +91,27 @@ describe("Self-hosted APK updater", () => {
     expect(script).not.toContain("D:\\VIERON-APK");
     expect(script).toContain("path.resolve(mirrorPath) !== path.resolve(outPath)");
   });
+
+  it("applies the major/new-version vs minor/in-place update policy", () => {
+    const manager = read("android/app/src/main/java/com/vireon/ai/ApkUpdateManager.kt");
+    expect(manager).toContain('optString("releaseKind", "major")');
+    expect(manager).toContain("installedApkSha256");
+    expect(manager).toContain("val inPlace = !newer &&");
+    expect(manager).toContain('put("releaseKind", releaseKind)');
+    expect(manager).toContain('put("inPlace", inPlace)');
+
+    const script = read("scripts/publish-update.cjs");
+    expect(script).toContain('require("./lib/release-policy.cjs")');
+    expect(script).toContain("classifyRelease({");
+    expect(script).toContain('releaseKind: release.kind');
+    expect(script).toContain('inPlace: release.kind === "minor"');
+
+    const workflow = read(".github/workflows/build-apk.yml");
+    expect(workflow).toContain("--kind \"$KIND\"");
+    expect(workflow).toContain("release_kind");
+    expect(workflow).toContain('if [ "$RELEASE_KIND" = "minor" ]');
+    expect(workflow).toContain('gh release edit "$TAG" --latest');
+    expect(read("scripts/bump-version.cjs")).toContain("computeNextVersion");
+    expect(read("scripts/lib/release-policy.cjs")).toContain("computeNextVersion");
+  });
 });

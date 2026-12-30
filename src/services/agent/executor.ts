@@ -129,7 +129,7 @@ function captionRange(span: { start: number; end: number }, maxSeconds: number) 
 function captionTemplate(plan: ReturnType<typeof planAgent>): TextTemplate {
   return (
     TEXT_TEMPLATES.find((t) => t.id === plan.captionTemplateId) ||
-    TEXT_TEMPLATES.find((t) => t.id === "capcut-karaoke") ||
+    TEXT_TEMPLATES.find((t) => t.id === "anim-karaoke") ||
     TEXT_TEMPLATES[0]
   );
 }
@@ -252,8 +252,18 @@ function summarizeMessages(
   }
 
   if (output.motionApplied > 0) {
-    ar.push(`أضفت ${output.motionApplied} طبقة موشن جرافيك حقيقية بألوان المشهد.`);
-    en.push(`Added ${output.motionApplied} real motion-graphic layer(s) in the scene palette.`);
+    const storyboard = plan.motionStoryboard;
+    if (storyboard) {
+      ar.push(
+        `فهمت موضوع «${storyboard.topicLabelAr}» وصممت ${output.motionApplied} طبقة موشن جرافيك احترافية بألوان المشهد.`
+      );
+      en.push(
+        `Understood the “${storyboard.topicLabelEn}” topic and designed ${output.motionApplied} professional motion-graphic layer(s) in the scene palette.`
+      );
+    } else {
+      ar.push(`أضفت ${output.motionApplied} طبقة موشن جرافيك حقيقية بألوان المشهد.`);
+      en.push(`Added ${output.motionApplied} real motion-graphic layer(s) in the scene palette.`);
+    }
   } else if (brief.wantMotionGraphics) {
     ar.push("لم أتمكن من إضافة موشن جرافيك.");
     en.push("No motion graphics could be added.");
@@ -289,8 +299,8 @@ function summarizeMessages(
   }
 
   if (captionsCreated > 0) {
-    ar.push(`أنشأت ${captionsCreated} كابشنًا بقوالب قصيرة على غرار CapCut.`);
-    en.push(`Created ${captionsCreated} caption(s) with a short CapCut-style template.`);
+    ar.push(`أنشأت ${captionsCreated} كابشنًا بقوالب قصيرة ومتحركة.`);
+    en.push(`Created ${captionsCreated} caption(s) with a short animated caption template.`);
   } else if (brief.wantCaptions) {
     ar.push("لم أستخرج كلامًا واضحًا، لذلك لن أضع كابشنًا وهميًا.");
     en.push("No clear speech was recognised, so no placeholder captions were added.");
@@ -693,6 +703,9 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
             text: plan.motionText ?? plan.titleText,
             styleHint: plan.motionStyle,
             presetHints: plan.motionPresetHints,
+            prompt: brief.raw,
+            topicStoryboard: plan.motionStoryboard,
+            language,
             idPrefix: `${dirPrefix}-m`,
           })
         : [];

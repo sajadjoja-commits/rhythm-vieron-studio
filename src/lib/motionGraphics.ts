@@ -4,7 +4,7 @@
  * Everything is procedural (no network, no assets) so it works offline.
  */
 
-export type MotionCategory = "text" | "shape" | "intro" | "3d" | "sticker";
+export type MotionCategory = "text" | "shape" | "intro" | "3d" | "sticker" | "kinetic" | "infographic";
 
 export interface MotionSpec {
   preset: string;
@@ -36,6 +36,97 @@ const envelope = (t: number, d: number, inDur = 0.5, outDur = 0.4) =>
   Math.min(easeOut(t / inDur), 1 - easeIn((t - (d - outDur)) / outDur));
 
 const font = (s: Required<MotionSpec>, size: number, weight = 800) => `${weight} ${size}px ${s.font}, "Cairo", sans-serif`;
+const fontFor = (family: string, size: number, weight = 800) => `${weight} ${size}px ${family}, "Cairo", sans-serif`;
+
+/** Shrinks a single line until it fits the available width without clipping. */
+function fitFont(ctx: CanvasRenderingContext2D, text: string, maxW: number, weight: number, startSize: number, minSize = 7): number {
+  let size = startSize;
+  ctx.font = fontFor("Cairo", size, weight);
+  while (size > minSize && ctx.measureText(text || " ").width > maxW) {
+    size *= 0.92;
+    ctx.font = fontFor("Cairo", size, weight);
+  }
+  return size;
+}
+
+function splitList(value: string, maxItems = 4): string[] {
+  return (value || "")
+    .split(/[,،|•\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function parseLeadingNumber(text: string, fallback = 0): { value: number; suffix: string } {
+  const match = (text || "").match(/-?\d+(?:[.,]\d+)?/);
+  if (!match) return { value: fallback, suffix: "" };
+  const value = Number(match[0].replace(",", "."));
+  if (!Number.isFinite(value)) return { value: fallback, suffix: "" };
+  return { value, suffix: text.replace(match[0], "").trim() };
+}
+
+function drawTopicGlyph(ctx: CanvasRenderingContext2D, key: string, r: number) {
+  const k = (key || "").toLowerCase();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(2, r * 0.15);
+  if (/tech|code|تقني|برمج/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(-r * 0.45, -r * 0.32); ctx.lineTo(-r * 0.78, 0); ctx.lineTo(-r * 0.45, r * 0.32);
+    ctx.moveTo(r * 0.45, -r * 0.32); ctx.lineTo(r * 0.78, 0); ctx.lineTo(r * 0.45, r * 0.32);
+    ctx.moveTo(r * 0.15, -r * 0.5); ctx.lineTo(-r * 0.15, r * 0.5); ctx.stroke();
+  } else if (/food|طعام|قهوة|طبخ/.test(k)) {
+    ctx.beginPath(); ctx.arc(-r * 0.1, r * 0.12, r * 0.45, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-r * 0.75, -r * 0.35); ctx.lineTo(-r * 0.55, r * 0.3);
+    ctx.moveTo(-r * 0.5, -r * 0.42); ctx.lineTo(-r * 0.35, r * 0.25);
+    ctx.moveTo(r * 0.42, r * 0.12); ctx.quadraticCurveTo(r * 0.85, r * 0.1, r * 0.42, r * 0.4);
+    ctx.stroke();
+  } else if (/travel|سفر|رحلة/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(-r * 0.7, r * 0.35); ctx.lineTo(r * 0.75, -r * 0.5); ctx.lineTo(r * 0.25, r * 0.55); ctx.lineTo(r * 0.02, r * 0.12); ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(r * 0.02, r * 0.12); ctx.lineTo(r * 0.75, -r * 0.5); ctx.stroke();
+  } else if (/fitness|رياض|تمارين/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(-r * 0.55, 0); ctx.lineTo(r * 0.55, 0);
+    ctx.moveTo(-r * 0.55, -r * 0.32); ctx.lineTo(-r * 0.55, r * 0.32);
+    ctx.moveTo(r * 0.55, -r * 0.32); ctx.lineTo(r * 0.55, r * 0.32);
+    ctx.moveTo(-r * 0.8, -r * 0.18); ctx.lineTo(-r * 0.8, r * 0.18);
+    ctx.moveTo(r * 0.8, -r * 0.18); ctx.lineTo(r * 0.8, r * 0.18); ctx.stroke();
+  } else if (/finance|money|مال|استثمار/.test(k)) {
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -r * 0.38); ctx.lineTo(0, r * 0.38);
+    ctx.moveTo(r * 0.2, -r * 0.17); ctx.quadraticCurveTo(0, -r * 0.32, -r * 0.18, -r * 0.13);
+    ctx.quadraticCurveTo(-r * 0.15, r * 0.2, r * 0.2, r * 0.17); ctx.stroke();
+  } else if (/education|تعليم|درس/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(-r * 0.7, -r * 0.25); ctx.lineTo(0, -r * 0.52); ctx.lineTo(r * 0.7, -r * 0.25); ctx.lineTo(0, r * 0.05); ctx.closePath();
+    ctx.moveTo(-r * 0.42, -r * 0.08); ctx.lineTo(-r * 0.42, r * 0.32); ctx.quadraticCurveTo(0, r * 0.55, r * 0.42, r * 0.32); ctx.lineTo(r * 0.42, -r * 0.08); ctx.stroke();
+  } else if (/celebration|احتفال/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(-r * 0.55, r * 0.55); ctx.lineTo(-r * 0.22, -r * 0.22); ctx.lineTo(r * 0.55, r * 0.55); ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; const x = Math.cos(a) * r * 0.3, y = Math.sin(a) * r * 0.3 - r * 0.45; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.closePath(); ctx.stroke();
+  } else if (/news|أخبار|خبر/.test(k)) {
+    ctx.beginPath(); ctx.rect(-r * 0.62, -r * 0.48, r * 1.24, r * 0.96); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-r * 0.38, -r * 0.18); ctx.lineTo(r * 0.38, -r * 0.18); ctx.moveTo(-r * 0.38, r * 0.08); ctx.lineTo(r * 0.22, r * 0.08); ctx.moveTo(-r * 0.38, r * 0.3); ctx.lineTo(r * 0.05, r * 0.3); ctx.stroke();
+  } else if (/fashion|موضة|أزياء/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(-r * 0.5, -r * 0.45); ctx.lineTo(-r * 0.18, -r * 0.45); ctx.quadraticCurveTo(0, -r * 0.2, r * 0.18, -r * 0.45);
+    ctx.lineTo(r * 0.5, -r * 0.45); ctx.lineTo(r * 0.75, r * 0.05); ctx.lineTo(r * 0.42, r * 0.2); ctx.lineTo(r * 0.42, r * 0.52);
+    ctx.lineTo(-r * 0.42, r * 0.52); ctx.lineTo(-r * 0.42, r * 0.2); ctx.lineTo(-r * 0.75, r * 0.05); ctx.closePath(); ctx.stroke();
+  } else if (/gaming|ألعاب|لعبة/.test(k)) {
+    ctx.beginPath(); ctx.roundRect(-r * 0.7, -r * 0.35, r * 1.4, r * 0.7, r * 0.28); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-r * 0.42, 0); ctx.lineTo(-r * 0.16, 0); ctx.moveTo(-r * 0.29, -r * 0.14); ctx.lineTo(-r * 0.29, r * 0.14); ctx.stroke();
+    ctx.beginPath(); ctx.arc(r * 0.25, -r * 0.08, r * 0.06, 0, Math.PI * 2); ctx.arc(r * 0.42, r * 0.08, r * 0.06, 0, Math.PI * 2); ctx.fill();
+  } else if (/realestate|عقار/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(-r * 0.65, 0); ctx.lineTo(0, -r * 0.58); ctx.lineTo(r * 0.65, 0); ctx.moveTo(-r * 0.45, -r * 0.12); ctx.lineTo(-r * 0.45, r * 0.52); ctx.lineTo(r * 0.45, r * 0.52); ctx.lineTo(r * 0.45, -r * 0.12); ctx.moveTo(-r * 0.12, r * 0.52); ctx.lineTo(-r * 0.12, r * 0.18); ctx.lineTo(r * 0.15, r * 0.18); ctx.lineTo(r * 0.15, r * 0.52); ctx.stroke();
+  } else if (/health|صحة|طبي/.test(k)) {
+    ctx.beginPath(); ctx.moveTo(0, r * 0.55); ctx.bezierCurveTo(-r * 0.95, -r * 0.05, -r * 0.45, -r * 0.7, 0, -r * 0.28);
+    ctx.bezierCurveTo(r * 0.45, -r * 0.7, r * 0.95, -r * 0.05, 0, r * 0.55); ctx.stroke();
+  } else if (/sports|رياضة|مباراة/.test(k)) {
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-r * 0.65, 0); ctx.lineTo(r * 0.65, 0); ctx.moveTo(0, -r * 0.65); ctx.lineTo(0, r * 0.65); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2); ctx.stroke();
+  } else if (/business|عمل|مشروع/.test(k)) {
+    ctx.beginPath(); ctx.roundRect(-r * 0.62, -r * 0.25, r * 1.24, r * 0.78, r * 0.12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-r * 0.28, -r * 0.25); ctx.lineTo(-r * 0.28, -r * 0.48); ctx.lineTo(r * 0.28, -r * 0.48); ctx.lineTo(r * 0.28, -r * 0.25); ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.moveTo(0, -r * 0.62); ctx.lineTo(r * 0.16, -r * 0.18); ctx.lineTo(r * 0.62, -r * 0.18); ctx.lineTo(r * 0.24, r * 0.1); ctx.lineTo(r * 0.38, r * 0.56); ctx.lineTo(0, r * 0.28); ctx.lineTo(-r * 0.38, r * 0.56); ctx.lineTo(-r * 0.24, r * 0.1); ctx.lineTo(-r * 0.62, -r * 0.18); ctx.lineTo(-r * 0.16, -r * 0.18); ctx.closePath(); ctx.stroke();
+  }
+}
 
 const D = (text: string, subText = "", color = "#ffffff", accent = "#ff3d71", f = "Cairo") => ({ text, subText, color, accent, font: f });
 
@@ -509,6 +600,448 @@ export const MOTION_PRESETS: MotionPreset[] = [
       ctx.translate(w / 2, h / 2); ctx.scale(sc, sc); ctx.fillStyle = s.accent; ctx.strokeStyle = "#000"; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.roundRect(-w * 0.44, -h * 0.4, w * 0.88, h * 0.6, 18); ctx.moveTo(-w * 0.15, h * 0.2); ctx.lineTo(-w * 0.25, h * 0.45); ctx.lineTo(-w * 0.02, h * 0.2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = s.color; ctx.font = font(s, h * 0.24); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(s.text, 0, -h * 0.1);
+    },
+  },
+  // ───────── KINETIC TYPOGRAPHY ─────────
+  {
+    id: "kinetic-headline", category: "kinetic", name: "عنوان حركي", nameEn: "Kinetic Headline", baseW: 240, baseH: 90, defaultDuration: 3.5,
+    defaults: D("فكرة تبدأ الآن", "", "#ffffff", "#ffd400"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      ctx.globalAlpha = e;
+      const pad = h * 0.14;
+      ctx.fillStyle = "rgba(8,10,18,0.72)";
+      ctx.beginPath(); ctx.roundRect(w * 0.04, h * 0.14, w * 0.92, h * 0.72, h * 0.16); ctx.fill();
+      const grow = easeOut(clamp(t / 0.55));
+      ctx.fillStyle = s.accent;
+      ctx.fillRect(w * 0.06, h * 0.74, (w * 0.88) * grow, h * 0.055);
+      const words = (s.text || "").split(/\s+/).filter(Boolean);
+      if (words.length === 0) return;
+      const whole = words.join(" ");
+      const size = fitFont(ctx, whole, w * 0.8, 900, h * 0.34);
+      ctx.font = font(s, size, 900); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const widths = words.map((word) => ctx.measureText(word).width);
+      const gap = size * 0.28;
+      const total = widths.reduce((a, b) => a + b, 0) + gap * (words.length - 1);
+      const rtl = /[\u0600-\u06FF]/.test(whole);
+      let x = w / 2 - total / 2;
+      const ordered = rtl ? [...words.keys()].reverse() : [...words.keys()];
+      ordered.forEach((wi, order) => {
+        const p = easeOut(clamp((t - 0.08 - order * 0.09) / 0.4));
+        const offset = (1 - p) * h * 0.42;
+        const cx = x + widths[wi] / 2;
+        ctx.globalAlpha = clamp(p * 1.3) * e;
+        ctx.lineWidth = Math.max(2, size * 0.1); ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineJoin = "round";
+        ctx.strokeText(words[wi], cx, h * 0.48 + offset);
+        ctx.fillStyle = order === ordered.length - 1 && words.length > 1 ? s.accent : s.color;
+        ctx.fillText(words[wi], cx, h * 0.48 + offset);
+        x += widths[wi] + gap;
+      });
+    },
+  },
+  {
+    id: "topic-banner", category: "kinetic", name: "بانر موضوع", nameEn: "Topic Banner", baseW: 240, baseH: 96, defaultDuration: 3.5,
+    defaults: D("موضوع الفيديو", "عنوان رئيسي", "#ffffff", "#22d3ee"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.4, 0.35);
+      if (e <= 0) return;
+      const slide = easeOut(clamp(t / 0.55));
+      ctx.globalAlpha = e;
+      ctx.save();
+      ctx.translate(-(1 - slide) * w * 0.35, 0);
+      ctx.fillStyle = "rgba(8,10,18,0.72)";
+      ctx.beginPath(); ctx.roundRect(w * 0.04, h * 0.1, w * 0.92, h * 0.8, h * 0.14); ctx.fill();
+      ctx.fillStyle = s.accent;
+      ctx.beginPath(); ctx.roundRect(w * 0.075, h * 0.19, Math.max(w * 0.2, ctx.measureText(s.text).width + 24), h * 0.24, h * 0.12); ctx.fill();
+      ctx.font = font(s, h * 0.14, 800); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = "#061018";
+      ctx.fillText(s.text, w * 0.1, h * 0.315);
+      const head = s.subText || s.text;
+      fitFont(ctx, head, w * 0.82, 900, h * 0.3);
+      ctx.font = font(s, h * 0.3, 900); ctx.textAlign = "center"; ctx.fillStyle = s.color;
+      ctx.fillText(head, w / 2, h * 0.64);
+      ctx.restore();
+    },
+  },
+  {
+    id: "quote-card", category: "kinetic", name: "بطاقة اقتباس", nameEn: "Quote Card", baseW: 220, baseH: 120, defaultDuration: 4,
+    defaults: D("الجودة تبدأ من التفاصيل", "", "#ffffff", "#f59e0b"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.5, 0.4);
+      if (e <= 0) return;
+      const p = easeOut(clamp(t / 0.6));
+      ctx.globalAlpha = e;
+      ctx.fillStyle = "rgba(8,10,18,0.78)";
+      ctx.beginPath(); ctx.roundRect(w * 0.06, h * 0.1, w * 0.88, h * 0.8, h * 0.12); ctx.fill();
+      ctx.fillStyle = s.accent;
+      ctx.fillRect(w * 0.09, h * 0.2, Math.max(4, w * 0.015), h * 0.6 * p);
+      ctx.globalAlpha = e * 0.35; ctx.fillStyle = s.accent; ctx.font = `900 ${h * 0.5}px Georgia, serif`;
+      ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText("“", w * 0.13, h * 0.08);
+      ctx.globalAlpha = e;
+      const size = fitFont(ctx, s.text, w * 0.68, 800, h * 0.22);
+      ctx.font = font(s, size, 800); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = s.color;
+      ctx.fillText(s.text, w * 0.54, s.subText ? h * 0.44 : h * 0.5);
+      if (s.subText) {
+        ctx.font = font(s, h * 0.11, 600); ctx.fillStyle = s.accent; ctx.fillText(s.subText, w * 0.54, h * 0.72);
+      }
+      ctx.globalAlpha = e * 0.8; ctx.fillStyle = s.accent;
+      ctx.beginPath(); ctx.roundRect(w * 0.72, h * 0.82, w * 0.18 * p, h * 0.025, 8); ctx.fill();
+    },
+  },
+  {
+    id: "cta-card", category: "kinetic", name: "بطاقة دعوة", nameEn: "CTA Card", baseW: 220, baseH: 80, defaultDuration: 3,
+    defaults: D("احفظ الفيديو", "تابع للمزيد", "#0b1020", "#ffd400"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.4, 0.35);
+      if (e <= 0) return;
+      const pop = easeBack(clamp(t / 0.5));
+      const pulse = 1 + Math.sin(t * 5) * 0.025;
+      ctx.globalAlpha = clamp(e * 1.4);
+      ctx.save(); ctx.translate(w / 2, h / 2); ctx.scale(pop * pulse, pop * pulse);
+      ctx.fillStyle = s.accent; ctx.beginPath(); ctx.roundRect(-w * 0.44, -h * 0.34, w * 0.88, h * 0.68, h * 0.34); ctx.fill();
+      ctx.fillStyle = s.color; ctx.font = font(s, h * 0.26, 900); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const titleX = s.subText ? -w * 0.06 : 0;
+      ctx.fillText(s.text, titleX, -h * 0.03);
+      if (s.subText) {
+        ctx.font = font(s, h * 0.14, 700); ctx.globalAlpha = clamp(e * 1.4) * 0.85;
+        ctx.fillText(s.subText, titleX, h * 0.16);
+      }
+      ctx.globalAlpha = clamp(e * 1.4);
+      const bx = w * 0.31, by = 0, br = h * 0.16;
+      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = s.accent; ctx.lineWidth = Math.max(2, h * 0.045); ctx.lineCap = "round"; ctx.lineJoin = "round";
+      const nudge = Math.sin(t * 6) * br * 0.12;
+      ctx.beginPath(); ctx.moveTo(bx - br * 0.34, by + nudge); ctx.lineTo(bx + br * 0.34, by + nudge);
+      ctx.moveTo(bx + br * 0.08, by - br * 0.26 + nudge); ctx.lineTo(bx + br * 0.36, by + nudge); ctx.lineTo(bx + br * 0.08, by + br * 0.26 + nudge); ctx.stroke();
+      ctx.restore();
+    },
+  },
+  // ───────── INFOGRAPHIC ─────────
+  {
+    id: "icon-badge", category: "infographic", name: "شارة موضوع", nameEn: "Topic Icon Badge", baseW: 150, baseH: 170, defaultDuration: 3,
+    defaults: D("general", "موضوع", "#ffffff", "#22d3ee"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      const cx = w / 2, cy = h * 0.4, r = w * 0.28;
+      const pop = easeBack(clamp(t / 0.55));
+      ctx.globalAlpha = e;
+      for (let i = 0; i < 2; i++) {
+        const p = ((t * 0.6 + i * 0.5) % 1);
+        ctx.globalAlpha = e * (1 - p) * 0.5; ctx.strokeStyle = s.accent; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(cx, cy, r * (1 + p * 0.55), 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.globalAlpha = e;
+      ctx.save(); ctx.translate(cx, cy); ctx.scale(pop, pop);
+      const g = ctx.createLinearGradient(-r, -r, r, r);
+      g.addColorStop(0, s.accent); g.addColorStop(1, s.color);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.65)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "rgba(8,10,18,0.85)"; ctx.fillStyle = "rgba(8,10,18,0.85)";
+      drawTopicGlyph(ctx, s.text, r * 0.95);
+      ctx.restore();
+      const label = s.subText || s.text;
+      const size = fitFont(ctx, label, w * 0.86, 800, h * 0.14);
+      ctx.font = font(s, size, 800); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(8,10,18,0.72)";
+      const lw = Math.min(w * 0.9, ctx.measureText(label).width + 26);
+      ctx.beginPath(); ctx.roundRect(w / 2 - lw / 2, h * 0.76, lw, h * 0.17, h * 0.085); ctx.fill();
+      ctx.fillStyle = s.color; ctx.fillText(label, w / 2, h * 0.845);
+    },
+  },
+  {
+    id: "stat-counter", category: "infographic", name: "عداد إحصائي", nameEn: "Stat Counter", baseW: 180, baseH: 150, defaultDuration: 3.5,
+    defaults: D("100%", "النتيجة", "#ffffff", "#22d3ee"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.4, 0.35);
+      if (e <= 0) return;
+      const p = easeOut(clamp(t / Math.max(0.6, Math.min(1.6, d * 0.55))));
+      const { value, suffix } = parseLeadingNumber(s.text, 100);
+      const frac = clamp(Math.abs(value) > 100 ? 1 : value / 100);
+      const cx = w / 2, cy = h * 0.43, r = w * 0.31;
+      ctx.globalAlpha = e;
+      ctx.fillStyle = "rgba(8,10,18,0.74)";
+      ctx.beginPath(); ctx.roundRect(w * 0.06, h * 0.05, w * 0.88, h * 0.9, h * 0.12); ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.14)"; ctx.lineWidth = r * 0.17;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = s.accent; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac * p); ctx.stroke();
+      const shown = value * p;
+      const label = `${Math.abs(shown) >= 10 ? Math.round(shown) : shown.toFixed(1).replace(/\.0$/, "")}${suffix.includes("%") ? "%" : ""}`;
+      ctx.fillStyle = s.color; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.font = font(s, r * 0.62, 900); ctx.fillText(label, cx, cy + 1);
+      const caption = (s.subText || "").trim();
+      if (caption) {
+        const size = fitFont(ctx, caption, w * 0.78, 700, h * 0.12);
+        ctx.font = font(s, size, 700); ctx.fillStyle = "rgba(255,255,255,0.86)"; ctx.fillText(caption, cx, h * 0.84);
+      }
+    },
+  },
+  {
+    id: "donut-progress", category: "infographic", name: "حلقة تقدم", nameEn: "Progress Ring", baseW: 180, baseH: 180, defaultDuration: 3.5,
+    defaults: D("75%", "التقدم", "#ffffff", "#a855f7"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.4, 0.35);
+      if (e <= 0) return;
+      const p = easeOut(clamp(t / Math.max(0.6, Math.min(1.6, d * 0.55))));
+      const { value } = parseLeadingNumber(s.text, 75);
+      const target = clamp((s.text || "").includes("%") ? value / 100 : value > 1 ? value / 100 : value);
+      const cx = w / 2, cy = h * 0.46, r = w * 0.34;
+      ctx.globalAlpha = e;
+      ctx.strokeStyle = "rgba(255,255,255,0.16)"; ctx.lineWidth = r * 0.2;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+      const g = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+      g.addColorStop(0, s.accent); g.addColorStop(1, s.color);
+      ctx.strokeStyle = g; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * target * p); ctx.stroke();
+      ctx.fillStyle = s.color; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.font = font(s, r * 0.56, 900); ctx.fillText(`${Math.round(target * p * 100)}%`, cx, cy + 1);
+      const caption = (s.subText || "").trim();
+      if (caption) {
+        const size = fitFont(ctx, caption, w * 0.8, 700, h * 0.1);
+        ctx.font = font(s, size, 700); ctx.fillStyle = "rgba(255,255,255,0.86)"; ctx.fillText(caption, cx, h * 0.9);
+      }
+    },
+  },
+  {
+    id: "bar-chart", category: "infographic", name: "مخطط أعمدة", nameEn: "Animated Bars", baseW: 240, baseH: 170, defaultDuration: 4,
+    defaults: D("نمو", "البداية,الرحلة,الأثر", "#ffffff", "#34d399"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      ctx.globalAlpha = e;
+      ctx.fillStyle = "rgba(8,10,18,0.78)";
+      ctx.beginPath(); ctx.roundRect(w * 0.05, h * 0.06, w * 0.9, h * 0.88, h * 0.1); ctx.fill();
+      const title = (s.text || "").trim();
+      if (title) {
+        const size = fitFont(ctx, title, w * 0.72, 800, h * 0.14);
+        ctx.font = font(s, size, 800); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = s.color;
+        ctx.fillText(title, w * 0.1, h * 0.17);
+      }
+      const labels = splitList(s.subText, 5);
+      const count = Math.max(3, labels.length || 4);
+      const values = [0.46, 0.68, 0.58, 0.9, 0.76].slice(0, count);
+      const left = w * 0.13, right = w * 0.9, top = h * 0.3, bottom = labels.length ? h * 0.76 : h * 0.86;
+      ctx.strokeStyle = "rgba(255,255,255,0.14)"; ctx.lineWidth = 1.5;
+      for (let i = 0; i < 4; i++) {
+        const gy = top + ((bottom - top) * i) / 3;
+        ctx.beginPath(); ctx.moveTo(left, gy); ctx.lineTo(right, gy); ctx.stroke();
+      }
+      const gap = (right - left) / (count * 1.6);
+      const bw = ((right - left) - gap * (count - 1)) / count;
+      values.forEach((value, i) => {
+        const p = easeOut(clamp((t - 0.12 - i * 0.12) / 0.55));
+        const bh = (bottom - top) * value * p;
+        const x = left + i * (bw + gap);
+        const g = ctx.createLinearGradient(0, bottom - bh, 0, bottom);
+        g.addColorStop(0, i % 2 ? s.color : s.accent); g.addColorStop(1, i % 2 ? s.accent : s.color);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.roundRect(x, bottom - bh, bw, bh, Math.min(8, bw * 0.22)); ctx.fill();
+        if (labels[i]) {
+          ctx.fillStyle = "rgba(255,255,255,0.82)"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+          const size = fitFont(ctx, labels[i], bw * 1.25, 600, h * 0.087);
+          ctx.font = font(s, size, 600);
+          ctx.fillText(labels[i], x + bw / 2, bottom + h * 0.045);
+        }
+      });
+    },
+  },
+  {
+    id: "step-flow", category: "infographic", name: "خطوات متسلسلة", nameEn: "Step Flow", baseW: 250, baseH: 100, defaultDuration: 4,
+    defaults: D("ابدأ,أكمل,شارك", "الخطوات", "#ffffff", "#38bdf8"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      const items = splitList(s.text, 3);
+      while (items.length < 3) items.push(String(items.length + 1));
+      ctx.globalAlpha = e;
+      ctx.fillStyle = "rgba(8,10,18,0.76)";
+      ctx.beginPath(); ctx.roundRect(w * 0.04, h * 0.05, w * 0.92, h * 0.9, h * 0.14); ctx.fill();
+      if (s.subText) {
+        ctx.fillStyle = s.accent; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+        ctx.font = font(s, h * 0.11, 800); ctx.fillText(s.subText, w * 0.08, h * 0.18);
+      }
+      const cy = h * 0.52;
+      const xs = [w * 0.19, w * 0.5, w * 0.81];
+      const r = h * 0.17;
+      const lineP = easeOut(clamp(t / 1.1));
+      ctx.strokeStyle = "rgba(255,255,255,0.18)"; ctx.lineWidth = Math.max(3, h * 0.035); ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(xs[0], cy); ctx.lineTo(xs[2], cy); ctx.stroke();
+      ctx.strokeStyle = s.accent;
+      ctx.beginPath(); ctx.moveTo(xs[0], cy); ctx.lineTo(xs[0] + (xs[2] - xs[0]) * lineP, cy); ctx.stroke();
+      xs.forEach((x, i) => {
+        const p = easeBack(clamp((t - 0.12 - i * 0.24) / 0.4));
+        ctx.save(); ctx.translate(x, cy); ctx.scale(Math.max(0.001, p), Math.max(0.001, p));
+        ctx.fillStyle = i === 0 ? s.accent : "rgba(15,23,42,0.92)";
+        ctx.strokeStyle = s.accent; ctx.lineWidth = Math.max(2, h * 0.03);
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = i === 0 ? "#061018" : s.color; ctx.font = font(s, r * 1.05, 900);
+        ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(i + 1), 0, 1);
+        ctx.restore();
+        const label = items[i];
+        const size = fitFont(ctx, label, w * 0.27, 700, h * 0.12);
+        ctx.font = font(s, size, 700); ctx.fillStyle = s.color; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.globalAlpha = e * clamp((t - 0.25 - i * 0.24) / 0.3);
+        ctx.fillText(label, x, h * 0.83);
+        ctx.globalAlpha = e;
+      });
+    },
+  },
+  {
+    id: "checklist", category: "infographic", name: "قائمة تحقق", nameEn: "Checklist", baseW: 230, baseH: 160, defaultDuration: 4,
+    defaults: D("الفكرة,التنفيذ,النتيجة", "القائمة", "#ffffff", "#4ade80"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      const items = splitList(s.text, 4);
+      if (items.length === 0) items.push(s.text || "—");
+      ctx.globalAlpha = e;
+      ctx.fillStyle = "rgba(8,10,18,0.8)";
+      ctx.beginPath(); ctx.roundRect(w * 0.05, h * 0.05, w * 0.9, h * 0.9, h * 0.09); ctx.fill();
+      if (s.subText) {
+        ctx.fillStyle = s.accent; ctx.font = font(s, h * 0.11, 800); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+        ctx.fillText(s.subText, w * 0.1, h * 0.16);
+      }
+      const startY = s.subText ? h * 0.32 : h * 0.2;
+      const step = items.length > 1 ? (h * 0.62) / (items.length - 1) : 0;
+      const box = Math.min(h * 0.12, 14);
+      items.forEach((item, i) => {
+        const y = startY + i * step;
+        const p = easeOut(clamp((t - 0.2 - i * 0.28) / 0.35));
+        ctx.globalAlpha = e * clamp(p * 1.4);
+        const x = w * 0.1;
+        ctx.strokeStyle = s.accent; ctx.lineWidth = 2; ctx.strokeRect(x, y - box / 2, box, box);
+        if (p > 0.35) {
+          const cp = clamp((p - 0.35) / 0.5);
+          ctx.beginPath(); ctx.moveTo(x + box * 0.2, y); ctx.lineTo(x + box * 0.44, y + box * 0.24); ctx.lineTo(x + box * 0.2 + box * 0.62 * cp, y - box * 0.28 * cp);
+          ctx.lineWidth = 2.6; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+        }
+        const tx = x + box + w * 0.045;
+        const size = fitFont(ctx, item, w * 0.72 - box, 700, h * 0.115);
+        ctx.font = font(s, size, 700); ctx.fillStyle = s.color; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+        ctx.fillText(item, tx, y);
+      });
+    },
+  },
+  {
+    id: "comparison-split", category: "infographic", name: "مقارنة قبل وبعد", nameEn: "Comparison Split", baseW: 250, baseH: 150, defaultDuration: 4,
+    defaults: D("قبل", "بعد", "#ffffff", "#f97316"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      const p = easeOut(clamp(t / 0.6));
+      ctx.globalAlpha = e;
+      const leftW = w * 0.47, rightW = w * 0.47, top = h * 0.08, cardH = h * 0.82;
+      ctx.save(); ctx.translate(-(1 - p) * leftW * 0.7, 0);
+      ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.strokeStyle = "rgba(255,255,255,0.25)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(w * 0.03, top, leftW, cardH, h * 0.12); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(255,255,255,0.7)"; ctx.font = font(s, h * 0.12, 700); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("—", w * 0.03 + leftW / 2, top + cardH * 0.24);
+      const leftSize = fitFont(ctx, s.text, leftW * 0.8, 800, h * 0.2);
+      ctx.font = font(s, leftSize, 800); ctx.fillStyle = s.color;
+      ctx.fillText(s.text, w * 0.03 + leftW / 2, top + cardH * 0.58);
+      ctx.restore();
+      ctx.save(); ctx.translate((1 - p) * rightW * 0.7, 0);
+      const rx = w * 0.5;
+      const g = ctx.createLinearGradient(rx, top, rx + rightW, top + cardH);
+      g.addColorStop(0, s.accent); g.addColorStop(1, s.color);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(rx, top, rightW, cardH, h * 0.12); ctx.fill();
+      ctx.fillStyle = "rgba(8,10,18,0.72)"; ctx.font = font(s, h * 0.12, 700); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("✓", rx + rightW / 2, top + cardH * 0.24);
+      const rightSize = fitFont(ctx, s.subText || "", rightW * 0.8, 800, h * 0.2);
+      ctx.font = font(s, rightSize, 800); ctx.fillStyle = "#0b1020";
+      ctx.fillText(s.subText, rx + rightW / 2, top + cardH * 0.58);
+      ctx.restore();
+      const vs = easeBack(clamp((t - 0.35) / 0.45));
+      ctx.save(); ctx.translate(w / 2, h / 2); ctx.scale(Math.max(0.001, vs), Math.max(0.001, vs));
+      ctx.fillStyle = s.accent; ctx.strokeStyle = "rgba(8,10,18,0.7)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, h * 0.14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#0b1020"; ctx.font = font(s, h * 0.11, 900); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("VS", 0, 1); ctx.restore();
+    },
+  },
+  {
+    id: "timeline-milestones", category: "infographic", name: "خط زمني", nameEn: "Timeline Milestones", baseW: 250, baseH: 120, defaultDuration: 4,
+    defaults: D("البداية,الرحلة,الهدف", "", "#ffffff", "#c084fc"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      const items = splitList(s.text, 4);
+      if (items.length === 0) return;
+      const dates = splitList(s.subText, 4);
+      ctx.globalAlpha = e;
+      ctx.fillStyle = "rgba(8,10,18,0.74)";
+      ctx.beginPath(); ctx.roundRect(w * 0.04, h * 0.08, w * 0.92, h * 0.84, h * 0.1); ctx.fill();
+      const y = h * 0.55, left = w * 0.13, right = w * 0.87;
+      const p = easeOut(clamp(t / 1));
+      ctx.strokeStyle = "rgba(255,255,255,0.2)"; ctx.lineWidth = 3; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+      ctx.strokeStyle = s.accent;
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + (right - left) * p, y); ctx.stroke();
+      items.forEach((item, i) => {
+        const ratio = items.length === 1 ? 0.5 : i / (items.length - 1);
+        const x = left + (right - left) * ratio;
+        const np = easeBack(clamp((t - 0.12 - i * 0.22) / 0.38));
+        ctx.save(); ctx.translate(x, y); ctx.scale(Math.max(0.001, np), Math.max(0.001, np));
+        ctx.fillStyle = i === items.length - 1 ? s.accent : s.color;
+        ctx.beginPath(); ctx.arc(0, 0, h * 0.075, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "rgba(8,10,18,0.85)"; ctx.beginPath(); ctx.arc(0, 0, h * 0.032, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+        if (dates[i]) {
+          ctx.globalAlpha = e * clamp(np);
+          ctx.font = font(s, h * 0.09, 700); ctx.fillStyle = s.accent; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(dates[i], x, y - h * 0.16);
+          ctx.globalAlpha = e;
+        }
+        const labelY = dates[i] ? y + h * 0.17 : y + h * 0.17;
+        const size = fitFont(ctx, item, Math.max(w * 0.2, (right - left) / Math.max(1, items.length) * 0.95), 700, h * 0.105);
+        ctx.globalAlpha = e * clamp(np);
+        ctx.font = font(s, size, 700); ctx.fillStyle = s.color; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(item, x, labelY);
+        ctx.globalAlpha = e;
+      });
+    },
+  },
+  {
+    id: "location-route", category: "infographic", name: "مسار وموقع", nameEn: "Location Route", baseW: 210, baseH: 190, defaultDuration: 4,
+    defaults: D("الوجهة", "المسار", "#ffffff", "#f43f5e"),
+    draw(ctx, s, t, d, w, h) {
+      const e = envelope(t, d, 0.45, 0.35);
+      if (e <= 0) return;
+      ctx.globalAlpha = e;
+      ctx.fillStyle = "rgba(8,10,18,0.78)";
+      ctx.beginPath(); ctx.roundRect(w * 0.06, h * 0.05, w * 0.88, h * 0.9, h * 0.08); ctx.fill();
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(w * 0.06, h * 0.05, w * 0.88, h * 0.9, h * 0.08); ctx.clip();
+      ctx.strokeStyle = "rgba(255,255,255,0.07)"; ctx.lineWidth = 1;
+      for (let i = 1; i < 6; i++) {
+        ctx.beginPath(); ctx.moveTo(w * 0.06 + ((w * 0.88) * i) / 6, h * 0.05); ctx.lineTo(w * 0.06 + ((w * 0.88) * i) / 6, h * 0.95); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(w * 0.06, h * 0.05 + ((h * 0.9) * i) / 6); ctx.lineTo(w * 0.94, h * 0.05 + ((h * 0.9) * i) / 6); ctx.stroke();
+      }
+      const sx = w * 0.22, sy = h * 0.78, ex = w * 0.7, ey = h * 0.38;
+      const p = easeOut(clamp(t / Math.max(0.9, d * 0.55)));
+      const cx = w * 0.26, cy = h * 0.38;
+      ctx.strokeStyle = s.accent; ctx.lineWidth = Math.max(3, h * 0.022); ctx.lineCap = "round";
+      ctx.setLineDash([h * 0.05, h * 0.035]); ctx.lineDashOffset = -t * 20;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx, cy, sx + (ex - sx) * p, sy + (ey - sy) * p); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(sx, sy, h * 0.025, 0, Math.PI * 2); ctx.fill();
+      const drop = easeBack(clamp((t - Math.min(1, d * 0.5)) / 0.4));
+      const pinY = ey - (1 - drop) * h * 0.22;
+      ctx.save(); ctx.translate(ex, pinY); ctx.scale(Math.max(0.001, drop + 0.001), Math.max(0.001, drop + 0.001));
+      ctx.fillStyle = s.accent;
+      ctx.beginPath(); ctx.moveTo(0, h * 0.02); ctx.bezierCurveTo(-w * 0.1, -h * 0.06, -w * 0.085, -h * 0.17, 0, -h * 0.17);
+      ctx.bezierCurveTo(w * 0.085, -h * 0.17, w * 0.1, -h * 0.06, 0, h * 0.02); ctx.fill();
+      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(0, -h * 0.095, h * 0.035, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.restore();
+      const label = s.text || "الموقع";
+      const size = fitFont(ctx, label, w * 0.74, 800, h * 0.095);
+      ctx.font = font(s, size, 800); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(8,10,18,0.82)";
+      const lw = Math.min(w * 0.82, ctx.measureText(label).width + 22);
+      ctx.beginPath(); ctx.roundRect(w / 2 - lw / 2, h * 0.8, lw, h * 0.12, h * 0.06); ctx.fill();
+      ctx.fillStyle = s.color; ctx.fillText(label, w / 2, h * 0.86);
     },
   },
 ];
