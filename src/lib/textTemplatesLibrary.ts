@@ -483,7 +483,30 @@ export function deleteCustomTemplate(templateId: string): void {
  * 35+ Production-Grade Curated Text Templates
  * Masterfully crafted across all key creative categories
  */
+const UPDATED_TEXT_TEMPLATES: TextTemplate[] = [
+  {id: "studio-arabic", name: "عنوان عربي احترافي", nameEn: "Arabic Studio", category: "modern", font: "Cairo", color: "#ffffff", animation: "slide-up"},
+  {id: "editorial-serif", name: "عنوان مجلة", nameEn: "Editorial Serif", category: "elegant", font: "Playfair Display", color: "#fde68a", animation: "zoom-fade"},
+  {id: "kinetic-arabic", name: "كلمات عربية حركية", nameEn: "Arabic Kinetic", category: "reels", font: "Tajawal", color: "#22d3ee", animation: "pop"},
+  {id: "documentary-title", name: "عنوان وثائقي", nameEn: "Documentary Title", category: "cinematic", font: "Amiri", color: "#ffffff", animation: "fade"},
+  {id: "bold-sport", name: "رياضة قوية", nameEn: "Bold Sport", category: "sports", font: "Bebas Neue", color: "#facc15", animation: "scale-up"},
+  {id: "minimal-report", name: "تقرير بسيط", nameEn: "Minimal Report", category: "news", font: "IBM Plex Sans Arabic", color: "#ffffff", animation: "slide-up"},
+  {id: "neon-caption", name: "كلمات نيون", nameEn: "Neon Caption", category: "neon", font: "Changa", color: "#a5f3fc", animation: "pop"},
+  {id: "elegant-signature", name: "توقيع أنيق", nameEn: "Elegant Signature", category: "elegant", font: "El Messiri", color: "#fda4af", animation: "fade"},
+].map((preset): TextTemplate => ({
+  id: preset.id, name: preset.name, nameEn: preset.nameEn, category: preset.category as TextTemplateCategory, version: 2,
+  typography: {fontFamily: preset.font, fontSize: 27, fontWeight: 700, textAlign: "center", lineHeight: 1.25},
+  fill: {color: preset.color}, stroke: {enabled: true, color: "#0f172a", width: 1},
+  shadow: {enabled: true, color: "rgba(0,0,0,0.6)", blur: 8, offsetX: 0, offsetY: 3},
+  background: {enabled: true, color: "rgba(15,23,42,0.8)", radius: 12, padding: 10},
+  layout: {position: "bottom", xPercent: 50, yPercent: 80, scale: 1, maxWidth: 85},
+  entrance: {animation: preset.animation, duration: 0.4, easing: "easeOut"},
+  exit: {animation: "fade", duration: 0.25},
+  wordAnimation: {enabled: true, animation: "rise", stagger: 0.08, duration: 0.22, syncToDuration: true, activeColor: preset.color, activeScale: 1.1},
+  sampleTextAr: preset.name, sampleTextEn: preset.nameEn,
+}));
+
 export const TEXT_TEMPLATES: TextTemplate[] = [
+  ...UPDATED_TEXT_TEMPLATES,
   // ===================== VIRAL & REELS =====================
   {
     id: "viral-pop",

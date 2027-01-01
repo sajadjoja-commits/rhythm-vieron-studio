@@ -43,3 +43,9 @@
 - [ ] Run complete regression tests and current security checks
 - [x] Confirm Cloud saving scope: project metadata/edits in Lovable Cloud, original media remains on device
 - [ ] Implement and verify owner-scoped metadata saving, offline retries, and original-file restoration
+
+## Requested editor library update
+- [x] Replace illustrative filter, VFX and transition references with photographic campaign imagery
+- [x] Keep add-media after the final clip and the playhead fixed as the track moves underneath
+- [x] Expand text styles and animation presets and ship the font files shown in the library
+- [ ] Verify card images, timeline movement and text/font selection in the running editor

@@ -1342,6 +1342,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
 
             <div
               data-no-scrub
+              data-testid="timeline-add-media"
               className="absolute h-full flex items-center"
               style={{
                 left: addButtonPlacement.left,

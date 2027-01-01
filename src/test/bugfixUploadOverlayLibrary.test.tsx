@@ -291,12 +291,12 @@ describe("filter promo art", () => {
     cleanup();
   });
 
-  it("gives every colour preset its own local promo image and toggles to a unified reference", async () => {
+  it("uses photographic references and toggles to a unified reference", async () => {
     const { container } = render(<FilterPanel open onClose={() => {}} currentTime={0} />);
     const images = Array.from(container.querySelectorAll("img"));
     expect(images.length).toBe(30);
     const uniqueSources = new Set(images.map((img) => img.getAttribute("src")));
-    expect(uniqueSources.size).toBe(30);
+    expect(uniqueSources.size).toBe(3);
 
     const toggle = screen.getByTitle(/Switch between custom promo photos/i);
     fireEvent.click(toggle);

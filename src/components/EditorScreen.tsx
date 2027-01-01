@@ -2952,7 +2952,7 @@ const EditorScreen = ({ onBack }: EditorScreenProps) => {
           >
             <div className="relative min-h-full" data-tracks-bg="true">
               {/* Unified playhead line — spans all tracks and dynamically stretches as new tracks are added */}
-              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-0.5 bg-primary z-40">
+              <div data-testid="timeline-playhead" className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-0.5 bg-primary z-40">
                 <div className="w-3 h-3 -ml-[5px] -mt-0.5 rounded-full bg-primary glow-primary-sm sticky top-0" />
               </div>
 

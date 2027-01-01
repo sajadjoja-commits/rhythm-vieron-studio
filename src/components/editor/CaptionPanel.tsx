@@ -1,3 +1,63 @@
+import "@fontsource/cairo/400.css";
+import "@fontsource/cairo/700.css";
+import "@fontsource/tajawal/400.css";
+import "@fontsource/tajawal/700.css";
+import "@fontsource/almarai/400.css";
+import "@fontsource/almarai/700.css";
+import "@fontsource/amiri/400.css";
+import "@fontsource/amiri/700.css";
+import "@fontsource/changa/400.css";
+import "@fontsource/changa/700.css";
+import "@fontsource/el-messiri/400.css";
+import "@fontsource/el-messiri/700.css";
+import "@fontsource/reem-kufi/400.css";
+import "@fontsource/reem-kufi/700.css";
+import "@fontsource/lalezar/400.css";
+import "@fontsource/aref-ruqaa/400.css";
+import "@fontsource/aref-ruqaa/700.css";
+import "@fontsource/rakkas/400.css";
+import "@fontsource/markazi-text/400.css";
+import "@fontsource/markazi-text/700.css";
+import "@fontsource/kufam/400.css";
+import "@fontsource/kufam/700.css";
+import "@fontsource/lemonada/400.css";
+import "@fontsource/lemonada/700.css";
+import "@fontsource/mada/400.css";
+import "@fontsource/mada/700.css";
+import "@fontsource/harmattan/400.css";
+import "@fontsource/harmattan/700.css";
+import "@fontsource/marhey/400.css";
+import "@fontsource/marhey/700.css";
+import "@fontsource/alexandria/400.css";
+import "@fontsource/alexandria/700.css";
+import "@fontsource/ibm-plex-sans-arabic/400.css";
+import "@fontsource/ibm-plex-sans-arabic/700.css";
+import "@fontsource/noto-sans-arabic/400.css";
+import "@fontsource/noto-sans-arabic/700.css";
+import "@fontsource/vibes/400.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/bebas-neue/400.css";
+import "@fontsource/archivo-black/400.css";
+import "@fontsource/space-grotesk/400.css";
+import "@fontsource/space-grotesk/700.css";
+import "@fontsource/montserrat/400.css";
+import "@fontsource/montserrat/700.css";
+import "@fontsource/oswald/400.css";
+import "@fontsource/oswald/700.css";
+import "@fontsource/outfit/400.css";
+import "@fontsource/outfit/700.css";
+import "@fontsource/playfair-display/400.css";
+import "@fontsource/playfair-display/700.css";
+import "@fontsource/fira-code/400.css";
+import "@fontsource/fira-code/700.css";
+import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/jetbrains-mono/700.css";
+import "@fontsource/sacramento/400.css";
+import "@fontsource/fredoka/400.css";
+import "@fontsource/fredoka/700.css";
+import "@fontsource/cinzel/400.css";
+import "@fontsource/cinzel/700.css";
 import { useState, useEffect, useRef } from "react";
 import { useMedia, Caption, CaptionAnimation, CaptionTemplate, CaptionStyle } from "@/context/MediaContext";
 import { X, Plus, Trash2, Type, Languages, Sparkles, Loader2, Palette, Eye, EyeOff, Check, Music, AlertTriangle, CheckCircle2, RotateCw, RefreshCw, Search, Layers, Sliders, Zap, BookOpen, Radio, Youtube, Instagram, MapPin, Quote, Star, Flame, Award, WrapText, FlipHorizontal, FlipVertical, Upload, FileText } from "lucide-react";
@@ -154,6 +214,10 @@ const ANIMATIONS: { id: CaptionAnimation; label: string; labelEn: string }[] = [
 ];
 
 const MOTION_PRESET_TEMPLATES = [
+{id: "m-studio-rise", nameAr: "عنوان استوديو", nameEn: "Studio Rise", animation: "slide-up" as CaptionAnimation, font: "Cairo", size: 26, color: "#ffffff", bg: "rgba(15,23,42,0.85)", bgRadius: 12, strokeColor: "#0f172a", strokeWidth: 0, shadowColor: "rgba(0,0,0,0.5)", shadowBlur: 8, badgeIcon: "sparkles", sampleAr: "عنوان استوديو", sampleEn: "STUDIO RISE"},
+{id: "m-editorial-zoom", nameAr: "تكبير تحريري", nameEn: "Editorial Zoom", animation: "zoom-fade" as CaptionAnimation, font: "Playfair Display", size: 26, color: "#fde68a", bg: "rgba(15,23,42,0.85)", bgRadius: 12, strokeColor: "#0f172a", strokeWidth: 0, shadowColor: "rgba(0,0,0,0.5)", shadowBlur: 8, badgeIcon: "sparkles", sampleAr: "تكبير تحريري", sampleEn: "EDITORIAL ZOOM"},
+{id: "m-kinetic-pop", nameAr: "بوب حركي", nameEn: "Kinetic Pop", animation: "pop" as CaptionAnimation, font: "Tajawal", size: 26, color: "#22d3ee", bg: "rgba(15,23,42,0.85)", bgRadius: 12, strokeColor: "#0f172a", strokeWidth: 0, shadowColor: "rgba(0,0,0,0.5)", shadowBlur: 8, badgeIcon: "sparkles", sampleAr: "بوب حركي", sampleEn: "KINETIC POP"},
+{id: "m-signature-reveal", nameAr: "توقيع أنيق", nameEn: "Signature Reveal", animation: "fade" as CaptionAnimation, font: "Amiri", size: 26, color: "#fda4af", bg: "rgba(15,23,42,0.85)", bgRadius: 12, strokeColor: "#0f172a", strokeWidth: 0, shadowColor: "rgba(0,0,0,0.5)", shadowBlur: 8, badgeIcon: "sparkles", sampleAr: "توقيع أنيق", sampleEn: "SIGNATURE REVEAL"},
   {
     id: "m-cyber-pulse",
     nameAr: "سايبر توهج نيون ⚡",
@@ -295,6 +359,7 @@ const TEMPLATE_CATEGORIES = [
   { id: "reels", labelAr: "ريلز 📱", labelEn: "Reels 📱" },
   { id: "minimal", labelAr: "مينيمال ✨", labelEn: "Minimal ✨" },
   { id: "cinematic", labelAr: "سينمائي 🎬", labelEn: "Cinematic 🎬" },
+  { id: "elegant", labelAr: "أنيق", labelEn: "Elegant" },
   { id: "music", labelAr: "موسيقى 🎵", labelEn: "Music 🎵" },
   { id: "gaming", labelAr: "ألعاب 🎮", labelEn: "Gaming 🎮" },
   { id: "meme", labelAr: "ميمز 😂", labelEn: "Meme 😂" },
@@ -378,6 +443,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
   const [extractMsg, setExtractMsg] = useState("");
   const [extractError, setExtractError] = useState<string | null>(null);
   const [captionQuality, setCaptionQuality] = useState<CaptionQualityId>(() => readCaptionQuality());
+  const [fontSearch, setFontSearch] = useState("");
   const [tab, setTab] = useState<"templates" | "motion" | "stickers" | "style" | "list">("templates");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [stickerCategory, setStickerCategory] = useState("all");
@@ -1592,8 +1658,9 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
             <div className="space-y-4">
               <div>
                 <label className="text-[10px] text-muted-foreground block mb-2 font-medium">{en ? "Fonts Library" : "مكتبة الخطوط"}</label>
+                <input aria-label={en ? "Search fonts" : "بحث في الخطوط"} value={fontSearch} onChange={(e) => setFontSearch(e.target.value)} placeholder={en ? "Search fonts…" : "بحث في الخطوط…"} className="w-full rounded-lg bg-secondary border border-border px-3 py-2 text-xs mb-2" />
                 <div className="flex gap-2 overflow-x-auto no-scrollbar py-1.5 px-0.5" style={{ scrollSnapType: "x mandatory" }}>
-                  {FONTS.map((f) => {
+                  {FONTS.filter((f) => f.toLowerCase().includes(fontSearch.toLowerCase().trim())).map((f) => {
                     const isSelected = captionStyle.font === f;
                     return (
                       <button
@@ -1609,7 +1676,7 @@ const CaptionPanel = ({ open, onClose, currentTime }: Props) => {
                         }`}
                         style={{ scrollSnapAlign: "start" }}
                       >
-                        <span style={{ fontFamily: f }} className="text-sm font-bold text-foreground">Aa</span>
+                        <span style={{ fontFamily: f }} className="text-sm font-bold text-foreground">{en ? "Aa Vireon" : "أبجد هوّز"}</span>
                         <span className="text-[9px] text-muted-foreground mt-1 select-none truncate max-w-full font-sans leading-none">{f}</span>
                       </button>
                     );

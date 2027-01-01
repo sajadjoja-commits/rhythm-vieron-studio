@@ -12,44 +12,7 @@ import { LOCAL_FILTER_PROMO_IMAGE, localDemoScene, type DemoSceneVariant } from 
 
 interface Props { open: boolean; onClose: () => void; currentTime: number; }
 
-// Built-in rich SVG data URI fallback portrait/scene with skin tones, sunset sky, neon city lights, and foliage
-// Guarantees instant zero-network rendering if offline or if an external image is slow
-const FALLBACK_PROMO_SCENE_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
-    <defs>
-      <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#0ea5e9"/>
-        <stop offset="45%" stop-color="#6366f1"/>
-        <stop offset="78%" stop-color="#f97316"/>
-        <stop offset="100%" stop-color="#fbbf24"/>
-      </linearGradient>
-      <radialGradient id="sun" cx="0.72" cy="0.28" r="0.32">
-        <stop offset="0%" stop-color="#fff7ed"/>
-        <stop offset="50%" stop-color="#fb923c" stop-opacity="0.85"/>
-        <stop offset="100%" stop-color="#f97316" stop-opacity="0"/>
-      </radialGradient>
-      <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#f7c6a3"/>
-        <stop offset="100%" stop-color="#d9916b"/>
-      </linearGradient>
-      <linearGradient id="jacket" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#e11d48"/>
-        <stop offset="50%" stop-color="#7c3aed"/>
-        <stop offset="100%" stop-color="#0284c7"/>
-      </linearGradient>
-    </defs>
-    <rect width="240" height="240" fill="url(#sky)"/>
-    <circle cx="172" cy="68" r="65" fill="url(#sun)"/>
-    <path d="M0 175 L65 125 L130 168 L188 118 L240 155 L240 240 L0 240 Z" fill="#0f172a" opacity="0.45"/>
-    <path d="M0 192 Q60 165 120 188 T240 180 L240 240 L0 240 Z" fill="#10b981" opacity="0.55"/>
-    <path d="M48 240 C52 178 90 164 120 164 C150 164 188 178 192 240 Z" fill="url(#jacket)"/>
-    <rect x="106" y="132" width="28" height="38" rx="12" fill="url(#skin)"/>
-    <ellipse cx="120" cy="104" rx="36" ry="44" fill="url(#skin)"/>
-    <path d="M82 98 C82 62 158 62 158 98 C154 78 136 72 120 72 C104 72 86 78 82 98 Z" fill="#1e1b4b"/>
-    <circle cx="42" cy="52" r="10" fill="#22d3ee" opacity="0.8"/>
-    <circle cx="198" cy="135" r="12" fill="#f43f5e" opacity="0.75"/>
-  </svg>`
-)}`;
+const FALLBACK_PROMO_SCENE_SVG = LOCAL_FILTER_PROMO_IMAGE;
 
 // Single unified high-contrast studio portrait image that reflects the exact color grading of every filter
 const UNIFIED_PROMO_IMAGE = LOCAL_FILTER_PROMO_IMAGE;

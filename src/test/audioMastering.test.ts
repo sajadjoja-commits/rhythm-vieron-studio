@@ -296,24 +296,16 @@ describe("Shared mix plan (auto gain, speech-only ducking, fades)", () => {
 });
 
 describe("Timeline add-media (+) button placement", () => {
-  it("sits opposite (left of) the playhead with a farther gap", () => {
-    const placement = placeAddButtonOppositePlayhead({ playheadPx: 400, totalPx: 2000 });
-    expect(placement.side).toBe("left");
-    expect(placement.left).toBe(400 - 74 - 44);
-    expect(placement.gapToPlayhead).toBe(74);
+  it("sits after the final clip opposite the timeline start", () => {
+    expect(placeAddButtonOppositePlayhead({ playheadPx: 400, totalPx: 2000 })).toEqual({left: 2014, side: "right", gapToPlayhead: 1614});
   });
-
-  it("flips to the right with the same wider gap near the timeline start", () => {
-    const placement = placeAddButtonOppositePlayhead({ playheadPx: 10, totalPx: 2000 });
-    expect(placement.side).toBe("right");
-    expect(placement.left).toBe(10 + 74);
-    expect(placement.gapToPlayhead).toBeGreaterThanOrEqual(74);
+  it("does not follow the playhead while scrubbing", () => {
+    const first = placeAddButtonOppositePlayhead({ playheadPx: 0, totalPx: 2000 });
+    const last = placeAddButtonOppositePlayhead({ playheadPx: 2000, totalPx: 2000 });
+    expect(first.left).toBe(last.left);
+    expect(last.left).toBeGreaterThan(2000);
   });
-
-  it("clamps inside the timeline bounds and preserves gap far from cursor", () => {
-    const placement = placeAddButtonOppositePlayhead({ playheadPx: 1990, totalPx: 2000 });
-    expect(placement.side).toBe("left");
-    expect(placement.gapToPlayhead).toBeGreaterThanOrEqual(50);
-    expect(placement.left).toBeGreaterThanOrEqual(0);
+  it("remains beyond the last clip even for an empty timeline", () => {
+    expect(placeAddButtonOppositePlayhead({ playheadPx: 0, totalPx: 0 }).left).toBe(14);
   });
 });
