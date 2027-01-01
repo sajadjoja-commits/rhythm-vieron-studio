@@ -255,7 +255,11 @@ describe("Task 5 local chat history persistence", () => {
     session = appendAgentChatMessage(session, createAgentChatMessage("user", "سوي لي مونتاج"));
     session = appendAgentChatMessage(
       session,
-      createAgentChatMessage("assistant", "تم التطبيق", { status: "applied" })
+      createAgentChatMessage("assistant", "تم التطبيق", {
+        status: "applied",
+        planSource: "deterministic",
+        planFallbackReason: "invalid_llm_plan:truncated_json",
+      })
     );
     session = {
       ...session,
@@ -267,6 +271,8 @@ describe("Task 5 local chat history persistence", () => {
     const loaded = loadAgentChatSession(storage);
     expect(loaded.messages).toHaveLength(2);
     expect(loaded.messages[1].status).toBe("applied");
+    expect(loaded.messages[1].planSource).toBe("deterministic");
+    expect(loaded.messages[1].planFallbackReason).toBe("invalid_llm_plan:truncated_json");
     expect(loaded.context.lastPrompt).toBe("سوي لي مونتاج");
     expect(loaded.context.overrides?.targetDuration).toBe(15);
 

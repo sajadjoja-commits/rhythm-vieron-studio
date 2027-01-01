@@ -165,6 +165,7 @@ describe("agent planning", () => {
     expect(brief.titleText).toBe("رحلتي الي الجبال");
 
     expect(parseBrief("سوي سلو موشن للقطات").speedMode).toBe("slow");
+    expect(parseBrief("سوي سلو موشن للقطات").speedTargetScope).toBe("all");
     expect(parseBrief("سرّع المقاطع").speedMode).toBe("fast");
     expect(parseBrief("speed ramp on the cut").speedMode).toBe("ramp");
     expect(parseBrief("فلتر دافي على الفيديو").filterIntent).toBe("warm");
@@ -173,7 +174,7 @@ describe("agent planning", () => {
   it("plans real steps for every parsed request and reports denoise honestly", () => {
     const plan = planAgent(
       library,
-      "ريلز سينمائي مع فلتر ابيض واسود وانتقالات ديسولف وسلو موشن وعنوان: رحلتي"
+      "ريلز سينمائي مع فلتر ابيض واسود وانتقالات ديسولف وسلو موشن على كل اللقطات وعنوان: رحلتي"
     );
     expect(plan.steps.find((s) => s.id === "filter")?.enabled).toBe(true);
     expect(plan.filterType).toBe("grayscale");

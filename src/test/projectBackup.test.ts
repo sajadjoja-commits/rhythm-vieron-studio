@@ -105,6 +105,6 @@ describe(".vieron project backup", () => {
     const name = backupFilename('My / "Project": 2026', Date.UTC(2026, 0, 2));
     expect(name.endsWith(VIERON_BACKUP_EXTENSION)).toBe(true);
     expect(name).toContain("2026-01-02");
-    expect(name).not.toMatch(/[\/:*"?]/);
+    expect(["/", ":", "*", "?", '"'].some((ch) => name.includes(ch))).toBe(false);
   });
 });

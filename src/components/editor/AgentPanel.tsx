@@ -25,9 +25,12 @@ import { detectSilenceSegments } from "@/lib/videoUtils";
 import { captionService } from "@/services/caption/CaptionService";
 import { BUILTIN_TRACKS } from "@/lib/builtinMusic";
 import DraggableLibrarySheet from "./DraggableLibrarySheet";
+import LocalLlmModelPanel from "@/components/ai/LocalLlmModelPanel";
 import { applyPlanOverrides, summarizeMedia } from "@/services/agent/plan";
 import { runDirector, type DirectorRunResult } from "@/services/agent/executor";
-import { analyzeDirectorVideo, describeFaceStatus, describeUnderstanding, describeVisionModelStatus } from "@/services/agent/videoUnderstanding";
+import { localLlmProvider } from "@/services/agent/llmProvider";
+import { describeLlmPlanFallbackReason, resolveLocalLlmPlan } from "@/services/agent/llmPlanner";
+import { analyzeDirectorVideo, describeCoverage, describeFaceStatus, describeUnderstanding, describeVisionModelStatus } from "@/services/agent/videoUnderstanding";
 import type { AgentAspect, AgentPlanOverrides, AgentProgress, AgentStepId, AgentStepStatus } from "@/services/agent/types";
 import {
   appendAgentChatMessage,
@@ -115,6 +118,8 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
   const [session, setSession] = useState<AgentChatSession>(() => loadAgentChatSession());
   const [disabledSteps, setDisabledSteps] = useState<AgentStepId[]>([]);
   const [showDecisions, setShowDecisions] = useState(true);
+  const [planning, setPlanning] = useState(false);
+  const [planningMessage, setPlanningMessage] = useState("");
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -197,6 +202,8 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
             color: track.color,
             kind: "music",
             bpm: track.bpm,
+            ...(output.music.fadeIn ? { fadeIn: output.music.fadeIn } : {}),
+            ...(output.music.fadeOut ? { fadeOut: output.music.fadeOut } : {}),
           };
           setAudioTracks([...baseAudio, musicTrack]);
         } else {
@@ -266,15 +273,15 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
       return;
     }
 
-    let thread = appendAgentChatMessage(
+    const thread = appendAgentChatMessage(
       session,
       createAgentChatMessage("user", userText)
     );
     setSession(thread);
 
-    const activeTurn = resolveAgentTurn(scopedMedia, userText, session.context);
+    const earlyTurn = resolveAgentTurn(scopedMedia, userText, session.context);
 
-    if (activeTurn.intent === "help") {
+    if (earlyTurn.intent === "help") {
       appendAndSave(thread, createAgentChatMessage("assistant", buildHelpAnswer(lang), { status: "info" }));
       setPrompt("");
       setError(null);
@@ -290,7 +297,7 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
     setProgress({});
 
     try {
-      if (activeTurn.intent === "analyze") {
+      if (earlyTurn.intent === "analyze") {
         setProgress({
           analyze: {
             step: "analyze",
@@ -332,13 +339,43 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
         return;
       }
 
+      // Local LLM-assisted structured planning (falls back to deterministic
+      // parser when the on-device model is not installed/ready or fails).
+      setPlanning(true);
+      setPlanningMessage(
+        T("النموذج المحلي المحلي يخطط طلبك… (بدون إنترنت)", "Local on-device model is planning… (offline)")
+      );
+      let plannedTurn: Awaited<ReturnType<typeof resolveLocalLlmPlan>>;
+      try {
+        plannedTurn = await resolveLocalLlmPlan(
+          {
+            media: scopedMedia,
+            userText,
+            context: session.context,
+            understanding: result?.output.understanding,
+            history: thread.messages,
+            signal: controller.signal,
+          },
+          { provider: localLlmProvider }
+        );
+      } finally {
+        setPlanning(false);
+        setPlanningMessage("");
+      }
+      if (controller.signal.aborted) {
+        throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+      }
+      if (plannedTurn.intent === "analyze" || plannedTurn.intent === "help") {
+        throw new Error("Unexpected planner intent");
+      }
+
       const runOverrides: AgentPlanOverrides = {
-        ...activeTurn.overrides,
+        ...plannedTurn.overrides,
         ...(disabledSteps.length > 0 ? { disabledStepIds: disabledSteps } : {}),
       };
 
       const run = await runDirector({
-        prompt: activeTurn.effectivePrompt,
+        prompt: plannedTurn.effectivePrompt,
         media: scopedMedia,
         clips,
         captions,
@@ -377,11 +414,11 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
       toast.success(T("المخرج خلّص الفيديو — تقدر ترجع بخطوة وحدة", "The director finished — one undo reverts it"));
 
       const appliedOverrides: AgentPlanOverrides = {
-        ...(activeTurn.intent === "followup" ? activeTurn.overrides : {}),
+        ...(plannedTurn.intent === "followup" ? plannedTurn.overrides : {}),
         ...overridesFromDisabledSteps(disabledSteps),
       };
       const nextContext: AgentChatContext = {
-        lastPrompt: activeTurn.effectivePrompt,
+        lastPrompt: plannedTurn.effectivePrompt,
         lastUserPrompt: userText,
         overrides: appliedOverrides,
         attachedMediaIds: session.context.attachedMediaIds,
@@ -391,6 +428,11 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
         thread,
         createAgentChatMessage("assistant", outcomeText, {
           status: "applied",
+          planSource: plannedTurn.source,
+          explanation: plannedTurn.explanation,
+          ...(plannedTurn.fallbackReason
+            ? { planFallbackReason: plannedTurn.fallbackReason }
+            : {}),
           planSummary: run.plan.steps
             .filter((s) => s.enabled)
             .map((s) => (lang === "ar" ? s.titleAr : s.titleEn))
@@ -447,6 +489,8 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
   const understandingLine = describeUnderstanding(resultUnderstanding, lang);
   const faceLine = describeFaceStatus(resultUnderstanding, lang);
   const visionLine = describeVisionModelStatus(resultUnderstanding, lang);
+  const coverageLine = describeCoverage(resultUnderstanding, lang);
+  const sceneObservations = (resultUnderstanding?.scenes ?? []).slice(0, 4);
   const warnings = [
     ...(plan?.warnings ?? []),
     ...(result?.output.warnings ?? []),
@@ -480,6 +524,9 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
           )}
         </p>
       </div>
+
+      {/* Local chat model manager (consent, verified on-device install) */}
+      <LocalLlmModelPanel />
 
       {/* Local chat history */}
       {session.messages.length > 0 && (
@@ -517,6 +564,29 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
                 }`}
               >
                 {message.text}
+                {message.planSource && (
+                  <span
+                    data-testid={`agent-chat-plan-source-${message.planSource}`}
+                    className="block mt-1 text-[8px] font-semibold text-primary/90"
+                  >
+                    {message.planSource === "local-llm"
+                      ? T("خططها النموذج المحلي على الجهاز", "Planned by the on-device local model")
+                      : T("خططها المحلل الحتمي المحلي", "Planned by the local deterministic parser")}
+                  </span>
+                )}
+                {message.explanation && (
+                  <span className="block mt-0.5 text-[8.5px] text-muted-foreground">
+                    {message.explanation}
+                  </span>
+                )}
+                {message.planFallbackReason && (
+                  <span
+                    data-testid="agent-chat-plan-fallback"
+                    className="block mt-0.5 text-[8.5px] text-amber-400/90"
+                  >
+                    {describeLlmPlanFallbackReason(message.planFallbackReason, lang)}
+                  </span>
+                )}
                 {message.planSummary && (
                   <span className="block mt-1 text-[8.5px] text-muted-foreground">
                     {T("الخطوات المنفذة: ", "Steps run: ")}
@@ -842,6 +912,40 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
               {faceLine && (
                 <p className="text-[9.5px] text-muted-foreground leading-snug">{faceLine}</p>
               )}
+              {coverageLine && (
+                <p
+                  data-testid="agent-understanding-coverage"
+                  className="text-[9.5px] text-muted-foreground leading-snug"
+                >
+                  {coverageLine}
+                </p>
+              )}
+              {sceneObservations.length > 0 && (
+                <ul
+                  data-testid="agent-understanding-scenes"
+                  className="space-y-0.5 pt-0.5"
+                >
+                  {sceneObservations.map((scene, index) => (
+                    <li
+                      key={`${scene.start}-${scene.end}-${index}`}
+                      className="text-[9px] text-muted-foreground/90 flex justify-between gap-2"
+                    >
+                      <span>
+                        {T(
+                          `مشهد ${index + 1}: ${scene.start.toFixed(1)}–${scene.end.toFixed(1)} ث`,
+                          `Scene ${index + 1}: ${scene.start.toFixed(1)}–${scene.end.toFixed(1)}s`
+                        )}
+                      </span>
+                      <span>
+                        {T(
+                          `حركة ${Math.round(scene.avgMotion * 100)}% · جودة ${Math.round(scene.qualityScore * 100)}%`,
+                          `motion ${Math.round(scene.avgMotion * 100)}% · quality ${Math.round(scene.qualityScore * 100)}%`
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           ) : (
             <p className="text-[9.5px] text-amber-400/90 leading-snug">
@@ -857,6 +961,16 @@ export default function AgentPanel({ open, onClose, onApplyAspect, onOpenExport 
             </p>
           )}
         </div>
+      )}
+
+      {planning && (
+        <p
+          data-testid="agent-llm-planning"
+          className="text-[9.5px] text-primary bg-primary/10 border border-primary/30 rounded-xl p-2.5 flex items-center gap-1.5"
+        >
+          <Loader2 className="w-3 h-3 animate-spin" />
+          {planningMessage}
+        </p>
       )}
 
       {error && (

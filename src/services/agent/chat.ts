@@ -9,7 +9,7 @@
 
 import type { MediaItem } from "@/context/MediaContext";
 import { parseBrief, parseFollowUpEdits } from "./brief";
-import { applyPlanOverrides, planAgent, summarizeMedia } from "./plan";
+import { applyPlanOverrides, findMusicTrack, planAgent, summarizeMedia } from "./plan";
 import { hasArabic, normalizeArabic } from "./text";
 import type {
   AgentBrief,
@@ -20,6 +20,7 @@ import type {
   DirectorUnderstanding,
 } from "./types";
 import {
+  describeCoverage,
   describeFaceStatus,
   describeUnderstanding,
   describeVisionModelStatus,
@@ -38,6 +39,12 @@ export interface AgentChatMessage {
   at: number;
   status?: "info" | "applied" | "undone" | "error";
   planSummary?: string;
+  /** Which planner actually produced the plan for this reply. */
+  planSource?: "local-llm" | "deterministic";
+  /** Optional planner explanation (validated, model or deterministic). */
+  explanation?: string;
+  /** Why the deterministic parser was used instead of the local LLM. */
+  planFallbackReason?: string;
 }
 
 export interface AgentChatContext {
@@ -89,6 +96,15 @@ export function normalizeAgentChatSession(value: unknown): AgentChatSession {
           at: Number.isFinite(m.at) ? m.at : 0,
           ...(m.status ? { status: m.status } : {}),
           ...(typeof m.planSummary === "string" ? { planSummary: m.planSummary.slice(0, 500) } : {}),
+          ...(m.planSource === "local-llm" || m.planSource === "deterministic"
+            ? { planSource: m.planSource }
+            : {}),
+          ...(typeof m.explanation === "string" && m.explanation.trim()
+            ? { explanation: m.explanation.slice(0, 600) }
+            : {}),
+          ...(typeof m.planFallbackReason === "string" && m.planFallbackReason.trim()
+            ? { planFallbackReason: m.planFallbackReason.slice(0, 300) }
+            : {}),
         }))
         .slice(-MAX_CHAT_MESSAGES)
     : [];
@@ -154,7 +170,9 @@ export function clearAgentChatSession(storage?: Pick<Storage, "removeItem">): vo
 export function createAgentChatMessage(
   role: AgentChatMessage["role"],
   text: string,
-  extra: Partial<Pick<AgentChatMessage, "status" | "planSummary">> = {}
+  extra: Partial<
+    Pick<AgentChatMessage, "status" | "planSummary" | "planSource" | "explanation" | "planFallbackReason">
+  > = {}
 ): AgentChatMessage {
   return {
     id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
@@ -408,10 +426,28 @@ export function explainPlanDecisions(plan: AgentPlan, language: AgentLanguage): 
   }
   const musicStep = plan.steps.find((s) => s.id === "music");
   if (musicStep?.enabled && plan.musicTrackId) {
+    const track = findMusicTrack(plan);
+    const reason = ar ? plan.musicReason : plan.musicReasonEn;
+    const title = track ? (ar ? track.title : track.titleEn) : plan.musicTrackId;
     out.push(
       ar
-        ? `أضفت موسيقى «${plan.musicTrackId}» من المكتبة المرفقة محليًا.`
-        : `Added bundled local track “${plan.musicTrackId}”.`
+        ? `أضيف موسيقى «${title}» من المكتبة المرفقة محليًا${reason ? ` — ${reason}` : "."}${plan.musicDuckDuringSpeech ? " وسأخفضها أثناء الكلام (ducking)." : ""}`
+        : `Adds local bundled track “${title}”${reason ? ` — ${reason}` : "."}${plan.musicDuckDuringSpeech ? " Ducking under speech is on." : ""}`
+    );
+  }
+  if (plan.speedMode !== "none" && plan.speedTargetScope) {
+    const targetAr =
+      plan.speedTargetScope === "all"
+        ? "كل اللقطات"
+        : plan.speedTargetScope === "first" || (plan.speedTargetScope === "indexes" && plan.speedTargetIndexes?.[0] === 0)
+          ? "اللقطة الأولى"
+          : plan.speedTargetScope === "last"
+            ? "اللقطة الأخيرة"
+            : `اللقطة ${(plan.speedTargetIndexes?.[0] ?? 0) + 1}`;
+    out.push(
+      ar
+        ? `سأغيّر سرعة التشغيل (${plan.speedMode === "slow" ? "إبطاء" : plan.speedMode === "fast" ? "تسريع" : "منحنى"}) على ${targetAr} فقط.`
+        : `Playback speed (${plan.speedMode}) applies only to ${plan.speedTargetScope === "all" ? "all clips" : plan.speedTargetScope === "last" ? "the last clip" : `clip ${(plan.speedTargetIndexes?.[0] ?? 0) + 1}`}.`
     );
   }
   if (plan.steps.find((s) => s.id === "captions")?.enabled) {
@@ -477,6 +513,26 @@ export function buildFootageAnswer(
   if (faces) parts.push(faces);
   const vision = describeVisionModelStatus(understanding, language);
   if (vision) parts.push(vision);
+  const coverage = describeCoverage(understanding, language);
+  if (coverage) parts.push(coverage);
+  const scenes = (understanding.scenes ?? []).slice(0, 4);
+  if (scenes.length > 0) {
+    parts.push(
+      ar
+        ? `المشاهد المقاسة: ${scenes
+            .map(
+              (s, i) =>
+                `${i + 1}) ${s.start.toFixed(1)}–${s.end.toFixed(1)} ث حركة ${Math.round(s.avgMotion * 100)}% جودة ${Math.round(s.qualityScore * 100)}%`
+            )
+            .join("، ")}`
+        : `Measured scenes: ${scenes
+            .map(
+              (s, i) =>
+                `${i + 1}) ${s.start.toFixed(1)}–${s.end.toFixed(1)}s motion ${Math.round(s.avgMotion * 100)}% quality ${Math.round(s.qualityScore * 100)}%`
+            )
+            .join(", ")}`
+    );
+  }
   const suggestions = suggestFromUnderstanding(understanding)
     .slice(0, 3)
     .map((s) => (ar ? s.ar : s.en));

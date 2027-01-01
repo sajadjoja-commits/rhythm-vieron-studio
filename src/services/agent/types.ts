@@ -99,6 +99,53 @@ export interface AgentSceneObservation {
   qualityScore: number;
 }
 
+/** One documented sampling gap in the understanding coverage report. */
+export interface AgentCoverageGap {
+  sourceIndex?: number;
+  start: number;
+  end: number;
+  durationSec: number;
+}
+
+/** Full-duration temporal coverage of the adaptive sample plan. */
+export interface AgentUnderstandingCoverage {
+  requestedDurationSec: number;
+  sampledSpanSec: number;
+  /** Fraction of the requested duration between the first and last sample. */
+  coverageRatio: number;
+  sampleCount: number;
+  targetCount: number;
+  analyzedTargets: number;
+  /** Intervals between consecutive samples longer than the gap threshold. */
+  gaps: AgentCoverageGap[];
+  totalGapCount: number;
+  /** Largest gap between consecutive samples, in seconds. */
+  maxGapSec: number;
+  sampling: "adaptive";
+}
+
+/** Where each measurement came from and how to reproduce/invalidate it. */
+export interface AgentUnderstandingProvenance {
+  method: "local-frame-sampling";
+  modelVersion: string;
+  analyzedAt: number;
+  fromCache: boolean;
+  cacheKey?: string;
+  faceDetector?: "mediapipe-face" | "unavailable" | "not_run";
+  visionModel?: "local-vision" | "unavailable" | "not_run";
+  audioStatus?: "analyzed" | "not_run" | "unavailable" | "too_large";
+  speechStatus?: "transcribed" | "not_run";
+}
+
+/** Measured local audio activity (no speech recognition claimed here). */
+export interface AgentAudioActivity {
+  status: "analyzed" | "not_run" | "unavailable" | "too_large";
+  durationSec?: number;
+  silenceRatio?: number;
+  silenceSegments?: number;
+  reason?: string;
+}
+
 /** What the director really learned from the footage before planning tools. */
 export interface DirectorUnderstanding {
   analyzed: boolean;
@@ -129,6 +176,12 @@ export interface DirectorUnderstanding {
   /** Honest status of the optional local vision model. */
   visionModelStatus?: "neural" | "unavailable" | "not_run";
   visionModelId?: string;
+  /** Full-duration temporal coverage and documented sampling gaps. */
+  coverage?: AgentUnderstandingCoverage;
+  /** Provenance of the measurements and cache state. */
+  provenance?: AgentUnderstandingProvenance;
+  /** Measured local audio activity (silence/energy), when audio was decodable. */
+  audio?: AgentAudioActivity;
   /** Honest reason when analysis could not run; never a fabricated score. */
   reason?: "no_video" | "no_frames" | "worker_unavailable" | "cancelled" | "failed";
 }
@@ -174,6 +227,9 @@ export interface AgentBrief {
   transitionType: AgentTransitionType;
   /** `none`, `slow`, `fast` or a full `ramp`. */
   speedMode: AgentSpeedMode;
+  /** Explicit user-selected target for a speed change (never defaulted to all). */
+  speedTargetScope?: AgentSpeedTargetScope;
+  speedTargetIndexes?: number[];
   /** True when an on-screen title / hook text was requested. */
   wantTitle: boolean;
   /** Literal text intended for motion graphics (quoted or "نص الموشن:" / "motion text:"). */
@@ -189,6 +245,8 @@ export interface AgentBrief {
   topicKeywords: string[];
   /** Human-readable list of things the user explicitly excluded. */
   negations: string[];
+  /** Machine-readable steps the user explicitly excluded ("without music"…). */
+  negatedSteps?: AgentStepId[];
 }
 
 export type AgentTransitionType =
@@ -202,6 +260,9 @@ export type AgentTransitionType =
   | "whip-pan";
 
 export type AgentSpeedMode = "none" | "slow" | "fast" | "ramp";
+
+/** Which clips an explicit speed change is allowed to touch. */
+export type AgentSpeedTargetScope = "all" | "first" | "last" | "indexes";
 
 export type AgentFilterIntent =
   | "auto"
@@ -261,6 +322,8 @@ export interface AgentPlanOverrides {
   broll?: boolean;
   silence?: boolean;
   speedMode?: AgentSpeedMode;
+  speedTargetScope?: AgentSpeedTargetScope;
+  speedTargetIndexes?: number[];
   transition?: boolean;
   transitionType?: AgentTransitionType;
   motion?: boolean;
@@ -292,6 +355,14 @@ export interface AgentPlan {
   filterType?: import("@/context/MediaContext").FilterType;
   transitionType?: AgentTransitionType;
   speedMode: AgentSpeedMode;
+  /** Only set when the user explicitly selected which clip(s) to speed/slow. */
+  speedTargetScope?: AgentSpeedTargetScope;
+  speedTargetIndexes?: number[];
+  /** Human-readable explanation of why the music track was chosen. */
+  musicReason?: string;
+  musicReasonEn?: string;
+  /** True when the chosen bed should be ducked under speech. */
+  musicDuckDuringSpeech?: boolean;
   titleText?: string;
   aspect: AgentAspectChoice;
   targetDuration: number;
@@ -350,6 +421,14 @@ export interface AgentMusicResult {
   duration: number;
   start: number;
   volume: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  duckDuringSpeech?: boolean;
+  /** Why this track was selected (metadata-based, no invention). */
+  reason?: string;
+  reasonEn?: string;
+  /** Original bundled track length, for duration-mismatch reporting. */
+  sourceDuration?: number;
 }
 
 /** Everything the runner computed. Nothing is applied until the panel commits. */

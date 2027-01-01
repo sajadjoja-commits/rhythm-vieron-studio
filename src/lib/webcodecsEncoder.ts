@@ -467,11 +467,7 @@ export async function exportWithWebCodecs(options: WebCodecsExportOptions): Prom
     videoEncoder.close();
 
     // Make sure the parallel audio pass completed without errors before finalizing.
-    try {
-      await audioTask;
-    } catch (err) {
-      throw err;
-    }
+    await audioTask;
     if (opfsWriteError) {
       throw opfsWriteError;
     }

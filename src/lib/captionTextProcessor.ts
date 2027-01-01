@@ -284,7 +284,7 @@ export function processWordTimestamps(
       end: round2(w.end),
     }));
 
-    let segStart = first.start;
+    const segStart = first.start;
     let segEnd = Math.max(last.end, segStart + 0.3);
 
     // Keep captions from overlapping the next one; bridge tiny gaps so the

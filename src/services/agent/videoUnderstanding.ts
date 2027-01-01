@@ -16,16 +16,21 @@ import { computeSampleDimensions } from "@/lib/frameSizing";
 import { LOCAL_VISION_ASSETS, localVisionAssetAvailable } from "@/lib/localVisionAssets";
 import { robustSeekVideo } from "@/lib/videoSeeking";
 import { VideoAnalysisWorkerManager } from "@/lib/videoAnalysisWorkerManager";
-import type { FrameBufferData } from "@/lib/workers/videoAnalysis.worker";
+import type { FrameBufferData, WorkerSegmentResult } from "@/lib/workers/videoAnalysis.worker";
 import {
   runOptionalLocalVision,
   type LocalVisionInferenceFrame,
   type OptionalVisionRunResult,
 } from "@/services/ai/localVisionModel";
+import { detectSilenceSegments } from "@/lib/videoUtils";
 import type {
+  AgentAudioActivity,
+  AgentCoverageGap,
   AgentEnergyPoint,
   AgentFaceObservation,
   AgentSceneObservation,
+  AgentUnderstandingCoverage,
+  AgentUnderstandingProvenance,
   DirectorUnderstanding,
 } from "./types";
 
@@ -37,6 +42,14 @@ const BURST_SPACING_SEC = 0.4;
 const MAX_FACE_FRAMES = 8;
 const FACE_MODEL_INIT_TIMEOUT_MS = 7000;
 const SCENE_CUT_THRESHOLD = 0.42;
+const WORKER_BATCH_SIZE = 24;
+const COVERAGE_GAP_THRESHOLD_SEC = 2;
+const UNDERSTANDING_CACHE_PREFIX = "vireon:director:understanding:v2:";
+const AUDIO_ANALYSIS_MAX_BYTES = 25 * 1024 * 1024;
+const AUDIO_ANALYSIS_TIMEOUT_MS = 4500;
+
+/** Version of the local understanding pipeline; part of the cache key. */
+export const DIRECTOR_UNDERSTANDING_VERSION = "director-understanding-v2";
 
 function abortError(): Error {
   const error = new Error("Analysis cancelled");
@@ -129,22 +142,233 @@ export function planTargetSampleTimes(length: number, frameCount: number): numbe
     return times;
   }
 
+  // Long clips: place bounded bursts that span the FULL duration, from near the
+  // start to near the end, so coverage is documented across the whole clip
+  // instead of only around the middle.
   const burstSize = count >= 6 ? 3 : 2;
-  const anchorCount = Math.max(1, Math.floor(count / burstSize));
-  const halfSpan = ((burstSize - 1) * BURST_SPACING_SEC) / 2;
+  let anchorCount = Math.max(1, Math.floor(count / burstSize));
+  if (anchorCount > count) anchorCount = count;
+  const burstSpan = (burstSize - 1) * BURST_SPACING_SEC;
   const times: number[] = [];
   for (let a = 0; a < anchorCount; a++) {
-    const center = ((a + 0.5) / anchorCount) * len;
-    const safeCenter =
-      len > halfSpan * 2 ? Math.max(halfSpan, Math.min(len - halfSpan, center)) : len / 2;
+    const firstCenter =
+      anchorCount === 1
+        ? len / 2
+        : Math.min(safeEnd - burstSpan, 0.12 + burstSpan / 2) +
+          ((len - 0.24 - burstSpan) * a) / (anchorCount - 1);
     for (let b = 0; b < burstSize; b++) {
-      const offset = (b - (burstSize - 1) / 2) * BURST_SPACING_SEC;
-      const local = Math.max(0, Math.min(safeEnd, safeCenter + offset));
+      const local = Math.max(0, Math.min(safeEnd, firstCenter + b * BURST_SPACING_SEC));
       const rounded = Number(local.toFixed(3));
       if (times.length === 0 || rounded > times[times.length - 1]) times.push(rounded);
+      if (times.length >= count) return times;
     }
   }
   return times;
+}
+
+/**
+ * Compute a documented coverage report for adaptive sampling. Coverage is the
+ * span between first and last sample relative to the requested duration; every
+ * gap larger than `gapThresholdSec` (including leading/trailing gaps and
+ * completely undecoded sources) is listed honestly.
+ */
+export function buildCoverageReport(
+  targets: Array<{ durationSec: number; sampleTimes: number[] }>,
+  options: { gapThresholdSec?: number } = {}
+): AgentUnderstandingCoverage {
+  const threshold = Math.max(0.1, options.gapThresholdSec ?? COVERAGE_GAP_THRESHOLD_SEC);
+  let requestedDurationSec = 0;
+  let sampledSpanSec = 0;
+  let sampleCount = 0;
+  let analyzedTargets = 0;
+  let maxGapSec = 0;
+  const gaps: AgentCoverageGap[] = [];
+  let totalGapCount = 0;
+
+  const pushGap = (sourceIndex: number, start: number, end: number) => {
+    const durationSec = end - start;
+    if (durationSec < threshold) return;
+    totalGapCount++;
+    if (gaps.length < 24) {
+      gaps.push({
+        sourceIndex,
+        start: Number(start.toFixed(3)),
+        end: Number(end.toFixed(3)),
+        durationSec: Number(durationSec.toFixed(3)),
+      });
+    }
+  };
+
+  targets.forEach((target, sourceIndex) => {
+    const duration = Math.max(0, Number.isFinite(target.durationSec) ? target.durationSec : 0);
+    requestedDurationSec += duration;
+    const sorted = [...new Set(target.sampleTimes.filter((t) => Number.isFinite(t)))]
+      .map((t) => Math.max(0, Math.min(duration, t)))
+      .sort((a, b) => a - b);
+    if (sorted.length === 0) {
+      pushGap(sourceIndex, 0, duration);
+      maxGapSec = Math.max(maxGapSec, duration);
+      return;
+    }
+    analyzedTargets++;
+    sampleCount += sorted.length;
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    sampledSpanSec += Math.max(0, last - first);
+    if (duration > 0) {
+      pushGap(sourceIndex, 0, first);
+      maxGapSec = Math.max(maxGapSec, first);
+      for (let i = 1; i < sorted.length; i++) {
+        const gap = sorted[i] - sorted[i - 1];
+        maxGapSec = Math.max(maxGapSec, gap);
+        pushGap(sourceIndex, sorted[i - 1], sorted[i]);
+      }
+      pushGap(sourceIndex, last, duration);
+      maxGapSec = Math.max(maxGapSec, duration - last);
+    }
+  });
+
+  return {
+    requestedDurationSec: Number(requestedDurationSec.toFixed(3)),
+    sampledSpanSec: Number(sampledSpanSec.toFixed(3)),
+    coverageRatio:
+      requestedDurationSec > 0
+        ? Number(clamp01(sampledSpanSec / requestedDurationSec).toFixed(4))
+        : 0,
+    sampleCount,
+    targetCount: targets.length,
+    analyzedTargets,
+    gaps,
+    totalGapCount,
+    maxGapSec: Number(maxGapSec.toFixed(3)),
+    sampling: "adaptive",
+  };
+}
+
+/** Deterministic cache key from media metadata, clip ranges and pipeline version. */
+export function buildUnderstandingCacheKey(
+  media: MediaItem[],
+  clips: Clip[]
+): string {
+  const videoById = new Map(media.filter((m) => m.type === "video").map((m) => [m.id, m]));
+  const clipKey = clips
+    .filter((c) => videoById.has(c.mediaId))
+    .slice(0, MAX_TARGETS)
+    .map((c) => {
+      const m = videoById.get(c.mediaId)!;
+      const file = m.file as (File & { lastModified?: number }) | undefined;
+      return [
+        c.mediaId,
+        m.name ?? "",
+        m.size ?? 0,
+        m.duration ?? 0,
+        m.width ?? 0,
+        m.height ?? 0,
+        file?.lastModified ?? 0,
+        c.in,
+        c.out,
+        c.speed ?? 1,
+      ].join(":");
+    });
+  const mediaKey =
+    clipKey.length > 0
+      ? clipKey
+      : media
+          .filter((m) => m.type === "video")
+          .slice(0, MAX_TARGETS)
+          .map((m) => {
+            const file = m.file as (File & { lastModified?: number }) | undefined;
+            return [
+              m.id,
+              m.name ?? "",
+              m.size ?? 0,
+              m.duration ?? 0,
+              file?.lastModified ?? 0,
+            ].join(":");
+          });
+  const raw = `${DIRECTOR_UNDERSTANDING_VERSION}|${mediaKey.join("|")}`;
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${UNDERSTANDING_CACHE_PREFIX}${(hash >>> 0).toString(36)}`;
+}
+
+function getCacheStorage(): Storage | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Load a cached understanding for the same fingerprint/duration/version. */
+export function loadCachedUnderstanding(
+  media: MediaItem[],
+  clips: Clip[]
+): DirectorUnderstanding | null {
+  const storage = getCacheStorage();
+  if (!storage) return null;
+  const key = buildUnderstandingCacheKey(media, clips);
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DirectorUnderstanding;
+    if (!parsed || parsed.analyzed !== true || !Array.isArray(parsed.energyPoints)) {
+      return null;
+    }
+    if (parsed.provenance?.modelVersion && parsed.provenance.modelVersion !== DIRECTOR_UNDERSTANDING_VERSION) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist an analysed understanding locally; silently skips on quota errors. */
+export function saveCachedUnderstanding(
+  media: MediaItem[],
+  clips: Clip[],
+  understanding: DirectorUnderstanding
+): boolean {
+  if (!understanding.analyzed) return false;
+  const storage = getCacheStorage();
+  if (!storage) return false;
+  const key = buildUnderstandingCacheKey(media, clips);
+  try {
+    const payload = JSON.stringify({
+      ...understanding,
+      provenance: {
+        ...understanding.provenance,
+        modelVersion: DIRECTOR_UNDERSTANDING_VERSION,
+        cacheKey: key,
+        fromCache: false,
+      },
+    });
+    if (payload.length > 400_000) return false;
+    storage.setItem(key, payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearUnderstandingCache(): void {
+  const storage = getCacheStorage();
+  if (!storage) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key && key.startsWith(UNDERSTANDING_CACHE_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+  } catch {
+    // ignore storage failure
+  }
 }
 
 /**
@@ -426,6 +650,116 @@ async function loadVideo(url: string, signal?: AbortSignal): Promise<HTMLVideoEl
 }
 
 /**
+ * Analyze worker frames in bounded batches so memory and message size stay
+ * controlled for long jobs, with cancellation between batches.
+ */
+export async function analyzeFramesInBatches(
+  frames: FrameBufferData[],
+  segments: Array<{ in: number; out: number }>,
+  options: {
+    batchSize?: number;
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number) => void;
+  } = {}
+): Promise<WorkerSegmentResult[]> {
+  const batchSize = Math.max(1, Math.floor(options.batchSize ?? WORKER_BATCH_SIZE));
+  const results: WorkerSegmentResult[] = [];
+  const total = frames.length;
+  for (let start = 0; start < total; start += batchSize) {
+    throwIfAborted(options.signal);
+    const batchFrames = frames.slice(start, start + batchSize);
+    const batchSegments = segments.slice(start, start + batchSize);
+    const batchResults = await VideoAnalysisWorkerManager.getInstance().analyzeFrames(
+      batchFrames,
+      batchSegments,
+      options.signal
+    );
+    throwIfAborted(options.signal);
+    results.push(...batchResults);
+    options.onProgress?.(Math.min(total, start + batchFrames.length), total);
+  }
+  return results;
+}
+
+async function analyzeLocalAudioActivity(
+  targets: AnalysisTarget[],
+  signal?: AbortSignal
+): Promise<AgentAudioActivity> {
+  const win = typeof window !== "undefined" ? (window as any) : undefined;
+  const hasAudioContext = Boolean(win && (win.AudioContext || win.webkitAudioContext));
+  if (!hasAudioContext) {
+    return { status: "not_run", reason: "no_audio_context" };
+  }
+  let durationTotal = 0;
+  let silenceTotal = 0;
+  let segmentCount = 0;
+  let analyzed = 0;
+  let skippedLarge = false;
+  const seen = new Set<string>();
+  for (const target of targets) {
+    if (analyzed >= 2) break;
+    const file = target.media.file;
+    if (!file || seen.has(target.media.id)) continue;
+    seen.add(target.media.id);
+    if (typeof file.size === "number" && file.size > AUDIO_ANALYSIS_MAX_BYTES) {
+      skippedLarge = true;
+      continue;
+    }
+    throwIfAborted(signal);
+    try {
+      const segments = await new Promise<Awaited<ReturnType<typeof detectSilenceSegments>>>(
+        (resolve, reject) => {
+          let settled = false;
+          const finish = (fn: () => void) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", onAbort);
+            fn();
+          };
+          const onAbort = () => finish(() => reject(abortError()));
+          const timer = setTimeout(
+            () => finish(() => reject(new Error("audio_analysis_timeout"))),
+            AUDIO_ANALYSIS_TIMEOUT_MS
+          );
+          signal?.addEventListener("abort", onAbort, { once: true });
+          detectSilenceSegments(file).then(
+            (value) => finish(() => resolve(value)),
+            (error) => finish(() => reject(error))
+          );
+        }
+      );
+      const duration = Number.isFinite(target.media.duration)
+        ? Math.max(0, target.media.duration)
+        : 0;
+      if (duration > 0) {
+        durationTotal += duration;
+        silenceTotal += segments.reduce(
+          (sum, seg) => sum + Math.max(0, Math.min(seg.end, duration) - Math.max(0, seg.start)),
+          0
+        );
+        segmentCount += segments.length;
+        analyzed++;
+      }
+    } catch (error) {
+      if ((error as Error)?.name === "AbortError") throw error;
+      // Honest fallback: keep going without audio numbers for this source.
+    }
+  }
+  if (analyzed === 0) {
+    return skippedLarge
+      ? { status: "too_large", reason: "file_exceeds_local_audio_analysis_limit" }
+      : { status: "unavailable", reason: "audio_decode_failed" };
+  }
+  return {
+    status: "analyzed",
+    durationSec: Number(durationTotal.toFixed(3)),
+    silenceRatio: durationTotal > 0 ? Number(clamp01(silenceTotal / durationTotal).toFixed(4)) : 0,
+    silenceSegments: segmentCount,
+  };
+}
+
+/**
  * Analyse the real footage for the director. Bounded to 64 samples across at
  * most 8 source clips, aspect-ratio preserving and memory capped so phones
  * never run out of memory.
@@ -434,7 +768,8 @@ export async function analyzeDirectorVideo(
   media: MediaItem[],
   clips: Clip[],
   signal?: AbortSignal,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  options: { useCache?: boolean } = {}
 ): Promise<DirectorUnderstanding> {
   throwIfAborted(signal);
   if (typeof document === "undefined") {
@@ -443,6 +778,22 @@ export async function analyzeDirectorVideo(
   const targets = buildTargets(media, clips);
   if (targets.length === 0) {
     return { analyzed: false, sampleCount: 0, sourceCount: 0, energyPoints: [], reason: "no_video" };
+  }
+  if (options.useCache !== false) {
+    const cached = loadCachedUnderstanding(media, clips);
+    if (cached) {
+      onProgress?.(1);
+      return {
+        ...cached,
+        provenance: {
+          method: "local-frame-sampling",
+          modelVersion: DIRECTOR_UNDERSTANDING_VERSION,
+          analyzedAt: cached.provenance?.analyzedAt ?? Date.now(),
+          ...cached.provenance,
+          fromCache: true,
+        },
+      };
+    }
   }
 
   const canvas = document.createElement("canvas");
@@ -471,6 +822,7 @@ export async function analyzeDirectorVideo(
   const totalPlannedFrames = Math.max(1, budgets.reduce((a, b) => a + b, 0));
   const faceStride = Math.max(1, Math.ceil(totalPlannedFrames / MAX_FACE_FRAMES));
   let faceCallCount = 0;
+  const sampleTimesByTarget: number[][] = targets.map(() => []);
 
   const faceDetectorPromise = createLocalFaceDetector(signal)
     .then((detector) => {
@@ -573,6 +925,7 @@ export async function analyzeDirectorVideo(
             buffer: data.slice().buffer as ArrayBuffer,
             sourceIndex: targetIdx,
           });
+          sampleTimesByTarget[targetIdx].push(Number(localTime.toFixed(3)));
           segments.push({ in: time - 0.001, out: time + 0.001 });
           decodedForTarget++;
           onProgress?.(Math.min(0.99, frames.length / totalPlannedFrames));
@@ -605,9 +958,14 @@ export async function analyzeDirectorVideo(
       };
     }
 
-    let results;
+    let results: WorkerSegmentResult[];
     try {
-      results = await VideoAnalysisWorkerManager.getInstance().analyzeFrames(frames, segments);
+      results = await analyzeFramesInBatches(frames, segments, {
+        signal,
+        onProgress: (done, total) => {
+          if (total > 0) onProgress?.(Math.min(0.98, 0.2 + (done / total) * 0.7));
+        },
+      });
     } catch (error) {
       if ((error as Error)?.name === "AbortError") throw error;
       // Do not fabricate scores when the analysis worker is unavailable.
@@ -619,6 +977,9 @@ export async function analyzeDirectorVideo(
         reason: "worker_unavailable",
       };
     }
+    throwIfAborted(signal);
+
+    const audioActivity = await analyzeLocalAudioActivity(targets, signal);
     throwIfAborted(signal);
 
     // Optional Stage 3 local vision model: only runs when the user explicitly
@@ -707,8 +1068,36 @@ export async function analyzeDirectorVideo(
         ? "unavailable"
         : "not_run";
 
+    const coverage = buildCoverageReport(
+      targets.map((_target, idx) => ({
+        durationSec: targetLengths[idx] ?? 0,
+        sampleTimes: sampleTimesByTarget[idx] ?? [],
+      }))
+    );
+    const provenance: AgentUnderstandingProvenance = {
+      method: "local-frame-sampling",
+      modelVersion: DIRECTOR_UNDERSTANDING_VERSION,
+      analyzedAt: Date.now(),
+      fromCache: false,
+      cacheKey: buildUnderstandingCacheKey(media, clips),
+      faceDetector:
+        faceDetectionStatus === "neural"
+          ? "mediapipe-face"
+          : faceDetectionStatus === "unavailable"
+            ? "unavailable"
+            : "not_run",
+      visionModel:
+        visionRun?.status === "neural"
+          ? "local-vision"
+          : visionRun?.status === "unavailable"
+            ? "unavailable"
+            : "not_run",
+      audioStatus: audioActivity.status,
+      speechStatus: "not_run",
+    };
+
     onProgress?.(1);
-    return {
+    const result: DirectorUnderstanding = {
       analyzed: true,
       sampleCount: frames.length,
       sourceCount: sourcesDecoded,
@@ -734,7 +1123,12 @@ export async function analyzeDirectorVideo(
       ...(visionRun?.status === "neural"
         ? { visionLabels: visionRun.labels, visionModelId: visionRun.modelId }
         : {}),
+      coverage,
+      provenance,
+      audio: audioActivity,
     };
+    saveCachedUnderstanding(media, clips, result);
+    return result;
   } catch (error) {
     if ((error as Error)?.name === "AbortError") throw error;
     return {
@@ -775,6 +1169,53 @@ export function describeUnderstanding(
     return `حلّلت ${understanding.sampleCount} إطارًا من ${understanding.sourceCount} مصدر: الحركة ${pct(understanding.avgMotion)}، السطوع ${pct(understanding.avgBrightness)}، الألوان ${pct(understanding.avgColorfulness)}${shakeSuffixAr}.${sceneSuffixAr}`;
   }
   return `Analysed ${understanding.sampleCount} frame(s) from ${understanding.sourceCount} source(s): motion ${pct(understanding.avgMotion)}, brightness ${pct(understanding.avgBrightness)}, colour ${pct(understanding.avgColorfulness)}${shakeSuffixEn}.${sceneSuffixEn}`;
+}
+
+/** Honest, user-visible coverage, gaps, cache and local audio readout. */
+export function describeCoverage(
+  understanding: DirectorUnderstanding | undefined,
+  language: "ar" | "en"
+): string | null {
+  if (!understanding?.analyzed) return null;
+  const partsAr: string[] = [];
+  const partsEn: string[] = [];
+  const coverage = understanding.coverage;
+  if (coverage) {
+    const pct = Math.round(coverage.coverageRatio * 100);
+    if (language === "ar") {
+      partsAr.push(
+        coverage.totalGapCount === 0
+          ? `التغطية الزمنية ${pct}% بدون فجوات أكبر من ثانيتين.`
+          : `التغطية الزمنية ${pct}% مع ${coverage.totalGapCount} فجوة (أكبرها ${coverage.maxGapSec.toFixed(1)} ث).`
+      );
+    } else {
+      partsEn.push(
+        coverage.totalGapCount === 0
+          ? `Temporal coverage ${pct}% with no gaps over 2s.`
+          : `Temporal coverage ${pct}% with ${coverage.totalGapCount} gap(s) (largest ${coverage.maxGapSec.toFixed(1)}s).`
+      );
+    }
+  }
+  if (understanding.audio) {
+    const audio = understanding.audio;
+    if (audio.status === "analyzed") {
+      const ratio = Math.round((audio.silenceRatio ?? 0) * 100);
+      partsAr.push(`الصوت المحلي: صمت ${ratio}% في ${audio.silenceSegments ?? 0} فترة.`);
+      partsEn.push(`Local audio: ${ratio}% silence across ${audio.silenceSegments ?? 0} range(s).`);
+    } else if (audio.status === "too_large") {
+      partsAr.push("ملف الصوت كبير جدًا لتحليل الصمت المحلي ضمن حد الذاكرة.");
+      partsEn.push("Audio file is too large for bounded local silence analysis.");
+    } else if (audio.status === "unavailable") {
+      partsAr.push("تعذر فك ترميز الصوت محليًا.");
+      partsEn.push("Audio could not be decoded locally.");
+    }
+  }
+  if (understanding.provenance?.fromCache) {
+    partsAr.push("النتيجة من الذاكرة المؤقتة المحلية (نفس البصمة والمدة والإصدار).");
+    partsEn.push("Loaded from the local cache (same fingerprint, duration and version).");
+  }
+  const out = language === "ar" ? partsAr.join(" ") : partsEn.join(" ");
+  return out || null;
 }
 
 /** Honest, user-visible face-detection readout — never claims neural results when unavailable. */

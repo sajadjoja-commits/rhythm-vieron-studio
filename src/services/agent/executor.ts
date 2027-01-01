@@ -58,6 +58,7 @@ import {
   countKeyframedItems,
 } from "./directorEffects";
 import { analyzeDirectorVideo, describeUnderstanding } from "./videoUnderstanding";
+import { assertValidDirectorPlan } from "./planValidator";
 import type { DirectorUnderstanding } from "./types";
 import {
   buildCaptions,
@@ -136,16 +137,27 @@ function captionTemplate(plan: ReturnType<typeof planAgent>): TextTemplate {
 
 function musicStart(track: BuiltinTrack | undefined, output: AgentOutput, plan: ReturnType<typeof planAgent>) {
   if (!track) return undefined;
-  const duration = Math.min(
-    track.duration && track.duration > 0 ? track.duration : plan.targetDuration,
-    Math.max(1, output.montage?.totalDuration ?? plan.targetDuration)
+  const timelineLen = Math.max(1, output.montage?.totalDuration ?? plan.targetDuration);
+  const sourceDuration =
+    track.duration && track.duration > 0 ? track.duration : timelineLen;
+  const duration = Math.min(sourceDuration, timelineLen);
+  const captionsStep = plan.steps.find((s) => s.id === "captions");
+  const duckDuringSpeech = Boolean(
+    plan.musicDuckDuringSpeech ||
+      (captionsStep?.enabled && plan.brief.language)
   );
   const result: AgentMusicResult = {
     trackId: track.id,
     title: track.titleEn,
     duration,
     start: 0,
-    volume: 0.35,
+    volume: duckDuringSpeech ? 0.16 : 0.32,
+    fadeIn: Number(Math.min(0.8, duration * 0.2).toFixed(2)),
+    fadeOut: Number(Math.min(1.5, duration * 0.25).toFixed(2)),
+    duckDuringSpeech,
+    sourceDuration,
+    ...(plan.musicReason ? { reason: plan.musicReason } : {}),
+    ...(plan.musicReasonEn ? { reasonEn: plan.musicReasonEn } : {}),
   };
   return result;
 }
@@ -206,26 +218,39 @@ function summarizeMessages(
   }
 
   if (music) {
-    ar.push(`أضفت موسيقى «${findMusicTrack(plan)?.title ?? music.title}» من المكتبة المرفقة.`);
-    en.push(`Added “${music.titleEn}” from the bundled library.`);
+    const reasonAr = plan.musicReason ? ` السبب: ${plan.musicReason}` : "";
+    const reasonEn = plan.musicReasonEn ? ` Reason: ${plan.musicReasonEn}` : "";
+    const duckAr = output.music?.duckDuringSpeech
+      ? " خُفّضت أثناء الكلام لتفادي تغطيته."
+      : "";
+    const duckEn = output.music?.duckDuringSpeech
+      ? " It is ducked under speech so captions stay intelligible."
+      : "";
+    ar.push(`أضفت موسيقى «${findMusicTrack(plan)?.title ?? music.title}» من المكتبة المرفقة.${reasonAr}${duckAr}`);
+    en.push(`Added music track “${music.titleEn}” from the bundled library.${reasonEn}${duckEn}`);
   }
 
   if (output.speedApplied > 0) {
-    const mode = brief.speedMode;
+    const mode = plan.speedMode;
+    const targetAr = " حسب اللقطات التي حددتها فقط";
+    const targetEn = " on the targeted clip(s) you named only";
     ar.push(
       mode === "slow"
-        ? `أبطأت ${output.speedApplied} لقطة مع منحنيات سرعة حقيقية.`
+        ? `أبطأت ${output.speedApplied} لقطة مع منحنيات سرعة حقيقية${targetAr}.`
         : mode === "fast"
-          ? `سرّعت ${output.speedApplied} لقطة مع الحفاظ على التزامن.`
-          : `أضفت منحنى سرعة تدريجي داخل ${output.speedApplied} لقطة.`
+          ? `سرّعت ${output.speedApplied} لقطة مع الحفاظ على التزامن${targetAr}.`
+          : `أضفت منحنى سرعة تدريجي داخل ${output.speedApplied} لقطة${targetAr}.`
     );
     en.push(
       mode === "slow"
-        ? `Slowed ${output.speedApplied} clip(s) with real variable-speed curves.`
+        ? `Slowed ${output.speedApplied} clip(s) with real variable-speed curves${targetEn}.`
         : mode === "fast"
-          ? `Sped up ${output.speedApplied} clip(s) while keeping sync.`
-          : `Added a real speed ramp inside ${output.speedApplied} clip(s).`
+          ? `Sped up ${output.speedApplied} clip(s) while keeping sync${targetEn}.`
+          : `Added a real speed ramp inside ${output.speedApplied} clip(s)${targetEn}.`
     );
+  } else if (brief.speedMode !== "none") {
+    ar.push("طلبت تغيير السرعة بدون تحديد لقطة، لذلك لم أطبّقها ولم أغيّر كل اللقطات تلقائيًا.");
+    en.push("A playback-speed change was requested without naming a clip, so it was not applied to every clip.");
   }
 
   if (output.transitionsApplied > 0) {
@@ -368,6 +393,11 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
   const plan = applyPlanOverrides(planAgent(media, prompt, understanding), planOverrides, {
     media,
     understanding,
+  });
+  assertValidDirectorPlan(plan, {
+    media,
+    userText: prompt,
+    musicLibrary: deps?.musicLibrary,
   });
   const brief = plan.brief;
   const language = brief.language;
@@ -585,35 +615,56 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
       40
     );
     const mode = plan.speedMode;
+    const targetScope = plan.speedTargetScope;
+    const lastIndex = workingClips.length - 1;
+    const allowedIndexes = new Set<number>();
+    if (targetScope === "all") {
+      workingClips.forEach((_, idx) => allowedIndexes.add(idx));
+    } else if (targetScope === "first" && lastIndex >= 0) {
+      allowedIndexes.add(0);
+    } else if (targetScope === "last" && lastIndex >= 0) {
+      allowedIndexes.add(lastIndex);
+    } else if (targetScope === "indexes") {
+      for (const raw of plan.speedTargetIndexes ?? []) {
+        if (Number.isInteger(raw) && raw >= 0 && raw <= lastIndex) allowedIndexes.add(raw);
+      }
+    }
     let changed = 0;
-    workingClips = workingClips.map((clip) => {
-      if (((clip.out ?? 0) - (clip.in ?? 0)) <= 0.2) return clip;
-      changed++;
-      if (mode === "slow") {
-        return { ...clip, speed: 0.55, speedCurve: undefined };
-      }
-      if (mode === "fast") {
-        return { ...clip, speed: 1.7, speedCurve: undefined };
-      }
-      // A real ramp: the renderer, preview and audio all read these points.
-      return {
-        ...clip,
-        speed: undefined,
-        speedCurve: [
-          { id: `${clip.id}_ramp0`, timePct: 0, value: 0.7 },
-          { id: `${clip.id}_ramp1`, timePct: 50, value: 1 },
-          { id: `${clip.id}_ramp2`, timePct: 100, value: 1.4 },
-        ],
-      };
-    });
+    if (mode !== "none" && allowedIndexes.size > 0) {
+      workingClips = workingClips.map((clip, index) => {
+        if (!allowedIndexes.has(index)) return clip;
+        if (((clip.out ?? 0) - (clip.in ?? 0)) <= 0.2) return clip;
+        changed++;
+        if (mode === "slow") {
+          return { ...clip, speed: 0.55, speedCurve: undefined };
+        }
+        if (mode === "fast") {
+          return { ...clip, speed: 1.7, speedCurve: undefined };
+        }
+        // A real ramp: the renderer, preview and audio all read these points.
+        return {
+          ...clip,
+          speed: undefined,
+          speedCurve: [
+            { id: `${clip.id}_ramp0`, timePct: 0, value: 0.7 },
+            { id: `${clip.id}_ramp1`, timePct: 50, value: 1 },
+            { id: `${clip.id}_ramp2`, timePct: 100, value: 1.4 },
+          ],
+        };
+      });
+    }
     output.speedApplied = changed;
     emit(
       callbacks,
       "speed",
-      "done",
-      language === "ar"
-        ? `طبّقت ${mode === "slow" ? "سلو موشن" : mode === "fast" ? "تسريع" : "منحنى سرعة"} على ${changed} لقطة.`
-        : `Applied ${mode === "slow" ? "slow motion" : mode === "fast" ? "speed-up" : "a speed ramp"} to ${changed} clip(s).`,
+      changed > 0 ? "done" : "skipped",
+      changed > 0
+        ? language === "ar"
+          ? `طبّقت ${mode === "slow" ? "سلو موشن" : mode === "fast" ? "تسريع" : "منحنى سرعة"} على ${changed} لقطة محددة.`
+          : `Applied ${mode === "slow" ? "slow motion" : mode === "fast" ? "speed-up" : "a speed ramp"} to ${changed} targeted clip(s).`
+        : language === "ar"
+          ? "لم يتوفر هدف صالح لتغيير السرعة، لذلك لم أغيّر أي لقطة."
+          : "No valid speed target was available, so no clips were changed.",
       100
     );
   } else if (speedStep) {
@@ -917,8 +968,15 @@ export async function runDirector(input: DirectorInput): Promise<DirectorRunResu
       if (track.duration && track.duration + 0.1 < totalLen) {
         warnings.push(
           language === "ar"
-            ? `الموسيقى المرفقة مدتها ${track.duration.toFixed(0)} ثانية فقط، لذلك ستنتهي قبل آخر لقطة.`
-            : `The bundled track is only ${track.duration.toFixed(0)}s long, so it ends before the last shot.`
+            ? `الموسيقى المرفقة مدتها ${track.duration.toFixed(0)} ثانية فقط بينما المونتاج ${totalLen.toFixed(0)} ثانية، لذلك ستنتهي قبل آخر لقطة.`
+            : `The bundled track is ${track.duration.toFixed(0)}s while the cut is ${totalLen.toFixed(0)}s, so it ends before the last shot.`
+        );
+      }
+      if (track.duration && track.duration > totalLen + 0.5) {
+        warnings.push(
+          language === "ar"
+            ? `الموسيقى أطول من المونتاج؛ قصصتها عند ${totalLen.toFixed(0)} ثانية.`
+            : `The track is longer than the cut; it is trimmed to ${totalLen.toFixed(0)}s.`
         );
       }
       emit(callbacks, "music", "running", language === "ar" ? "أضيف الموسيقى…" : "Adding music…", 50);

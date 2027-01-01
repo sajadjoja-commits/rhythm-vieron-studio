@@ -53,31 +53,6 @@ const DEFAULT_DURATION: Record<AgentStyle, number> = {
   gaming: 20,
 };
 
-const STYLE_MUSIC: Record<AgentStyle, string> = {
-  auto: "original-bright-vlog",
-  cinematic: "original-documentary-bed",
-  energetic: "original-neon-drive",
-  vlog: "original-bright-vlog",
-  tutorial: "original-warm-piano",
-  food: "local-upbeat",
-  travel: "original-bright-vlog",
-  sports: "original-neon-drive",
-  retro: "original-midnight-lofi",
-  luxury: "original-documentary-bed",
-  podcast: "original-warm-piano",
-  product: "local-upbeat",
-  gaming: "original-neon-drive",
-};
-
-const MOOD_MUSIC: Record<Exclude<AgentMusicMood, "auto">, string> = {
-  chill: "original-midnight-lofi",
-  upbeat: "local-upbeat",
-  cinematic: "original-documentary-bed",
-  acoustic: "original-warm-piano",
-  electronic: "original-neon-drive",
-  arabic: "original-desert-pulse",
-};
-
 const STYLE_CAPTION: Record<AgentStyle, string> = {
   auto: "anim-karaoke",
   cinematic: "clean-cinema",
@@ -159,9 +134,150 @@ export function chooseTemplateId(brief: AgentBrief): string {
   return pick(styleTemplate[brief.style] ?? "ai-dream");
 }
 
+const MOOD_GENRES: Record<Exclude<AgentMusicMood, "auto">, Array<BuiltinTrack["genre"]>> = {
+  chill: ["lofi", "acoustic", "other"],
+  upbeat: ["electronic", "pop", "rock", "hiphop"],
+  cinematic: ["cinematic"],
+  acoustic: ["acoustic", "lofi"],
+  electronic: ["electronic"],
+  arabic: ["arabic"],
+};
+
+const STYLE_GENRES: Record<AgentStyle, Array<BuiltinTrack["genre"]>> = {
+  auto: [],
+  cinematic: ["cinematic"],
+  energetic: ["electronic", "pop", "rock"],
+  vlog: ["pop", "acoustic"],
+  tutorial: ["acoustic", "lofi"],
+  food: ["pop", "lofi"],
+  travel: ["pop", "acoustic", "electronic"],
+  sports: ["electronic", "rock", "hiphop"],
+  retro: ["lofi", "pop"],
+  luxury: ["cinematic", "acoustic"],
+  podcast: ["acoustic", "lofi"],
+  product: ["pop", "electronic"],
+  gaming: ["electronic", "hiphop"],
+};
+
+const STYLE_BPM: Record<AgentStyle, [number, number]> = {
+  auto: [80, 125],
+  cinematic: [75, 112],
+  energetic: [110, 145],
+  vlog: [95, 125],
+  tutorial: [65, 100],
+  food: [90, 125],
+  travel: [95, 125],
+  sports: [110, 145],
+  retro: [70, 100],
+  luxury: [75, 110],
+  podcast: [60, 95],
+  product: [100, 130],
+  gaming: [110, 145],
+};
+
+export interface MusicTrackSelection {
+  track: BuiltinTrack;
+  reason: string;
+  reasonEn: string;
+  score: number;
+}
+
+/**
+ * Choose a real bundled track from its metadata (genre, BPM, duration) for
+ * the requested mood/style and target length, avoiding recently used tracks.
+ * Never invents a track: only entries from the bundled library can win.
+ */
+export function selectMusicTrack(
+  brief: AgentBrief,
+  options: {
+    targetDuration?: number;
+    excludeTrackIds?: string[];
+    library?: BuiltinTrack[];
+  } = {}
+): MusicTrackSelection | undefined {
+  const library = options.library?.length ? options.library : BUILTIN_TRACKS;
+  if (library.length === 0) return undefined;
+  const targetDuration = options.targetDuration;
+  const excluded = new Set(options.excludeTrackIds ?? []);
+  const moodGenres = brief.musicMood !== "auto" ? MOOD_GENRES[brief.musicMood] : [];
+  const styleGenres = STYLE_GENRES[brief.style] ?? [];
+  const [bpmMin, bpmMax] = STYLE_BPM[brief.style] ?? STYLE_BPM.auto;
+
+  let best: { track: BuiltinTrack; score: number; index: number } | null = null;
+  library.forEach((track, index) => {
+    let score = 0;
+    const moodRank = moodGenres.indexOf(track.genre);
+    if (moodRank === 0) score += 45;
+    else if (moodRank > 0) score += 28 - moodRank * 6;
+    else if (moodGenres.length > 0) score -= 12;
+
+    const styleRank = styleGenres.indexOf(track.genre);
+    if (styleRank === 0) score += 18;
+    else if (styleRank > 0) score += 10 - styleRank * 2;
+    else if (styleGenres.length > 0) score -= 4;
+
+    if (track.bpm >= bpmMin && track.bpm <= bpmMax) score += 14;
+    else {
+      const dist = track.bpm < bpmMin ? bpmMin - track.bpm : track.bpm - bpmMax;
+      score += Math.max(0, 14 - dist * 0.6);
+    }
+    // Prefer tracks with real measured duration metadata.
+    if (track.duration && track.duration > 0) score += 4;
+
+    if (targetDuration && Number.isFinite(targetDuration)) {
+      if (track.duration && track.duration > 0) {
+        const diff = Math.abs(track.duration - targetDuration);
+        score += Math.max(0, 12 - diff * 0.5);
+        if (track.duration + 0.1 >= targetDuration) score += 4;
+        else score -= Math.min(8, (targetDuration - track.duration) * 0.4);
+      } else {
+        score -= 2;
+      }
+    }
+    if (excluded.has(track.id)) score -= 100;
+    if (!best || score > best.score) best = { track, score, index };
+  });
+
+  const chosen = best?.track;
+  if (!chosen) return undefined;
+  const genreLabelAr = MUSIC_GENRE_LABELS_SAFE(chosen.genre).ar;
+  const genreLabelEn = MUSIC_GENRE_LABELS_SAFE(chosen.genre).en;
+  const moodAr =
+    brief.musicMood !== "auto" ? ` ومزاج «${brief.musicMood}»` : "";
+  const moodEn = brief.musicMood !== "auto" ? ` and the “${brief.musicMood}” mood` : "";
+  const durationAr =
+    targetDuration && chosen.duration
+      ? `؛ مدته ${chosen.duration.toFixed(0)} ثانية مقابل مونتاج ~${targetDuration} ثانية`
+      : "";
+  const durationEn =
+    targetDuration && chosen.duration
+      ? `; its ${chosen.duration.toFixed(0)}s length suits a ~${targetDuration}s cut`
+      : "";
+  return {
+    track: chosen,
+    score: best?.score ?? 0,
+    reason: `«${chosen.title}» نمط ${genreLabelAr} (${chosen.bpm} BPM) يناسب أسلوب «${brief.style}»${moodAr}${durationAr}.`,
+    reasonEn: `“${chosen.titleEn}” is ${genreLabelEn} (${chosen.bpm} BPM), fitting the “${brief.style}” style${moodEn}${durationEn}.`,
+  };
+}
+
+function MUSIC_GENRE_LABELS_SAFE(genre: BuiltinTrack["genre"]): { ar: string; en: string } {
+  const map: Record<string, { ar: string; en: string }> = {
+    pop: { ar: "بوب", en: "pop" },
+    cinematic: { ar: "سينمائي", en: "cinematic" },
+    lofi: { ar: "لوفي", en: "lofi" },
+    acoustic: { ar: "أكوستيك", en: "acoustic" },
+    electronic: { ar: "إلكتروني", en: "electronic" },
+    hiphop: { ar: "هيب هوب", en: "hip-hop" },
+    rock: { ar: "روك", en: "rock" },
+    arabic: { ar: "شرقي", en: "arabic" },
+    other: { ar: "هادئ", en: "ambient" },
+  };
+  return map[genre] ?? { ar: "متنوع", en: "varied" };
+}
+
 export function chooseMusicTrackId(brief: AgentBrief): string {
-  if (brief.musicMood !== "auto") return MOOD_MUSIC[brief.musicMood];
-  return STYLE_MUSIC[brief.style] ?? STYLE_MUSIC.auto;
+  return selectMusicTrack(brief)?.track.id ?? "local-chill";
 }
 
 export function chooseCaptionTemplateId(brief: AgentBrief): string {
@@ -316,7 +432,8 @@ export function resolveZoomDirection(
 export function planAgent(
   media: MediaItem[],
   prompt: string,
-  understanding?: DirectorUnderstanding
+  understanding?: DirectorUnderstanding,
+  options: { excludeMusicTrackIds?: string[] } = {}
 ): AgentPlan {
   const brief = parseBrief(prompt);
   const summary = summarizeMedia(media);
@@ -353,11 +470,17 @@ export function planAgent(
 
   const broll = brief.wantBroll ? chooseBrollMedia(media, brief) : [];
   const brollIds = broll.map((m) => m.id);
-  const musicTrackId = brief.wantMusic ? chooseMusicTrackId(brief) : undefined;
-  const music = musicTrackId ? BUILTIN_TRACKS.find((t) => t.id === musicTrackId) : undefined;
-
   const hasSpeakableSource = summary.videoCount > 0 || summary.audioCount > 0;
   const captionsEnabled = brief.wantCaptions && hasSpeakableSource;
+  const musicSelection = brief.wantMusic
+    ? selectMusicTrack(brief, {
+        targetDuration,
+        excludeTrackIds: options.excludeMusicTrackIds ?? [],
+      })
+    : undefined;
+  const musicTrackId = musicSelection?.track.id;
+  const music = musicSelection?.track;
+  const musicDuckDuringSpeech = Boolean(music && captionsEnabled);
   if (brief.wantCaptions && !hasSpeakableSource) {
     warnings.push(
       language === "ar"
@@ -368,7 +491,16 @@ export function planAgent(
 
   const montageEnabled = brief.wantMontage && summary.mediaCount > 0;
   const filterType = chooseFilterType(brief);
-  const speedEnabled = brief.speedMode !== "none" && summary.videoCount > 0;
+  const speedRequested = brief.speedMode !== "none" && summary.videoCount > 0;
+  const speedTargetScope = brief.speedTargetScope;
+  const speedEnabled = speedRequested && Boolean(speedTargetScope);
+  if (speedRequested && !speedTargetScope) {
+    warnings.push(
+      language === "ar"
+        ? "طلبت تغيير سرعة التشغيل لكن لم تحدد أي لقطة؛ لن أطبّق السرعة على كل اللقطات تلقائيًا. حدد مثلًا «اللقطة الأولى» أو «كل اللقطات»."
+        : "You asked for a playback-speed change without naming a clip; speed is not applied to every clip by default. Name a target such as “the first clip” or “all clips”."
+    );
+  }
   const palette = paletteForStyle(brief.style, understanding);
   const zoomDirection = resolveZoomDirection(brief, understanding);
   const visualCount = summary.videoCount + summary.imageCount;
@@ -719,7 +851,20 @@ export function planAgent(
     brollMediaIds: brollIds,
     ...(filterType ? { filterType } : {}),
     transitionType: brief.transitionType,
-    speedMode: brief.speedMode,
+    speedMode: speedEnabled ? brief.speedMode : "none",
+    ...(speedEnabled && speedTargetScope
+      ? {
+          speedTargetScope,
+          ...(brief.speedTargetIndexes ? { speedTargetIndexes: brief.speedTargetIndexes } : {}),
+        }
+      : {}),
+    ...(musicSelection
+      ? {
+          musicReason: musicSelection.reason,
+          musicReasonEn: musicSelection.reasonEn,
+          musicDuckDuringSpeech,
+        }
+      : {}),
     ...(brief.titleText ? { titleText: brief.titleText } : {}),
     aspect: brief.aspect,
     targetDuration,
@@ -782,6 +927,10 @@ export function applyPlanOverrides(
     brief.speedMode = overrides.speedMode;
     brief.wantSpeedRamp = overrides.speedMode !== "none";
   }
+  if (overrides.speedTargetScope !== undefined) {
+    brief.speedTargetScope = overrides.speedTargetScope;
+    brief.speedTargetIndexes = overrides.speedTargetIndexes;
+  }
   if (overrides.transition !== undefined) brief.wantTransition = overrides.transition;
   if (overrides.transitionType !== undefined) brief.transitionType = overrides.transitionType;
   if (overrides.motion !== undefined) brief.wantMotionGraphics = overrides.motion;
@@ -807,8 +956,19 @@ export function applyPlanOverrides(
   if (overrides.targetDuration !== undefined) brief.targetDuration = targetDuration;
   brief.aspect = brief.aspect ?? plan.brief.aspect;
 
-  let templateId = overrides.style !== undefined ? chooseTemplateId(brief) : plan.templateId;
-  let musicTrackId = brief.wantMusic ? chooseMusicTrackId(brief) : undefined;
+  const templateId = overrides.style !== undefined ? chooseTemplateId(brief) : plan.templateId;
+  const excludeMusicIds =
+    plan.musicTrackId && (overrides.music === true || overrides.musicMood !== undefined)
+      ? [plan.musicTrackId]
+      : [];
+  const ducking = Boolean(
+    brief.wantCaptions &&
+      (summary ? summary.videoCount > 0 || summary.audioCount > 0 : true)
+  );
+  const musicSelection = brief.wantMusic
+    ? selectMusicTrack(brief, { targetDuration, excludeTrackIds: excludeMusicIds })
+    : undefined;
+  let musicTrackId = musicSelection?.track.id;
   let brollIds = brief.wantBroll
     ? plan.brollMediaIds.length > 0
       ? [...plan.brollMediaIds]
@@ -817,9 +977,9 @@ export function applyPlanOverrides(
         : []
     : [];
   let filterType = brief.wantColorGrade ? chooseFilterType(brief) : undefined;
-  let captionTemplateId = chooseCaptionTemplateId(brief);
-  let speedMode = brief.speedMode;
-  let transitionType = brief.transitionType;
+  const captionTemplateId = chooseCaptionTemplateId(brief);
+  let speedMode: AgentPlan["speedMode"] = "none";
+  const transitionType = brief.transitionType;
   let zoomDirection = resolveZoomDirection(brief, understanding);
   let palette = paletteForStyle(brief.style, understanding);
   const visualCount = summary ? summary.videoCount + summary.imageCount : plan.steps.find((s) => s.id === "zoom")?.enabled ? 1 : 1;
@@ -830,7 +990,18 @@ export function applyPlanOverrides(
 
   const montageEnabled = brief.wantMontage && mediaCount > 0;
   const captionsEnabled = brief.wantCaptions && hasSpeakableSource;
-  const speedEnabled = brief.speedMode !== "none" && (summary ? summary.videoCount > 0 : true);
+  const speedRequested =
+    brief.speedMode !== "none" && (summary ? summary.videoCount > 0 : true);
+  const speedEnabled = speedRequested && Boolean(brief.speedTargetScope);
+  speedMode = speedEnabled ? brief.speedMode : "none";
+  const speedWarningAr =
+    "طلبت تغيير سرعة التشغيل لكن لم تحدد أي لقطة؛ لن أطبّق السرعة على كل اللقطات تلقائيًا. حدد مثلًا «اللقطة الأولى» أو «كل اللقطات».";
+  const speedWarningEn =
+    "You asked for a playback-speed change without naming a clip; speed is not applied to every clip by default. Name a target such as “the first clip” or “all clips”.";
+  const speedWarning =
+    speedRequested && !brief.speedTargetScope
+      ? [brief.language === "ar" ? speedWarningAr : speedWarningEn]
+      : [];
   const motionEnabled = brief.wantMotionGraphics && mediaCount > 0;
   const shapesEnabled = (brief.wantShapes || brief.wantLines) && mediaCount > 0;
   const zoomEnabled = brief.wantZoom && visualCount > 0;
@@ -867,7 +1038,7 @@ export function applyPlanOverrides(
     captions: captionsEnabled,
     export: brief.wantExport,
   };
-  let steps: AgentStep[] = plan.steps.map((s) => {
+  const steps: AgentStep[] = plan.steps.map((s) => {
     if (s.id === "broll" && overrides.broll === true && !montageEnabled) {
       return { ...s, enabled: false };
     }
@@ -893,6 +1064,8 @@ export function applyPlanOverrides(
       } else if (id === "speed") {
         brief.speedMode = "none";
         brief.wantSpeedRamp = false;
+        brief.speedTargetScope = undefined;
+        brief.speedTargetIndexes = undefined;
         speedMode = "none";
       } else if (id === "transition") {
         brief.wantTransition = false;
@@ -960,7 +1133,10 @@ export function applyPlanOverrides(
       if (id === "music" && !brief.wantMusic) {
         // Re-enabling a manually disabled music step restores the bundled bed.
         brief.wantMusic = true;
-        musicTrackId = chooseMusicTrackId(brief);
+        musicTrackId = selectMusicTrack(brief, {
+          targetDuration,
+          excludeTrackIds: plan.musicTrackId ? [plan.musicTrackId] : [],
+        })?.track.id;
       }
       if (id === "captions" && !brief.wantCaptions) {
         if (!hasSpeakableSource) continue;
@@ -993,6 +1169,10 @@ export function applyPlanOverrides(
     motionPresetIds.length = 0;
   }
 
+  const activeMusicSelection =
+    musicTrackId && musicSelection && musicSelection.track.id === musicTrackId
+      ? musicSelection
+      : undefined;
   return {
     ...plan,
     brief,
@@ -1004,6 +1184,19 @@ export function applyPlanOverrides(
     filterType,
     transitionType,
     speedMode,
+    ...(speedEnabled && brief.speedTargetScope
+      ? {
+          speedTargetScope: brief.speedTargetScope,
+          ...(brief.speedTargetIndexes ? { speedTargetIndexes: brief.speedTargetIndexes } : {}),
+        }
+      : { speedTargetScope: undefined, speedTargetIndexes: undefined }),
+    ...(activeMusicSelection
+      ? {
+          musicReason: activeMusicSelection.reason,
+          musicReasonEn: activeMusicSelection.reasonEn,
+          musicDuckDuringSpeech: ducking,
+        }
+      : { musicReason: undefined, musicReasonEn: undefined, musicDuckDuringSpeech: undefined }),
     titleText: brief.titleText,
     aspect: brief.aspect,
     targetDuration,
@@ -1019,6 +1212,7 @@ export function applyPlanOverrides(
     secondaryColor: palette.secondary,
     colorAdjustments: filterType ? (colorAdjustments ?? computeFilterAdjustments(understanding)) : undefined,
     ...(understanding ? { understanding } : {}),
+    warnings: [...plan.warnings, ...speedWarning.filter((w) => !plan.warnings.includes(w))],
   };
 }
 

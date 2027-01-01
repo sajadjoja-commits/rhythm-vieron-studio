@@ -73,25 +73,44 @@ export class VideoAnalysisWorkerManager {
    */
   public async analyzeFrames(
     frames: FrameBufferData[],
-    segments: Array<{ in: number; out: number }>
+    segments: Array<{ in: number; out: number }>,
+    signal?: AbortSignal
   ): Promise<WorkerSegmentResult[]> {
+    if (signal?.aborted) {
+      const error = new Error("Analysis cancelled");
+      error.name = "AbortError";
+      throw error;
+    }
     if (this.isSupported && this.worker) {
       const id = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const transferList = frames.map((f) => f.buffer).filter(Boolean);
 
       return new Promise<WorkerSegmentResult[]>((resolve, reject) => {
         const timeoutMs = Math.min(20000, 6000 + 300 * frames.length);
+        const cleanupAbort = () => signal?.removeEventListener("abort", onAbort);
         const timeout = setTimeout(() => {
+          cleanupAbort();
           this.pendingRequests.delete(id);
           reject(new Error("Worker analysis timed out"));
         }, timeoutMs);
+        const onAbort = () => {
+          cleanupAbort();
+          clearTimeout(timeout);
+          this.pendingRequests.delete(id);
+          const error = new Error("Analysis cancelled");
+          error.name = "AbortError";
+          reject(error);
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
 
         this.pendingRequests.set(id, {
           resolve: (res) => {
+            cleanupAbort();
             clearTimeout(timeout);
             resolve(res);
           },
           reject: (err) => {
+            cleanupAbort();
             clearTimeout(timeout);
             reject(err);
           },
@@ -109,6 +128,7 @@ export class VideoAnalysisWorkerManager {
             transferList
           );
         } catch (err) {
+          cleanupAbort();
           clearTimeout(timeout);
           this.pendingRequests.delete(id);
           try {

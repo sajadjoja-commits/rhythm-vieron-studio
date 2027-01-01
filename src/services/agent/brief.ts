@@ -13,6 +13,7 @@ import type {
   AgentLanguage,
   AgentMusicMood,
   AgentPlanOverrides,
+  AgentStepId,
   AgentStyle,
 } from "./types";
 import { hasArabic, includesAny, normalizeArabic, tokenize } from "./text";
@@ -442,15 +443,113 @@ export function parseTransitionType(text: string): AgentBrief["transitionType"] 
 
 export function parseSpeedMode(text: string): AgentBrief["speedMode"] {
   if (/(منحني|منحنى|ramp|تدريج السرعه|تغيير السرعه)/.test(text)) return "ramp";
-  if (/(سلو موشن|slow motion|slowmo|بالسلو|بطيء|بطيئه|بطيئة|slow down)/.test(text)) return "slow";
-  if (/(سرع(?=\s|$)|تسريع|مسرع|سريع|fast forward|timelapse|تايم لابس|speed up|fast)/.test(text)) {
+  if (/(سلو موشن|slow motion|slowmo|slow-mo|بالسلو|بطيء|بطيئه|بطيئة|slow down)/.test(text)) return "slow";
+  // Explicit speed-up verbs only: bare "سريع"/"fast" describe the edit rhythm
+  // (fast montage) and must never change a clip's playback speed.
+  if (
+    /(سرع(?=\s|$)|تسريع|مسرع|fast forward|fast-forward|timelapse|تايم لابس|speed up|sped up|double speed|2x speed)/.test(
+      text
+    )
+  ) {
     return "fast";
   }
   if (/(سرعه|speed)/.test(text)) return "ramp";
   return "none";
 }
 
+const ARABIC_ORDINALS: Record<string, number> = {
+  الاولي: 1,
+  الاولى: 1,
+  الاول: 1,
+  الثانيه: 2,
+  الثاني: 2,
+  الثالثه: 3,
+  الثالث: 3,
+  الرابعه: 4,
+  الرابع: 4,
+  الخامسه: 5,
+  الخامس: 5,
+  السادسه: 6,
+  السادس: 6,
+  السابعه: 7,
+  السابع: 7,
+  الثامنه: 8,
+  الثامن: 8,
+};
+const ENGLISH_ORDINALS: Record<string, number> = {
+  first: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  sixth: 6,
+  seventh: 7,
+  eighth: 8,
+  last: -1,
+};
+
+/**
+ * Extract an explicit speed-change target from the request. Speed edits are
+ * only allowed when the user names the clip(s) to change; a missing target
+ * returns undefined so we never speed/slow every clip by default.
+ */
+export function parseSpeedTarget(
+  text: string
+): { scope: import("./types").AgentSpeedTargetScope; indexes?: number[] } | undefined {
+  const t = normalizeArabic(text || "");
+  if (
+    /(كل اللقطات|كل المقاطع|جميع اللقطات|جميع المقاطع|اللقطات كلها|المقاطع كلها|للقطات|للمقاطع|all clips|all shots|every clip|every shot|whole clip|whole video|entire video|whole cut|entire cut)/.test(
+      t
+    )
+  ) {
+    return { scope: "all" };
+  }
+  if (
+    /(اللقطه الاولي|اللقطه الاولى|اللقطه الاول|اول لقطه|المقطع الاول|اول مقطع|المقدمه|البدايه|first clip|first shot|opening clip|opening shot|intro clip)/.test(
+      t
+    )
+  ) {
+    return { scope: "indexes", indexes: [0] };
+  }
+  if (
+    /(اللقطه الاخيره|اللقطه الاخير|اخر لقطه|المقطع الاخير|اخر مقطع|النهايه|last clip|last shot|final clip|final shot|ending clip)/.test(
+      t
+    )
+  ) {
+    return { scope: "last" };
+  }
+  const digit = t.match(/(?:لقطه|مقطع|clip|shot)\s*(?:رقم\s*)?(\d{1,2})/);
+  if (digit) {
+    const n = Number(digit[1]);
+    if (Number.isFinite(n) && n >= 1) return { scope: "indexes", indexes: [n - 1] };
+  }
+  const arOrdinal = t.match(/(?:اللقطه|المقطع|لقطه|مقطع)\s+(الاولي|الاولى|الاول|الثانيه|الثاني|الثالثه|الثالث|الرابعه|الرابع|الخامسه|الخامس|السادسه|السادس|السابعه|السابع|الثامنه|الثامن)/);
+  if (arOrdinal) {
+    const n = ARABIC_ORDINALS[arOrdinal[1]];
+    if (n) return { scope: "indexes", indexes: [n - 1] };
+  }
+  const enOrdinal = t.match(/(first|second|third|fourth|fifth|sixth|seventh|eighth|last)\s+(?:clip|shot)/);
+  if (enOrdinal) {
+    const n = ENGLISH_ORDINALS[enOrdinal[1]];
+    if (n === -1) return { scope: "last" };
+    if (n) return { scope: "indexes", indexes: [n - 1] };
+  }
+  return undefined;
+}
+
 /** Which direction the requested clip zoom should move. */
+/**
+ * Explicit playback-speed request detector. Dynamics like "سريع" inside a
+ * montage style request express editing energy, not playback speed, so they are
+ * intentionally not matched here.
+ */
+export function requestsExplicitSpeedChange(raw: string): boolean {
+  const text = normalizeArabic(raw || "");
+  return /(سلو موشن|تصوير بطيء|بالسلو|بطيء|بطيئه|بطيئة|بطيء السرعه|سرع السرعه|(?:^|\s)سرع(?=\s|$)|تسريع|تسريع الفيديو|مسرع|speed ramp|slow motion|slowmo|slow down|speed up|fast forward|timelapse|تايم لابس|change (the )?speed|playback speed)/.test(
+    text
+  );
+}
+
 export function parseZoomDirection(text: string): AgentBrief["zoomDirection"] {
   const hasIn = /(زوم ان|زووم ان|تكبير|zoom in|zoomin|push in)/.test(text);
   const hasOut = /(زوم اوت|زووم اوت|تصغير|zoom out|zoomout|pull out)/.test(text);
@@ -570,18 +669,19 @@ export function parseBrief(rawInput: string): AgentBrief {
   const negatedZoom = isNegated(text, ZOOM_WORDS);
   const negatedKeyframes = isNegated(text, KEYFRAME_WORDS);
   const negations: string[] = [];
-  if (negatedCaptions) negations.push(language === "ar" ? "كابشن" : "captions");
-  if (negatedMusic) negations.push(language === "ar" ? "موسيقى" : "music");
-  if (negatedBroll) negations.push(language === "ar" ? "b-roll" : "b-roll");
-  if (negatedSpeed) negations.push(language === "ar" ? "سلو موشن" : "slow motion");
-  if (negatedColor) negations.push(language === "ar" ? "تصحيح ألوان" : "colour grade");
-  if (negatedTransition) negations.push(language === "ar" ? "انتقالات" : "transitions");
-  if (negatedFilter) negations.push(language === "ar" ? "فلاتر" : "filters");
-  if (negatedMotion) negations.push(language === "ar" ? "موشن جرافيك" : "motion graphics");
-  if (negatedShapes) negations.push(language === "ar" ? "أشكال هندسية" : "geometric shapes");
-  if (negatedLines) negations.push(language === "ar" ? "خطوط" : "lines");
-  if (negatedZoom) negations.push(language === "ar" ? "زوم" : "zoom");
-  if (negatedKeyframes) negations.push(language === "ar" ? "كيم فريم" : "keyframes");
+  const negatedSteps: AgentStepId[] = [];
+  if (negatedCaptions) { negations.push(language === "ar" ? "كابشن" : "captions"); negatedSteps.push("captions"); }
+  if (negatedMusic) { negations.push(language === "ar" ? "موسيقى" : "music"); negatedSteps.push("music"); }
+  if (negatedBroll) { negations.push(language === "ar" ? "b-roll" : "b-roll"); negatedSteps.push("broll"); }
+  if (negatedSpeed) { negations.push(language === "ar" ? "سلو موشن" : "slow motion"); negatedSteps.push("speed"); }
+  if (negatedColor) { negations.push(language === "ar" ? "تصحيح ألوان" : "colour grade"); negatedSteps.push("filter"); }
+  if (negatedTransition) { negations.push(language === "ar" ? "انتقالات" : "transitions"); negatedSteps.push("transition"); }
+  if (negatedFilter) { negations.push(language === "ar" ? "فلاتر" : "filters"); negatedSteps.push("filter"); }
+  if (negatedMotion) { negations.push(language === "ar" ? "موشن جرافيك" : "motion graphics"); negatedSteps.push("motion"); }
+  if (negatedShapes) { negations.push(language === "ar" ? "أشكال هندسية" : "geometric shapes"); negatedSteps.push("shapes"); }
+  if (negatedLines) { negations.push(language === "ar" ? "خطوط" : "lines"); negatedSteps.push("shapes"); }
+  if (negatedZoom) { negations.push(language === "ar" ? "زوم" : "zoom"); negatedSteps.push("zoom"); }
+  if (negatedKeyframes) { negations.push(language === "ar" ? "كيم فريم" : "keyframes"); negatedSteps.push("keyframes"); }
 
   const fullRequest = includesAny(text, FULL_REQUEST_VERBS);
   const explicitCaptions = includesAny(text, CAPTION_WORDS) && !negatedCaptions;
@@ -630,6 +730,7 @@ export function parseBrief(rawInput: string): AgentBrief {
   const wantMusic = explicitMusic || (fullPipeline && !negatedMusic);
   const wantBroll = explicitBroll || (fullPipeline && !negatedBroll);
   const speedMode = explicitSpeed ? parseSpeedMode(text) : "none";
+  const speedTarget = explicitSpeed && speedMode !== "none" ? parseSpeedTarget(text) : undefined;
   const transitionType = parseTransitionType(text);
   const titleText = explicitTitle ? parseTitleText(raw) : undefined;
   const motionText = explicitMotionGraphics ? parseMotionText(raw) : undefined;
@@ -661,6 +762,12 @@ export function parseBrief(rawInput: string): AgentBrief {
     wantTransition: explicitTransition,
     transitionType,
     speedMode,
+    ...(speedTarget
+      ? {
+          speedTargetScope: speedTarget.scope,
+          ...(speedTarget.indexes ? { speedTargetIndexes: speedTarget.indexes } : {}),
+        }
+      : {}),
     wantTitle: explicitTitle,
     ...(titleText ? { titleText } : {}),
     ...(motionText ? { motionText } : {}),
@@ -670,6 +777,7 @@ export function parseBrief(rawInput: string): AgentBrief {
     captionStyleHint: parseCaptionHint(text),
     topicKeywords: extractTopicKeywords(text),
     negations,
+    negatedSteps: Array.from(new Set(negatedSteps)),
   };
 }
 
@@ -721,7 +829,14 @@ export function parseFollowUpEdits(rawInput: string): AgentPlanOverrides {
       out.speedMode = "none";
     } else {
       const mode = parseSpeedMode(text);
-      if (mode !== "none") out.speedMode = mode;
+      if (mode !== "none") {
+        out.speedMode = mode;
+        const target = parseSpeedTarget(text);
+        if (target) {
+          out.speedTargetScope = target.scope;
+          if (target.indexes) out.speedTargetIndexes = target.indexes;
+        }
+      }
     }
   }
 

@@ -17,6 +17,8 @@ export interface ResumableDownload {
   append(chunk: Uint8Array): Promise<void>;
   /** Reads the stored bytes back for hash verification / install. */
   readAll(): Promise<ArrayBuffer>;
+  /** Returns a Blob backed by the stored file without copying all bytes into RAM. */
+  toBlob?(): Promise<Blob>;
   /** Streams the stored bytes in chunks, for incremental hashing. */
   readChunks(onChunk: (chunk: Uint8Array) => void, chunkSize?: number): Promise<void>;
   /** Flushes and closes the writer, keeping the bytes for a later resume. */
@@ -99,6 +101,10 @@ export async function openResumableDownload(
         await close();
         const stored = await handle.getFile();
         return await stored.arrayBuffer();
+      },
+      async toBlob() {
+        await close();
+        return await handle.getFile();
       },
       async readChunks(onChunk, chunkSize = 4 * 1024 * 1024) {
         await close();
