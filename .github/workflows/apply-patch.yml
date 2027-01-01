@@ -1,0 +1,25 @@
+name: apply-patch
+on:
+  push:
+    branches: [export-exact-frames]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          git apply vireon-export-exact-frames.patch
+          rm vireon-export-exact-frames.patch
+          bun install
+          npm run build
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add src package.json bun.lock vireon-export-exact-frames.patch
+          git commit -m "Export: exact frame decoding"
+          git push
