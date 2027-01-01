@@ -56,6 +56,7 @@ const VireonMedia = getNativeMediaPlugin();
 
 
 import { recordCanvasWithMediaRecorder } from "@/lib/export/mediaRecorderFallback";
+import { VideoFrameReader, MediaReadError, mayHaveAudio } from "@/lib/export/videoFrameSource";
 
 interface Props {
   open: boolean;
@@ -791,6 +792,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           return;
         }
 
+        for (const url of requiredAudioUrls) {
+          if (!audioBufferCache[url] && (await mayHaveAudio(url))) {
+            throw new MediaReadError(isRTL() ? "تعذرت قراءة أحد ملفات الصوت، أوقفت التصدير." : "An audio source could not be read.");
+          }
+        }
+
         const activeVoiceIntervals: Array<{ start: number; end: number; gain: number }> = [];
         let scheduledAudioSourcesCount = 0;
 
@@ -1082,7 +1089,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             }
           } catch (err) {
             console.error("Offline audio rendering failed:", err);
-            hasAudioSources = false;
+            throw new MediaReadError(isRTL() ? "فشل دمج الصوت، أوقفت التصدير." : "Audio mixdown failed.");
           }
         } else {
           hasAudioSources = false;
@@ -1204,6 +1211,42 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       return { frameIndex, clipId: res.clip.id, videoEl: vid, promise };
     };
 
+    // Exact frames through WebCodecs; <video> seeking is only used when the
+    // device cannot decode a source, and the user is told when that happens.
+    const frameReaders = new Map<string, Promise<VideoFrameReader | null>>();
+    let frameFailure: MediaReadError | null = null;
+    let warnedSeekFallback = false;
+    const readFrame = async (key: string, url: string, time: number) => {
+      let pending = frameReaders.get(key);
+      if (!pending) {
+        pending = VideoFrameReader.open(url);
+        frameReaders.set(key, pending);
+      }
+      const reader = await pending;
+      if (!reader) {
+        if (!warnedSeekFallback) {
+          warnedSeekFallback = true;
+          toast.warning(isRTL() ? "جهازك ما يدعم القراءة الدقيقة لأحد الفيديوهات، راجع النتيجة بعد التصدير." : "Exact decoding is unavailable for one video; please review the result.");
+        }
+        return null;
+      }
+      try {
+        return await reader.frameAt(time);
+      } catch (error) {
+        frameFailure = error as MediaReadError;
+        throw error;
+      }
+    };
+    const disposeFrameReaders = () => {
+      for (const pending of frameReaders.values()) void pending.then((r) => r?.dispose());
+      frameReaders.clear();
+    };
+    const releaseMedia = cleanupRef.current;
+    cleanupRef.current = () => {
+      disposeFrameReaders();
+      releaseMedia?.();
+    };
+
     // High performance frame renderer function shared by WebCodecs, FFmpeg, and MediaRecorder fallback
     const drawFrameAtTime = async (elapsed: number) => {
       // Pre-compute unified VFX state for this timestamp with exact dimension scaling
@@ -1214,15 +1257,30 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
       const activeMedia = resClip ? (mediaById.get(resClip.clip.mediaId) ?? null) : null;
       const frameIndex = Math.max(0, Math.round(elapsed * fpsVal));
 
-      // Wait for the decode-ahead frame if it was already scheduled; otherwise decode now.
-      let preparedFrame = scheduledVideoFrame;
-      if (!preparedFrame || preparedFrame.frameIndex !== frameIndex) {
-        preparedFrame = scheduleVideoFrame(elapsed, frameIndex);
-        scheduledVideoFrame = preparedFrame;
+      let activeFrameVideo: CanvasImageSource | null = null;
+      let activeFrameW = 0;
+      let activeFrameH = 0;
+      if (resClip && activeMedia?.type === "video") {
+        const decoded = await readFrame(activeMedia.id, activeMedia.url, resClip.mediaTime);
+        if (decoded) {
+          activeFrameVideo = decoded;
+          activeFrameW = decoded.width;
+          activeFrameH = decoded.height;
+        } else {
+          let preparedFrame = scheduledVideoFrame;
+          if (!preparedFrame || preparedFrame.frameIndex !== frameIndex) {
+            preparedFrame = scheduleVideoFrame(elapsed, frameIndex);
+            scheduledVideoFrame = preparedFrame;
+          }
+          await preparedFrame.promise;
+          const el = preparedFrame.clipId === resClip.clip.id ? preparedFrame.videoEl : null;
+          if (el) {
+            activeFrameVideo = el;
+            activeFrameW = el.videoWidth;
+            activeFrameH = el.videoHeight;
+          }
+        }
       }
-      await preparedFrame.promise;
-      const activeFrameVideo =
-        preparedFrame.clipId === resClip?.clip.id ? preparedFrame.videoEl : null;
 
       // Clear offscreen canvas with appropriate background color
       let bgFillColor = "#000000";
@@ -1322,9 +1380,9 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         const drawActiveClipMedia = (targetCtx: CanvasRenderingContext2D, centerOrigin: boolean) => {
           if (activeMedia.type === "video") {
             const preloadedVid = activeFrameVideo;
-            if (preloadedVid && preloadedVid.videoWidth > 0) {
-              const vw = preloadedVid.videoWidth;
-              const vh = preloadedVid.videoHeight;
+            if (preloadedVid && activeFrameW > 0) {
+              const vw = activeFrameW;
+              const vh = activeFrameH;
               const { drawW, drawH } = getContainSize(vw, vh, exportWidth, exportHeight);
               const dx = centerOrigin ? -drawW / 2 : (exportWidth - drawW) / 2;
               const dy = centerOrigin ? -drawH / 2 : (exportHeight - drawH) / 2;
@@ -1372,9 +1430,9 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
             ctx.filter = `blur(${invTRatio * 24}px)`;
             if (activeMedia.type === "video") {
               const preloadedVid = activeFrameVideo;
-              if (preloadedVid && preloadedVid.videoWidth > 0) {
-                const vw = preloadedVid.videoWidth;
-                const vh = preloadedVid.videoHeight;
+              if (preloadedVid && activeFrameW > 0) {
+                const vw = activeFrameW;
+                const vh = activeFrameH;
                 const { drawW, drawH } = getContainSize(vw, vh, exportWidth, exportHeight);
                 ctx.drawImage(preloadedVid, -drawW / 2, -drawH / 2, drawW, drawH);
               }
@@ -1697,7 +1755,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
 
       // Decode-ahead: start seeking/decoding the next frame on the alternate element
       // while motion/caption overlays paint and the encoder works on this frame.
-      if (frameIndex + 1 < totalFrames && !seekAbortController.signal.aborted) {
+      if (warnedSeekFallback && frameIndex + 1 < totalFrames && !seekAbortController.signal.aborted) {
         scheduledVideoFrame = scheduleVideoFrame((frameIndex + 1) / fpsVal, frameIndex + 1);
       } else {
         scheduledVideoFrame = null;
@@ -1742,7 +1800,11 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         }
 
         if (el) {
+          let overlayFrame: HTMLCanvasElement | OffscreenCanvas | null = null;
           if (el instanceof HTMLVideoElement) {
+            overlayFrame = await readFrame(`overlay:${o.id}`, o.url, Math.max(0, elapsed - o.start));
+          }
+          if (el instanceof HTMLVideoElement && !overlayFrame) {
             el.muted = true;
             await robustSeekVideo(el, Math.max(0, elapsed - o.start), {
               timeoutMs: 1500,
@@ -1753,7 +1815,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
           }
 
           const isImgComplete = el instanceof HTMLImageElement && (el.complete || el.naturalWidth > 0);
-          const isVidReady = el instanceof HTMLVideoElement && el.videoWidth > 0;
+          const isVidReady = el instanceof HTMLVideoElement && (overlayFrame !== null || el.videoWidth > 0);
 
           if (isImgComplete || isVidReady) {
             ctx.save();
@@ -1771,8 +1833,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
               ctx.globalCompositeOperation = o.blend as GlobalCompositeOperation;
             }
 
-            const rawW = el instanceof HTMLVideoElement ? el.videoWidth : (el as HTMLImageElement).naturalWidth || 200;
-            const rawH = el instanceof HTMLVideoElement ? el.videoHeight : (el as HTMLImageElement).naturalHeight || 200;
+            const rawW = overlayFrame ? overlayFrame.width : el instanceof HTMLVideoElement ? el.videoWidth : (el as HTMLImageElement).naturalWidth || 200;
+            const rawH = overlayFrame ? overlayFrame.height : el instanceof HTMLVideoElement ? el.videoHeight : (el as HTMLImageElement).naturalHeight || 200;
 
             // In preview, overlays are bounded by max-w-[200px] / max-h-[200px]
             // in preview container space (explicit width/height are honored too).
@@ -1825,12 +1887,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
                 featherPx,
                 o.keyframes,
                 (mctx) => {
-                  mctx.drawImage(el, 0, 0, lw, lh);
+                  mctx.drawImage(overlayFrame ?? el, 0, 0, lw, lh);
                 }
               );
               ctx.restore();
             } else {
-              ctx.drawImage(el, -drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.drawImage(overlayFrame ?? el, -drawW / 2, -drawH / 2, drawW, drawH);
             }
 
             if (o.borderWidth && o.borderWidth > 0 && !hasMask(o)) {
@@ -2333,7 +2395,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
     }
 
     // Tier 2: FFmpeg WASM Batch Engine (Secondary - lazily initialized only when Tier 1 did not produce finalBlob)
-    if (!finalBlob && !abortControllerRef.current) {
+    if (!finalBlob && !frameFailure && !abortControllerRef.current) {
       const ffmpeg = await ensureFfmpeg();
       if (ffmpeg && !abortControllerRef.current) {
         try {
@@ -2524,7 +2586,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
     }
 
     // Tier 3: Frame-Paced Canvas MediaRecorder Engine (Compatible Tertiary)
-    if (!finalBlob && !abortControllerRef.current) {
+    if (!finalBlob && !frameFailure && !abortControllerRef.current) {
       if (import.meta.env.DEV) console.log("[EXPORT ENGINE]: Initializing Frame-Paced MediaRecorder Engine...");
       toast.info(
         isRTL()
@@ -2543,6 +2605,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
         drawFrameAtTime
       );
     }
+
+    if (frameFailure) throw frameFailure;
 
     // Free preloaded video/image elements and raw PCM audio buffer immediately after encoding completes
     renderedAudioBuffer = null;

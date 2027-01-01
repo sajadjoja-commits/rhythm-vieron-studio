@@ -82,6 +82,19 @@ android {
     }
 }
 
+// Refuse Android builds when the embedded web bundle is stale or incomplete.
+// The web app is the source of truth; build and `npx cap sync` before Gradle.
+tasks.register('verifyVieronWebAssets', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'node', 'scripts/verify-web-assets.cjs'
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'preBuild') {
+        task.dependsOn 'verifyVieronWebAssets'
+    }
+}
+
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
