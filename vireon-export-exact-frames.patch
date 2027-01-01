@@ -1,0 +1,403 @@
+diff --git a/bun.lock b/bun.lock
+index 2d54c6f..0fdf4c7 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -90,6 +90,7 @@
+         "input-otp": "^1.4.2",
+         "localforage": "^1.10.0",
+         "lucide-react": "^0.487.0",
++        "mediabunny": "^1.66.8",
+         "motion": "^12.42.2",
+         "mp4-muxer": "^5.2.2",
+         "mp4box": "^2.4.1",
+@@ -891,7 +892,9 @@
+ 
+     "@types/deep-eql": ["@types/deep-eql@4.0.2", "", {}, "sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw=="],
+ 
+-    "@types/dom-webcodecs": ["@types/dom-webcodecs@0.1.18", "", {}, "sha512-vAvE8C9DGWR+tkb19xyjk1TSUlJ7RUzzp4a9Anu7mwBT+fpyePWK1UxmH14tMO5zHmrnrRIMg5NutnnDztLxgg=="],
++    "@types/dom-mediacapture-transform": ["@types/dom-mediacapture-transform@0.1.12", "", { "dependencies": { "@types/dom-webcodecs": "*" } }, "sha512-d7/QsLRwF864A5mgIM/YrfiglHoYn7zgCcAoJgW404r+2DwnNr7EBbLnCWpmOMgH8y0te73L1AV6H1bmauaWFw=="],
++
++    "@types/dom-webcodecs": ["@types/dom-webcodecs@0.1.13", "", {}, "sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ=="],
+ 
+     "@types/estree": ["@types/estree@1.0.9", "", {}, "sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg=="],
+ 
+@@ -1529,6 +1532,8 @@
+ 
+     "math-intrinsics": ["math-intrinsics@1.1.0", "", {}, "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g=="],
+ 
++    "mediabunny": ["mediabunny@1.66.8", "", { "dependencies": { "@types/dom-mediacapture-transform": "^0.1.11", "@types/dom-webcodecs": "0.1.13" } }, "sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og=="],
++
+     "merge2": ["merge2@1.4.1", "", {}, "sha512-8q7VEgMJW4J8tcfVPy8g09NcQwZdbwFEqhe/WZkoIzjn/3TGDwtOCYtXGxA3O8tPzpczCCDgv+P2P5y00ZJOOg=="],
+ 
+     "micromatch": ["micromatch@4.0.8", "", { "dependencies": { "braces": "^3.0.3", "picomatch": "^2.3.1" } }, "sha512-PXwfBhYu0hBCPw8Dn0E+WDYb7af3dSLVWKi3HGv84IdF4TyFoC0ysxFd0Goxw7nSv4T/PzEJQxsYsEiFCKo2BA=="],
+@@ -2075,6 +2080,8 @@
+ 
+     "@testing-library/jest-dom/dom-accessibility-api": ["dom-accessibility-api@0.6.3", "", {}, "sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w=="],
+ 
++    "@types/dom-mediacapture-transform/@types/dom-webcodecs": ["@types/dom-webcodecs@0.1.18", "", {}, "sha512-vAvE8C9DGWR+tkb19xyjk1TSUlJ7RUzzp4a9Anu7mwBT+fpyePWK1UxmH14tMO5zHmrnrRIMg5NutnnDztLxgg=="],
++
+     "@typescript-eslint/eslint-plugin/ignore": ["ignore@7.0.6", "", {}, "sha512-BAg6QkE8W+TuQLrrw0Ugr7HegXduRuuj8/ti2kSOc+jz1dmx8/WNcjr6XGnq5YpDWxFwwaavqD0+jIUOKelTsw=="],
+ 
+     "@typescript-eslint/typescript-estree/minimatch": ["minimatch@10.2.5", "", { "dependencies": { "brace-expansion": "^5.0.5" } }, "sha512-MULkVLfKGYDFYejP07QOurDLLQpcjk7Fw+7jXS2R2czRQzR56yHRveU5NDJEOviH+hETZKSkIk5c+T23GjFUMg=="],
+@@ -2115,6 +2122,8 @@
+ 
+     "minizlib/minipass": ["minipass@3.3.6", "", { "dependencies": { "yallist": "^4.0.0" } }, "sha512-DxiNidxSEK+tHG6zOIklvNOwm3hvCrbUrdtzY74U6HKTJxvIDfOUL5W5P2Ghd3DTkhhKPYGqeNUIh5qcM4YBfw=="],
+ 
++    "mp4-muxer/@types/dom-webcodecs": ["@types/dom-webcodecs@0.1.18", "", {}, "sha512-vAvE8C9DGWR+tkb19xyjk1TSUlJ7RUzzp4a9Anu7mwBT+fpyePWK1UxmH14tMO5zHmrnrRIMg5NutnnDztLxgg=="],
++
+     "onnxruntime-node/onnxruntime-common": ["onnxruntime-common@1.30.0", "", {}, "sha512-7fdVWjAID1dVhH/G8qK3APARunV4VkBFoCQAP7qp4Wkab0mrorvmc+sqiT+mKXOzDqdjN5j+/Z9nb4gzNPWcyA=="],
+ 
+     "path-scurry/minipass": ["minipass@7.1.3", "", {}, "sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A=="],
+@@ -2145,6 +2154,8 @@
+ 
+     "vite/esbuild": ["esbuild@0.21.5", "", { "optionalDependencies": { "@esbuild/aix-ppc64": "0.21.5", "@esbuild/android-arm": "0.21.5", "@esbuild/android-arm64": "0.21.5", "@esbuild/android-x64": "0.21.5", "@esbuild/darwin-arm64": "0.21.5", "@esbuild/darwin-x64": "0.21.5", "@esbuild/freebsd-arm64": "0.21.5", "@esbuild/freebsd-x64": "0.21.5", "@esbuild/linux-arm": "0.21.5", "@esbuild/linux-arm64": "0.21.5", "@esbuild/linux-ia32": "0.21.5", "@esbuild/linux-loong64": "0.21.5", "@esbuild/linux-mips64el": "0.21.5", "@esbuild/linux-ppc64": "0.21.5", "@esbuild/linux-riscv64": "0.21.5", "@esbuild/linux-s390x": "0.21.5", "@esbuild/linux-x64": "0.21.5", "@esbuild/netbsd-x64": "0.21.5", "@esbuild/openbsd-x64": "0.21.5", "@esbuild/sunos-x64": "0.21.5", "@esbuild/win32-arm64": "0.21.5", "@esbuild/win32-ia32": "0.21.5", "@esbuild/win32-x64": "0.21.5" }, "bin": "bin/esbuild" }, "sha512-mg3OPMV4hXywwpoDxu3Qda5xCKQi+vCTZq8S9J/EpkhB2HzKXq4SNFZE3+NK93JYxc8VMSep+lOUSC/RVKaBqw=="],
+ 
++    "webm-muxer/@types/dom-webcodecs": ["@types/dom-webcodecs@0.1.18", "", {}, "sha512-vAvE8C9DGWR+tkb19xyjk1TSUlJ7RUzzp4a9Anu7mwBT+fpyePWK1UxmH14tMO5zHmrnrRIMg5NutnnDztLxgg=="],
++
+     "workbox-background-sync/idb": ["idb@7.1.1", "", {}, "sha512-gchesWBzyvGHRO9W8tzUWFDycow5gwjvFKfyV9FF32Y7F50yZMp7mP+T2mJIWFx49zicqyC4uefHM17o6xKIVQ=="],
+ 
+     "workbox-build/@apideck/better-ajv-errors": ["@apideck/better-ajv-errors@0.3.7", "", { "dependencies": { "jsonpointer": "^5.0.1", "leven": "^3.1.0" }, "peerDependencies": { "ajv": ">=8" } }, "sha512-TajUJwGWbDwkCx/CZi7tRE8PVB7simCvKJfHUsSdvps+aTM/PDPP4gkLmKnc+x3CE//y9i/nj74GqdL/hwk7Iw=="],
+diff --git a/package.json b/package.json
+index 0a6c87c..9ff94f9 100644
+--- a/package.json
++++ b/package.json
+@@ -108,6 +108,7 @@
+     "input-otp": "^1.4.2",
+     "localforage": "^1.10.0",
+     "lucide-react": "^0.487.0",
++    "mediabunny": "^1.66.8",
+     "motion": "^12.42.2",
+     "mp4-muxer": "^5.2.2",
+     "mp4box": "^2.4.1",
+diff --git a/src/components/editor/ExportDialog.tsx b/src/components/editor/ExportDialog.tsx
+index 2147721..fe4787d 100644
+--- a/src/components/editor/ExportDialog.tsx
++++ b/src/components/editor/ExportDialog.tsx
+@@ -56,6 +56,7 @@ const VireonMedia = getNativeMediaPlugin();
+ 
+ 
+ import { recordCanvasWithMediaRecorder } from "@/lib/export/mediaRecorderFallback";
++import { VideoFrameReader, MediaReadError, mayHaveAudio } from "@/lib/export/videoFrameSource";
+ 
+ interface Props {
+   open: boolean;
+@@ -791,6 +792,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+           return;
+         }
+ 
++        for (const url of requiredAudioUrls) {
++          if (!audioBufferCache[url] && (await mayHaveAudio(url))) {
++            throw new MediaReadError(isRTL() ? "تعذرت قراءة أحد ملفات الصوت، أوقفت التصدير." : "An audio source could not be read.");
++          }
++        }
++
+         const activeVoiceIntervals: Array<{ start: number; end: number; gain: number }> = [];
+         let scheduledAudioSourcesCount = 0;
+ 
+@@ -1082,7 +1089,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+             }
+           } catch (err) {
+             console.error("Offline audio rendering failed:", err);
+-            hasAudioSources = false;
++            throw new MediaReadError(isRTL() ? "فشل دمج الصوت، أوقفت التصدير." : "Audio mixdown failed.");
+           }
+         } else {
+           hasAudioSources = false;
+@@ -1204,6 +1211,42 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+       return { frameIndex, clipId: res.clip.id, videoEl: vid, promise };
+     };
+ 
++    // Exact frames through WebCodecs; <video> seeking is only used when the
++    // device cannot decode a source, and the user is told when that happens.
++    const frameReaders = new Map<string, Promise<VideoFrameReader | null>>();
++    let frameFailure: MediaReadError | null = null;
++    let warnedSeekFallback = false;
++    const readFrame = async (key: string, url: string, time: number) => {
++      let pending = frameReaders.get(key);
++      if (!pending) {
++        pending = VideoFrameReader.open(url);
++        frameReaders.set(key, pending);
++      }
++      const reader = await pending;
++      if (!reader) {
++        if (!warnedSeekFallback) {
++          warnedSeekFallback = true;
++          toast.warning(isRTL() ? "جهازك ما يدعم القراءة الدقيقة لأحد الفيديوهات، راجع النتيجة بعد التصدير." : "Exact decoding is unavailable for one video; please review the result.");
++        }
++        return null;
++      }
++      try {
++        return await reader.frameAt(time);
++      } catch (error) {
++        frameFailure = error as MediaReadError;
++        throw error;
++      }
++    };
++    const disposeFrameReaders = () => {
++      for (const pending of frameReaders.values()) void pending.then((r) => r?.dispose());
++      frameReaders.clear();
++    };
++    const releaseMedia = cleanupRef.current;
++    cleanupRef.current = () => {
++      disposeFrameReaders();
++      releaseMedia?.();
++    };
++
+     // High performance frame renderer function shared by WebCodecs, FFmpeg, and MediaRecorder fallback
+     const drawFrameAtTime = async (elapsed: number) => {
+       // Pre-compute unified VFX state for this timestamp with exact dimension scaling
+@@ -1214,15 +1257,30 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+       const activeMedia = resClip ? (mediaById.get(resClip.clip.mediaId) ?? null) : null;
+       const frameIndex = Math.max(0, Math.round(elapsed * fpsVal));
+ 
+-      // Wait for the decode-ahead frame if it was already scheduled; otherwise decode now.
+-      let preparedFrame = scheduledVideoFrame;
+-      if (!preparedFrame || preparedFrame.frameIndex !== frameIndex) {
+-        preparedFrame = scheduleVideoFrame(elapsed, frameIndex);
+-        scheduledVideoFrame = preparedFrame;
++      let activeFrameVideo: CanvasImageSource | null = null;
++      let activeFrameW = 0;
++      let activeFrameH = 0;
++      if (resClip && activeMedia?.type === "video") {
++        const decoded = await readFrame(activeMedia.id, activeMedia.url, resClip.mediaTime);
++        if (decoded) {
++          activeFrameVideo = decoded;
++          activeFrameW = decoded.width;
++          activeFrameH = decoded.height;
++        } else {
++          let preparedFrame = scheduledVideoFrame;
++          if (!preparedFrame || preparedFrame.frameIndex !== frameIndex) {
++            preparedFrame = scheduleVideoFrame(elapsed, frameIndex);
++            scheduledVideoFrame = preparedFrame;
++          }
++          await preparedFrame.promise;
++          const el = preparedFrame.clipId === resClip.clip.id ? preparedFrame.videoEl : null;
++          if (el) {
++            activeFrameVideo = el;
++            activeFrameW = el.videoWidth;
++            activeFrameH = el.videoHeight;
++          }
++        }
+       }
+-      await preparedFrame.promise;
+-      const activeFrameVideo =
+-        preparedFrame.clipId === resClip?.clip.id ? preparedFrame.videoEl : null;
+ 
+       // Clear offscreen canvas with appropriate background color
+       let bgFillColor = "#000000";
+@@ -1294,9 +1352,9 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+         const drawActiveClipMedia = (targetCtx: CanvasRenderingContext2D, centerOrigin: boolean) => {
+           if (activeMedia.type === "video") {
+             const preloadedVid = activeFrameVideo;
+-            if (preloadedVid && preloadedVid.videoWidth > 0) {
+-              const vw = preloadedVid.videoWidth;
+-              const vh = preloadedVid.videoHeight;
++            if (preloadedVid && activeFrameW > 0) {
++              const vw = activeFrameW;
++              const vh = activeFrameH;
+               const { drawW, drawH } = getContainSize(vw, vh, exportWidth, exportHeight);
+               const dx = centerOrigin ? -drawW / 2 : (exportWidth - drawW) / 2;
+               const dy = centerOrigin ? -drawH / 2 : (exportHeight - drawH) / 2;
+@@ -1349,9 +1407,9 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+             ctx.filter = `blur(${invTRatio * 24}px)`;
+             if (activeMedia.type === "video") {
+               const preloadedVid = activeFrameVideo;
+-              if (preloadedVid && preloadedVid.videoWidth > 0) {
+-                const vw = preloadedVid.videoWidth;
+-                const vh = preloadedVid.videoHeight;
++              if (preloadedVid && activeFrameW > 0) {
++                const vw = activeFrameW;
++                const vh = activeFrameH;
+                 const { drawW, drawH } = getContainSize(vw, vh, exportWidth, exportHeight);
+                 ctx.drawImage(preloadedVid, -drawW / 2, -drawH / 2, drawW, drawH);
+               }
+@@ -1676,7 +1734,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+ 
+       // Decode-ahead: start seeking/decoding the next frame on the alternate element
+       // while motion/caption overlays paint and the encoder works on this frame.
+-      if (frameIndex + 1 < totalFrames && !seekAbortController.signal.aborted) {
++      if (warnedSeekFallback && frameIndex + 1 < totalFrames && !seekAbortController.signal.aborted) {
+         scheduledVideoFrame = scheduleVideoFrame((frameIndex + 1) / fpsVal, frameIndex + 1);
+       } else {
+         scheduledVideoFrame = null;
+@@ -1721,7 +1779,11 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+         }
+ 
+         if (el) {
++          let overlayFrame: HTMLCanvasElement | OffscreenCanvas | null = null;
+           if (el instanceof HTMLVideoElement) {
++            overlayFrame = await readFrame(`overlay:${o.id}`, o.url, Math.max(0, elapsed - o.start));
++          }
++          if (el instanceof HTMLVideoElement && !overlayFrame) {
+             el.muted = true;
+             await robustSeekVideo(el, Math.max(0, elapsed - o.start), {
+               timeoutMs: 1500,
+@@ -1732,7 +1794,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+           }
+ 
+           const isImgComplete = el instanceof HTMLImageElement && (el.complete || el.naturalWidth > 0);
+-          const isVidReady = el instanceof HTMLVideoElement && el.videoWidth > 0;
++          const isVidReady = el instanceof HTMLVideoElement && (overlayFrame !== null || el.videoWidth > 0);
+ 
+           if (isImgComplete || isVidReady) {
+             ctx.save();
+@@ -1750,8 +1812,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+               ctx.globalCompositeOperation = o.blend as GlobalCompositeOperation;
+             }
+ 
+-            const rawW = el instanceof HTMLVideoElement ? el.videoWidth : (el as HTMLImageElement).naturalWidth || 200;
+-            const rawH = el instanceof HTMLVideoElement ? el.videoHeight : (el as HTMLImageElement).naturalHeight || 200;
++            const rawW = overlayFrame ? overlayFrame.width : el instanceof HTMLVideoElement ? el.videoWidth : (el as HTMLImageElement).naturalWidth || 200;
++            const rawH = overlayFrame ? overlayFrame.height : el instanceof HTMLVideoElement ? el.videoHeight : (el as HTMLImageElement).naturalHeight || 200;
+ 
+             // In preview, overlays are bounded by max-w-[200px] / max-h-[200px]
+             // in preview container space (explicit width/height are honored too).
+@@ -1804,12 +1866,12 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+                 featherPx,
+                 o.keyframes,
+                 (mctx) => {
+-                  mctx.drawImage(el, 0, 0, lw, lh);
++                  mctx.drawImage(overlayFrame ?? el, 0, 0, lw, lh);
+                 }
+               );
+               ctx.restore();
+             } else {
+-              ctx.drawImage(el, -drawW / 2, -drawH / 2, drawW, drawH);
++              ctx.drawImage(overlayFrame ?? el, -drawW / 2, -drawH / 2, drawW, drawH);
+             }
+ 
+             if (o.borderWidth && o.borderWidth > 0 && !hasMask(o)) {
+@@ -2305,7 +2367,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+     }
+ 
+     // Tier 2: FFmpeg WASM Batch Engine (Secondary - lazily initialized only when Tier 1 did not produce finalBlob)
+-    if (!finalBlob && !abortControllerRef.current) {
++    if (!finalBlob && !frameFailure && !abortControllerRef.current) {
+       const ffmpeg = await ensureFfmpeg();
+       if (ffmpeg && !abortControllerRef.current) {
+         try {
+@@ -2496,7 +2558,7 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+     }
+ 
+     // Tier 3: Frame-Paced Canvas MediaRecorder Engine (Compatible Tertiary)
+-    if (!finalBlob && !abortControllerRef.current) {
++    if (!finalBlob && !frameFailure && !abortControllerRef.current) {
+       if (import.meta.env.DEV) console.log("[EXPORT ENGINE]: Initializing Frame-Paced MediaRecorder Engine...");
+       toast.info(
+         isRTL()
+@@ -2516,6 +2578,8 @@ const ExportDialog = ({ open, onClose, projectName, totalDuration, previewRef, v
+       );
+     }
+ 
++    if (frameFailure) throw frameFailure;
++
+     // Free preloaded video/image elements and raw PCM audio buffer immediately after encoding completes
+     renderedAudioBuffer = null;
+     cleanupRef.current?.();
+diff --git a/src/lib/export/videoFrameSource.ts b/src/lib/export/videoFrameSource.ts
+new file mode 100644
+index 0000000..8ed2c1d
+--- /dev/null
++++ b/src/lib/export/videoFrameSource.ts
+@@ -0,0 +1,101 @@
++import { ALL_FORMATS, BlobSource, CanvasSink, Input, type WrappedCanvas } from "mediabunny";
++
++/** A frame or audio track that should exist could not be read: the export must stop. */
++export class MediaReadError extends Error {
++  constructor(message: string) {
++    super(message);
++    this.name = "MediaReadError";
++  }
++}
++
++const EPSILON = 0.001;
++/** Forward jumps larger than this restart decoding from the nearest key frame. */
++const RESTART_GAP_SEC = 2;
++
++/** Sequential, timestamp-accurate frame reader for one video source. */
++export class VideoFrameReader {
++  private frames: AsyncGenerator<WrappedCanvas, void, unknown> | null = null;
++  private current: WrappedCanvas | null = null;
++  private next: WrappedCanvas | null = null;
++
++  private constructor(
++    private input: Input,
++    private sink: CanvasSink,
++    private start: number,
++  ) {}
++
++  /** Returns null when this device cannot decode the source with WebCodecs. */
++  static async open(url: string): Promise<VideoFrameReader | null> {
++    let input: Input | null = null;
++    try {
++      const response = await fetch(url);
++      if (!response.ok) return null;
++      input = new Input({ formats: ALL_FORMATS, source: new BlobSource(await response.blob()) });
++      const track = await input.getPrimaryVideoTrack();
++      if (!track || !(await track.canDecode())) {
++        input.dispose();
++        return null;
++      }
++      // Pooled canvases keep memory flat; 3 keeps `current` and `next` intact.
++      const sink = new CanvasSink(track, { poolSize: 3, alpha: true });
++      return new VideoFrameReader(input, sink, await input.getFirstTimestamp());
++    } catch {
++      input?.dispose();
++      return null;
++    }
++  }
++
++  private async pull(): Promise<WrappedCanvas | null> {
++    const result = await this.frames!.next();
++    return result.done ? null : (result.value as WrappedCanvas);
++  }
++
++  /** The frame on screen at `time` seconds from the start of the file. */
++  async frameAt(time: number): Promise<HTMLCanvasElement | OffscreenCanvas> {
++    const target = this.start + Math.max(0, time);
++    try {
++      const restart =
++        !this.current ||
++        target < this.current.timestamp - EPSILON ||
++        target > this.current.timestamp + this.current.duration + RESTART_GAP_SEC;
++      if (restart) {
++        await this.frames?.return();
++        this.frames = this.sink.canvases(target);
++        this.current = await this.pull();
++        this.next = this.current ? await this.pull() : null;
++      }
++      while (this.next && this.next.timestamp <= target + EPSILON) {
++        this.current = this.next;
++        this.next = await this.pull();
++      }
++    } catch (error) {
++      throw new MediaReadError(`تعذرت قراءة الفريم عند الثانية ${time.toFixed(2)}: ${String(error)}`);
++    }
++    if (!this.current) {
++      throw new MediaReadError(`ماكو فريم عند الثانية ${time.toFixed(2)}`);
++    }
++    return this.current.canvas;
++  }
++
++  async dispose(): Promise<void> {
++    try {
++      await this.frames?.return();
++    } finally {
++      this.input.dispose();
++    }
++  }
++}
++
++/** True unless the file is confirmed to contain no audio track. */
++export async function mayHaveAudio(url: string): Promise<boolean> {
++  let input: Input | null = null;
++  try {
++    const blob = await (await fetch(url)).blob();
++    input = new Input({ formats: ALL_FORMATS, source: new BlobSource(blob) });
++    return (await input.getPrimaryAudioTrack()) !== null;
++  } catch {
++    return true;
++  } finally {
++    input?.dispose();
++  }
++}
