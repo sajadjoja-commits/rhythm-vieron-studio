@@ -48,4 +48,4 @@
 - [x] Replace illustrative filter, VFX and transition references with photographic campaign imagery
 - [x] Keep add-media after the final clip and the playhead fixed as the track moves underneath
 - [x] Expand text styles and animation presets and ship the font files shown in the library
-- [ ] Verify card images, timeline movement and text/font selection in the running editor
+- [x] Verify card images, timeline movement and text/font selection in the running editor — mobile 360×800 and desktop 1280×1800: photographic cards load, tracks move beneath the fixed cursor, add-media remains after the final clip, Arabic Studio inserts a caption, Studio Rise applies, and Cairo loads successfully.
