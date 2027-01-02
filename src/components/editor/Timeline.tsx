@@ -472,7 +472,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
   const tickInterval = pxPerSec >= 80 ? 1 : pxPerSec >= 40 ? 2 : 5;
   const ticks = useMemo(() => {
     const arr: number[] = [];
-    for (let s = 0; s <= totalDuration + tickInterval; s += tickInterval) arr.push(s);
+    for (let s = 0; s <= totalDuration; s += tickInterval) arr.push(s);
     return arr;
   }, [totalDuration, tickInterval]);
 
@@ -1244,14 +1244,15 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
       >
         <div
           className="absolute top-0 left-0 h-full"
+          data-testid="timeline-track-content"
           style={{
-            width: totalPx + 160,
+            width: addButtonPlacement.left + 44,
             transform: `translate3d(${translateX}px, 0, 0)`,
             willChange: "transform",
           }}
         >
           {/* Ruler */}
-          <div className="h-5 relative border-b border-border/60">
+          <div className="h-5 relative overflow-hidden border-b border-border/60">
             {ticks.map((s) => (
               <div key={s} className="absolute top-0 h-full flex items-end pb-0.5" style={{ left: s * pxPerSec }}>
                 <div className="w-px h-2 bg-muted-foreground/40 mr-1" />
