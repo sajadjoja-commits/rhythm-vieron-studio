@@ -1,17 +1,12 @@
-/** Add-media belongs after the last clip, never to the moving playhead. */
+/** Add-media stays in viewport coordinates beside the fixed playhead. */
 export interface AddButtonPlacementInput {
-  /** Playhead position in timeline pixels. */
-  playheadPx: number;
-  /** Width of the timeline content in pixels. */
-  totalPx: number;
+  viewportWidth: number;
   /** Button width (default 44px). */
   buttonWidth?: number;
   /** Gap from playhead to nearest button edge (default 74px). */
   gapPx?: number;
-  /** Minimum left padding inside timeline when possible. */
+  /** Minimum padding from the viewport edge. */
   edgePadPx?: number;
-  /** Maximum left coordinate allowed for the button. */
-  maxLeftPx?: number;
 }
 
 export interface AddButtonPlacement {
@@ -20,8 +15,9 @@ export interface AddButtonPlacement {
   gapToPlayhead: number;
 }
 
-export function placeAddButtonOppositePlayhead(input: AddButtonPlacementInput): AddButtonPlacement {
-  const total = Math.max(0, input.totalPx);
-  const left = total + Math.max(8, input.edgePadPx ?? 14);
-  return { left, side: "right", gapToPlayhead: Math.max(0, left - input.playheadPx) };
+export function getFixedAddButtonPlacement(input: AddButtonPlacementInput): AddButtonPlacement {
+  const viewport = Math.max(0, input.viewportWidth);
+  const playhead = viewport / 2;
+  const left = Math.max(0, Math.min(playhead + (input.gapPx ?? 74), viewport - (input.buttonWidth ?? 44) - (input.edgePadPx ?? 14)));
+  return { left, side: "right", gapToPlayhead: Math.max(0, left - playhead) };
 }

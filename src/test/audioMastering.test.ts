@@ -25,7 +25,7 @@ import {
   DUCK_RAMP_UP_SEC,
 } from "@/lib/audio/mixPlan";
 import { getPreviewAutoGain } from "@/lib/audio/previewAudioAnalysis";
-import { placeAddButtonOppositePlayhead } from "@/lib/editorAddButton";
+import { getFixedAddButtonPlacement } from "@/lib/editorAddButton";
 
 function sine(
   length: number,
@@ -296,16 +296,13 @@ describe("Shared mix plan (auto gain, speech-only ducking, fades)", () => {
 });
 
 describe("Timeline add-media (+) button placement", () => {
-  it("sits after the final clip opposite the timeline start", () => {
-    expect(placeAddButtonOppositePlayhead({ playheadPx: 400, totalPx: 2000 })).toEqual({left: 2014, side: "right", gapToPlayhead: 1614});
+  it("sits to the right of the fixed viewport playhead", () => {
+    expect(getFixedAddButtonPlacement({ viewportWidth: 360 })).toEqual({left: 254, side: "right", gapToPlayhead: 74});
   });
-  it("does not follow the playhead while scrubbing", () => {
-    const first = placeAddButtonOppositePlayhead({ playheadPx: 0, totalPx: 2000 });
-    const last = placeAddButtonOppositePlayhead({ playheadPx: 2000, totalPx: 2000 });
-    expect(first.left).toBe(last.left);
-    expect(last.left).toBeGreaterThan(2000);
+  it("uses the desktop viewport rather than clip positions", () => {
+    expect(getFixedAddButtonPlacement({ viewportWidth: 1280 }).left).toBe(714);
   });
-  it("remains beyond the last clip even for an empty timeline", () => {
-    expect(placeAddButtonOppositePlayhead({ playheadPx: 0, totalPx: 0 }).left).toBe(14);
+  it("keeps the whole button inside narrow viewports", () => {
+    expect(getFixedAddButtonPlacement({ viewportWidth: 240 }).left).toBe(182);
   });
 });

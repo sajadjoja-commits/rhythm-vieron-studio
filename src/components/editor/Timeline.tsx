@@ -3,7 +3,7 @@ import { useMedia, TransitionType } from "@/context/MediaContext";
 import ClipThumbnails from "./ClipThumbnails";
 import TimelineTrimHandle from "./TimelineTrimHandle";
 import MediaPicker from "@/components/MediaPicker";
-import { placeAddButtonOppositePlayhead } from "@/lib/editorAddButton";
+import { getFixedAddButtonPlacement } from "@/lib/editorAddButton";
 import { Plus, X, Volume2, VolumeX, Image as ImageIcon } from "lucide-react";
 import { getLang } from "@/lib/i18n";
 import { triggerHapticTick, triggerHapticSelection } from "@/lib/haptics";
@@ -464,9 +464,8 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
 
   const halfW = containerW / 2;
   const totalPx = totalDuration * pxPerSec;
-  const addButtonPlacement = placeAddButtonOppositePlayhead({
-    playheadPx: currentTime * pxPerSec,
-    totalPx,
+  const addButtonPlacement = getFixedAddButtonPlacement({
+    viewportWidth: containerW,
   });
 
   const tickInterval = pxPerSec >= 80 ? 1 : pxPerSec >= 40 ? 2 : 5;
@@ -1246,7 +1245,7 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
           className="absolute top-0 left-0 h-full"
           data-testid="timeline-track-content"
           style={{
-            width: addButtonPlacement.left + 44,
+            width: totalPx + 160,
             transform: `translate3d(${translateX}px, 0, 0)`,
             willChange: "transform",
           }}
@@ -1341,24 +1340,23 @@ const Timeline = memo(({ currentTime, onSeek, onOpenTransition, isPlaying, onUse
             {/* CapCut Transition buttons between adjacent clips - placed in top layer so BOTH halves are completely visible */}
             {!isReordering && transitionElements}
 
-            <div
-              data-no-scrub
-              data-testid="timeline-add-media"
-              className="absolute h-full flex items-center"
-              style={{
-                left: addButtonPlacement.left,
-                width: 44,
-              }}
-              title="إضافة فيديو أو صور جديدة (+)"
-            >
-              <MediaPicker
-                accept="both"
-                className="w-full h-[54px] rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 border border-white/25 shadow-lg backdrop-blur-sm flex items-center justify-center cursor-pointer transition-all group"
-              >
-                <Plus className="w-5 h-5 text-white/90 group-hover:text-white stroke-[2.5] transition-colors" />
-              </MediaPicker>
-            </div>
           </div>
+        </div>
+
+        {/* Viewport-fixed control: clips and ruler slide independently underneath. */}
+        <div
+          data-no-scrub
+          data-testid="timeline-add-media"
+          className="absolute top-6 h-16 flex items-center z-50"
+          style={{ left: addButtonPlacement.left, width: 44 }}
+          title="إضافة فيديو أو صور جديدة (+)"
+        >
+          <MediaPicker
+            accept="both"
+            className="w-full h-[54px] rounded-xl bg-card hover:bg-secondary active:scale-95 border border-white/25 shadow-lg flex items-center justify-center cursor-pointer transition-all group"
+          >
+            <Plus className="w-5 h-5 text-white/90 group-hover:text-white stroke-[2.5] transition-colors" />
+          </MediaPicker>
         </div>
 
         {/* Fixed playhead — hidden when parent draws unified one */}
